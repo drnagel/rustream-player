@@ -1,0 +1,125 @@
+// Controles reutilizables.
+
+import { Theme, Icons, Icon } from "theme.slint";
+
+export component NavItem inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> active;
+    callback clicked;
+    height: 42px;
+    border-radius: 10px;
+    background: active ? Theme.accent-soft : ta.has-hover ? #ffffff0d : transparent;
+    animate background { duration: 120ms; }
+    HorizontalLayout {
+        padding-left: 14px;
+        spacing: 12px;
+        Icon {
+            d: root.icon;
+            tint: root.active ? Theme.accent : Theme.muted;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            text: root.label;
+            font-size: 14px;
+            font-weight: root.active ? 600 : 400;
+            color: root.active ? Theme.text : Theme.muted;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component PillButton inherits Rectangle {
+    in property <string> label;
+    in property <string> icon;
+    in property <bool> primary: true;
+    callback clicked;
+    height: 42px;
+    width: txt.preferred-width + 44px + (icon != "" ? 26px : 0px);
+    border-radius: 21px;
+    background: primary
+        ? (ta.has-hover ? Theme.accent.brighter(0.15) : Theme.accent)
+        : (ta.has-hover ? #ffffff30 : #ffffff1f);
+    animate background { duration: 120ms; }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        if root.icon != "": Icon {
+            d: root.icon;
+            size: 16px;
+            y: (parent.height - self.height) / 2;
+        }
+        txt := Text {
+            text: root.label;
+            color: white;
+            font-size: 14px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <length> size: 18px;
+    callback clicked;
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    background: ta.has-hover ? #ffffff22 : transparent;
+    if root.icon != "": Icon {
+        d: root.icon;
+        size: root.size;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+    if root.label != "": Text {
+        text: root.label;
+        color: white;
+        font-size: 13px;
+        font-weight: 700;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// Estado del reproductor real (mpv). Lo actualiza el código Rust.
+
+export component SectionTitle inherits Text {
+    font-size: 18px;
+    font-weight: 700;
+    color: Theme.text;
+}
+
+/// Botón chico redondeado, para elegir temporadas o filtros.
+export component Chip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked;
+    height: 32px;
+    width: txt.preferred-width + 28px;
+    border-radius: 16px;
+    background: active ? Theme.accent : ta.has-hover ? #ffffff26 : #ffffff14;
+    animate background { duration: 100ms; }
+    txt := Text {
+        text: root.label;
+        color: root.active ? white : Theme.text;
+        font-size: 13px;
+        font-weight: root.active ? 600 : 400;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}

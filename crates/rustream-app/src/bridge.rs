@@ -1,0 +1,778 @@
+//! Puente entre stremio-core y la interfaz Slint.
+//!
+//! Todo lo de este módulo corre en el hilo de la interfaz. Cada vez que el modelo de
+//! stremio-core cambia (o llega una imagen) se agenda un `refresh`, que vuelve a armar lo que se
+//! ve a partir del modelo. Las filas se actualizan en el lugar, para no perder el desplazamiento.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Duration;
+
+use futures::channel::mpsc::Receiver;
+use futures::StreamExt;
+use rustream_env::model::{actions, CoreEvent, CoreRuntime, DesktopModel, DesktopModelField};
+use rustream_env::stremio_core::models::catalogs_with_extra::CatalogsWithExtra;
+use rustream_env::stremio_core::models::common::{Loadable, ResourceLoadable};
+use rustream_env::stremio_core::types::addon::Descriptor;
+use rustream_env::stremio_core::types::resource::{
+    MetaItemPreview, Stream, StreamSource as CoreSource, Video,
+};
+use rustream_env::DesktopEnv;
+use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
+
+use crate::images::{self, Kind};
+use crate::{AppWindow, CatalogRow, Episode, StreamSource, Title};
+
+/// Cuántos catálogos de inicio se piden a los addons.
+const BOARD_CATALOGS: usize = 20;
+/// Demora para juntar varios cambios seguidos en un solo `refresh`.
+const REFRESH_DELAY: Duration = Duration::from_millis(40);
+
+thread_local! {
+    static BRIDGE: RefCell<Option<Bridge>> = const { RefCell::new(None) };
+}
+
+struct Bridge {
+    app: Weak<AppWindow>,
+    runtime: CoreRuntime,
+    cache_dir: PathBuf,
+    images: HashMap<String, Image>,
+    requested: HashSet<String>,
+    refresh_scheduled: bool,
+
+    rows: Rc<VecModel<CatalogRow>>,
+    row_keys: Vec<String>,
+    hero_key: String,
+    search_rows: Rc<VecModel<CatalogRow>>,
+    search_keys: Vec<String>,
+
+    /// Título abierto en el detalle: (tipo, id).
+    open: Option<(String, String)>,
+    detail_key: String,
+    seasons: Vec<u32>,
+    selected_season: usize,
+    episodes_key: String,
+    streams: Vec<StreamSource>,
+    streams_key: String,
+}
+
+/// Arranca el puente: conecta los callbacks, pide los catálogos de inicio y escucha los cambios
+/// del modelo.
+pub fn start(app: &AppWindow, runtime: CoreRuntime, rx: Receiver<CoreEvent>, cache_dir: PathBuf) {
+    let _ = std::fs::create_dir_all(&cache_dir);
+    let rows = Rc::new(VecModel::<CatalogRow>::default());
+    let search_rows = Rc::new(VecModel::<CatalogRow>::default());
+    app.set_rows(ModelRc::from(rows.clone()));
+    app.set_search_rows(ModelRc::from(search_rows.clone()));
+
+    BRIDGE.with(|cell| {
+        *cell.borrow_mut() = Some(Bridge {
+            app: app.as_weak(),
+            runtime: runtime.clone(),
+            cache_dir,
+            images: HashMap::new(),
+            requested: HashSet::new(),
+            refresh_scheduled: false,
+            rows,
+            row_keys: vec![],
+            hero_key: String::new(),
+            search_rows,
+            search_keys: vec![],
+            open: None,
+            detail_key: String::new(),
+            seasons: vec![],
+            selected_season: 0,
+            episodes_key: String::new(),
+            streams: vec![],
+            streams_key: String::new(),
+        })
+    });
+
+    app.on_open_title(open_title);
+    app.on_search(search);
+    app.on_select_season(|index| {
+        with(|b| b.selected_season = index.max(0) as usize);
+        schedule_refresh();
+    });
+    app.on_select_episode(select_episode);
+
+    // Los cambios del modelo llegan por este canal desde el runtime de tareas.
+    let log_core = std::env::var_os("RUSTREAM_LOG_CORE").is_some();
+    DesktopEnv::spawn(async move {
+        let mut rx = rx;
+        while let Some(event) = rx.next().await {
+            match event {
+                CoreEvent::NewState(..) => {
+                    let _ = slint::invoke_from_event_loop(schedule_refresh);
+                }
+                CoreEvent::CoreEvent(event) if log_core => eprintln!("[core] {event:?}"),
+                CoreEvent::CoreEvent(_) => {}
+            }
+        }
+    });
+
+    runtime.dispatch(actions::load_board());
+    runtime.dispatch(actions::load_catalogs_range(
+        DesktopModelField::Board,
+        0..BOARD_CATALOGS,
+    ));
+}
+
+/// La primera fuente reproducible del título abierto.
+pub fn first_playable() -> Option<StreamSource> {
+    with(|b| b.streams.iter().find(|s| s.playable).cloned()).flatten()
+}
+
+fn with<R>(f: impl FnOnce(&mut Bridge) -> R) -> Option<R> {
+    BRIDGE.with(|cell| cell.borrow_mut().as_mut().map(f))
+}
+
+fn dispatch(action: rustream_env::stremio_core::runtime::RuntimeAction<DesktopEnv, DesktopModel>) {
+    // Se clona el runtime para no tener el puente prestado mientras el core procesa la acción.
+    if let Some(runtime) = with(|b| b.runtime.clone()) {
+        runtime.dispatch(action);
+    }
+}
+
+fn schedule_refresh() {
+    let first = with(|b| !std::mem::replace(&mut b.refresh_scheduled, true)).unwrap_or(false);
+    if first {
+        slint::Timer::single_shot(REFRESH_DELAY, || {
+            with(|b| {
+                b.refresh_scheduled = false;
+                b.refresh();
+            });
+        });
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Callbacks de la interfaz
+// ---------------------------------------------------------------------------------------------
+
+fn open_title(title: Title) {
+    let action = with(|b| {
+        b.open = Some((title.kind.to_string(), title.id.to_string()));
+        b.detail_key.clear();
+        b.episodes_key.clear();
+        b.streams_key.clear();
+        b.streams.clear();
+        b.seasons.clear();
+        b.selected_season = 0;
+        if let Some(app) = b.app.upgrade() {
+            app.set_selected(title.clone());
+            app.set_detail_status(SharedString::new());
+            app.set_is_series(title.kind == "series");
+            app.set_seasons(ModelRc::default());
+            app.set_episodes(ModelRc::default());
+            app.set_selected_episode(SharedString::new());
+            app.set_streams(ModelRc::default());
+            app.set_streams_status("Buscando fuentes…".into());
+            app.set_can_play(false);
+        }
+        actions::load_meta_details(&title.kind, &title.id)
+    });
+    if let Some(action) = action {
+        dispatch(action);
+        schedule_refresh();
+    }
+}
+
+fn search(query: SharedString) {
+    let query = query.trim().to_string();
+    if query.is_empty() {
+        return;
+    }
+    with(|b| {
+        b.search_keys.clear();
+        b.search_rows.set_vec(vec![]);
+        if let Some(app) = b.app.upgrade() {
+            app.set_search_status("Buscando…".into());
+        }
+    });
+    dispatch(actions::search(&query));
+    dispatch(actions::load_catalogs_range(
+        DesktopModelField::Search,
+        0..BOARD_CATALOGS,
+    ));
+}
+
+fn select_episode(episode: Episode) {
+    let action = with(|b| {
+        let (kind, meta_id) = b.open.clone()?;
+        b.streams_key.clear();
+        b.streams.clear();
+        if let Some(app) = b.app.upgrade() {
+            app.set_selected_episode(episode.id.clone());
+            app.set_streams(ModelRc::default());
+            app.set_streams_status("Buscando fuentes…".into());
+            app.set_can_play(false);
+        }
+        Some(actions::load_video_streams(&kind, &meta_id, &episode.id))
+    })
+    .flatten();
+    if let Some(action) = action {
+        dispatch(action);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Del modelo a la interfaz
+// ---------------------------------------------------------------------------------------------
+
+impl Bridge {
+    fn refresh(&mut self) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let runtime = self.runtime.clone();
+        let Ok(model) = runtime.model() else { return };
+        let addons = &model.ctx.profile.addons;
+
+        // Inicio
+        let rows = self.catalog_rows(&model.board, addons, false);
+        if let Some((_, first)) = rows.first() {
+            self.update_hero(&app, first);
+        }
+        app.set_home_status(
+            match catalogs_state(&model.board) {
+                _ if !rows.is_empty() => "",
+                CatalogsState::Loading => "Cargando catálogos…",
+                _ => "No se pudieron cargar los catálogos. Revisá la conexión a internet.",
+            }
+            .into(),
+        );
+        sync_rows(&self.rows, &mut self.row_keys, rows);
+
+        // Búsqueda
+        if model.search.selected.is_some() {
+            let rows = self.catalog_rows(&model.search, addons, true);
+            app.set_search_status(
+                match catalogs_state(&model.search) {
+                    _ if !rows.is_empty() => "",
+                    CatalogsState::Loading => "Buscando…",
+                    _ => "Sin resultados.",
+                }
+                .into(),
+            );
+            sync_rows(&self.search_rows, &mut self.search_keys, rows);
+        }
+
+        // Detalle
+        self.refresh_detail(&app, &model, addons);
+    }
+
+    /// Convierte los catálogos ya cargados en filas, con una clave para saber si cambiaron.
+    fn catalog_rows(
+        &mut self,
+        catalogs: &CatalogsWithExtra,
+        addons: &[Descriptor],
+        search: bool,
+    ) -> Vec<(String, CatalogRow)> {
+        let mut rows = vec![];
+        for catalog in &catalogs.catalogs {
+            let Some(page) = catalog.first() else {
+                continue;
+            };
+            let Some(Loadable::Ready(items)) = &page.content else {
+                continue;
+            };
+            let kind = page.request.path.r#type.as_str();
+            if items.is_empty() || !matches!(kind, "movie" | "series") {
+                continue;
+            }
+            let addon = addons.iter().find(|a| a.transport_url == page.request.base);
+            let title = catalog_title(addon, &page.request.path.id, kind, search);
+            let titles: Vec<Title> = items.iter().map(|i| self.title(i)).collect();
+            let with_poster = titles.iter().filter(|t| t.has_poster).count();
+            let key = format!(
+                "{title}|{}|{}|{with_poster}",
+                titles.len(),
+                titles.first().map(|t| t.id.as_str()).unwrap_or_default()
+            );
+            rows.push((
+                key,
+                CatalogRow {
+                    title: title.into(),
+                    items: ModelRc::new(VecModel::from(titles)),
+                },
+            ));
+        }
+        rows
+    }
+
+    fn update_hero(&mut self, app: &AppWindow, row: &CatalogRow) {
+        let hero = row.items.iter().find(|t| !t.background_url.is_empty());
+        let Some(mut hero) = hero else { return };
+        if let Some(image) = self.image(hero.background_url.as_str(), Kind::Background) {
+            hero.background = image;
+            hero.has_background = true;
+        }
+        let key = format!("{}|{}", hero.id, hero.has_background);
+        if key != self.hero_key {
+            self.hero_key = key;
+            app.set_hero(hero);
+            app.set_has_hero(true);
+        }
+    }
+
+    fn refresh_detail(&mut self, app: &AppWindow, model: &DesktopModel, addons: &[Descriptor]) {
+        let Some((kind, id)) = self.open.clone() else {
+            return;
+        };
+        let details = &model.meta_details;
+        let Some(selected) = &details.selected else {
+            return;
+        };
+        // El core todavía puede tener la ficha anterior.
+        if selected.meta_path.id != id {
+            return;
+        }
+
+        // Ficha
+        let meta = details.meta_items.iter().find_map(|m| match &m.content {
+            Some(Loadable::Ready(meta)) => Some(meta),
+            _ => None,
+        });
+        let videos: &[Video] = meta.map(|m| m.videos.as_slice()).unwrap_or_default();
+        match meta {
+            Some(meta) => {
+                let mut title = self.title(&meta.preview);
+                if let Some(image) =
+                    self.image_opt(meta.preview.background.as_ref(), Kind::Background)
+                {
+                    title.background = image;
+                    title.has_background = true;
+                }
+                let key = format!(
+                    "{}|{}|{}|{}",
+                    title.id,
+                    title.has_poster,
+                    title.has_background,
+                    title.description.len()
+                );
+                if key != self.detail_key {
+                    self.detail_key = key;
+                    app.set_selected(title);
+                }
+                app.set_detail_status(SharedString::new());
+            }
+            None => {
+                let failed = !details.meta_items.is_empty()
+                    && details
+                        .meta_items
+                        .iter()
+                        .all(|m| matches!(m.content, Some(Loadable::Err(_))));
+                app.set_detail_status(if failed {
+                    "No se pudo cargar la información de este título.".into()
+                } else {
+                    SharedString::new()
+                });
+            }
+        }
+
+        // Temporadas y episodios
+        let mut seasons: Vec<u32> = videos
+            .iter()
+            .filter_map(|v| v.series_info.as_ref().map(|s| s.season))
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        // Los especiales (temporada 0) van al final.
+        seasons.sort_by_key(|s| if *s == 0 { u32::MAX } else { *s });
+        let is_series = kind == "series" || !seasons.is_empty();
+        app.set_is_series(is_series);
+        let stream_video = selected.stream_path.as_ref().map(|p| p.id.clone());
+        if seasons != self.seasons {
+            // Si ya hay un episodio elegido, se muestra su temporada.
+            self.selected_season = stream_video
+                .as_ref()
+                .and_then(|vid| videos.iter().find(|v| &v.id == vid))
+                .and_then(|v| v.series_info.as_ref())
+                .and_then(|info| seasons.iter().position(|s| *s == info.season))
+                .unwrap_or(0);
+            self.seasons = seasons.clone();
+            let labels: Vec<SharedString> = seasons
+                .iter()
+                .map(|s| match s {
+                    0 => "Especiales".into(),
+                    n => format!("Temporada {n}").into(),
+                })
+                .collect();
+            app.set_seasons(ModelRc::new(VecModel::from(labels)));
+        }
+        if let Some(season) = self.seasons.get(self.selected_season).copied() {
+            let episodes: Vec<Episode> = videos
+                .iter()
+                .filter(|v| v.series_info.as_ref().map(|s| s.season) == Some(season))
+                .map(episode)
+                .collect();
+            let key = format!("{id}|{season}|{}", episodes.len());
+            if key != self.episodes_key {
+                self.episodes_key = key;
+                app.set_selected_season(self.selected_season as i32);
+                app.set_episodes(ModelRc::new(VecModel::from(episodes)));
+            }
+        }
+        if is_series {
+            if let Some(video) = &stream_video {
+                app.set_selected_episode(video.into());
+            }
+        }
+
+        // Fuentes
+        let lists: Vec<&ResourceLoadable<Vec<Stream>>> = details
+            .meta_streams
+            .iter()
+            .chain(details.streams.iter())
+            .collect();
+        let mut streams: Vec<StreamSource> = vec![];
+        for list in &lists {
+            if let Some(Loadable::Ready(items)) = &list.content {
+                let addon = addons
+                    .iter()
+                    .find(|a| a.transport_url == list.request.base)
+                    .map(|a| a.manifest.name.as_str())
+                    .unwrap_or("Addon");
+                // Los enlaces externos (tiendas, sitios web) no se pueden reproducir: se omiten.
+                streams.extend(
+                    items
+                        .iter()
+                        .filter(|s| !matches!(s.source, CoreSource::External { .. }))
+                        .map(|s| stream_source(addon, s)),
+                );
+            }
+        }
+        if let Some(meta) = meta {
+            if !is_series || stream_video.is_some() {
+                streams.extend(
+                    meta.preview
+                        .trailer_streams
+                        .iter()
+                        .map(|s| stream_source("Tráiler", s)),
+                );
+            }
+        }
+        let loading = lists
+            .iter()
+            .any(|l| matches!(l.content, None | Some(Loadable::Loading)));
+        let status = if is_series && stream_video.is_none() {
+            "Elegí un episodio para ver sus fuentes."
+        } else if loading {
+            "Buscando fuentes…"
+        } else if streams.is_empty() {
+            "No se encontraron fuentes. Instalá addons de fuentes para ver más (Fase 3)."
+        } else {
+            ""
+        };
+        app.set_streams_status(status.into());
+        let key = format!(
+            "{}|{}",
+            stream_video.unwrap_or_default(),
+            streams
+                .iter()
+                .map(|s| s.url.as_str())
+                .collect::<Vec<_>>()
+                .join("|")
+        );
+        if key != self.streams_key {
+            self.streams_key = key;
+            app.set_can_play(streams.iter().any(|s| s.playable));
+            app.set_streams(ModelRc::new(VecModel::from(streams.clone())));
+            self.streams = streams;
+        }
+    }
+
+    fn title(&mut self, item: &MetaItemPreview) -> Title {
+        let rating = item
+            .links
+            .iter()
+            .find(|l| l.category == "imdb")
+            .map(|l| l.name.clone())
+            .unwrap_or_default();
+        let genre = item
+            .links
+            .iter()
+            .filter(|l| l.category == "Genres")
+            .take(2)
+            .map(|l| l.name.as_str())
+            .collect::<Vec<_>>()
+            .join(" / ");
+        let (c1, c2) = fallback_colors(&item.id);
+        let poster_url = item
+            .poster
+            .as_ref()
+            .map(|u| u.to_string())
+            .unwrap_or_default();
+        let background_url = item
+            .background
+            .as_ref()
+            .map(|u| u.to_string())
+            .unwrap_or_default();
+        let poster = self.image_opt(item.poster.as_ref(), Kind::Poster);
+        // El fondo solo se descarga donde se usa (destacado y detalle).
+        let background = self.images.get(&background_url).cloned();
+        Title {
+            id: item.id.as_str().into(),
+            kind: item.r#type.as_str().into(),
+            name: item.name.as_str().into(),
+            year: item.release_info.clone().unwrap_or_default().into(),
+            genre: genre.into(),
+            rating: rating.into(),
+            runtime: item.runtime.clone().unwrap_or_default().into(),
+            description: item.description.clone().unwrap_or_default().into(),
+            c1,
+            c2,
+            progress: 0.0,
+            has_poster: poster.is_some(),
+            poster: poster.unwrap_or_default(),
+            poster_url: poster_url.into(),
+            has_background: background.is_some(),
+            background: background.unwrap_or_default(),
+            background_url: background_url.into(),
+        }
+    }
+
+    fn image_opt(&mut self, url: Option<&impl ToString>, kind: Kind) -> Option<Image> {
+        self.image(&url?.to_string(), kind)
+    }
+
+    /// La imagen si ya está cargada; si no, la pide (una sola vez) y devuelve `None`.
+    fn image(&mut self, url: &str, kind: Kind) -> Option<Image> {
+        if url.is_empty() {
+            return None;
+        }
+        if let Some(image) = self.images.get(url) {
+            return Some(image.clone());
+        }
+        if self.requested.insert(url.to_string()) {
+            let url = url.to_string();
+            let dir = self.cache_dir.clone();
+            DesktopEnv::spawn(async move {
+                let Some(buffer) = images::load(url.clone(), kind, dir).await else {
+                    return;
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    with(|b| b.images.insert(url, Image::from_rgba8(buffer)));
+                    schedule_refresh();
+                });
+            });
+        }
+        None
+    }
+}
+
+enum CatalogsState {
+    Loading,
+    Done,
+}
+
+fn catalogs_state(catalogs: &CatalogsWithExtra) -> CatalogsState {
+    let loading = catalogs.selected.is_none()
+        || catalogs
+            .catalogs
+            .iter()
+            .filter_map(|c| c.first())
+            .any(|p| matches!(p.content, Some(Loadable::Loading)));
+    if loading {
+        CatalogsState::Loading
+    } else {
+        CatalogsState::Done
+    }
+}
+
+/// Actualiza las filas en el lugar: solo cambia las que tienen una clave distinta.
+fn sync_rows(
+    model: &VecModel<CatalogRow>,
+    keys: &mut Vec<String>,
+    rows: Vec<(String, CatalogRow)>,
+) {
+    let count = rows.len();
+    for (i, (key, row)) in rows.into_iter().enumerate() {
+        if i < model.row_count() {
+            if keys.get(i) != Some(&key) {
+                model.set_row_data(i, row);
+                keys[i] = key;
+            }
+        } else {
+            model.push(row);
+            keys.push(key);
+        }
+    }
+    while model.row_count() > count {
+        model.remove(model.row_count() - 1);
+    }
+    keys.truncate(count);
+}
+
+fn catalog_title(addon: Option<&Descriptor>, id: &str, kind: &str, search: bool) -> String {
+    let kind_label = match kind {
+        "movie" => "Películas",
+        "series" => "Series",
+        other => other,
+    };
+    let addon_name = addon.map(|a| a.manifest.name.as_str()).unwrap_or("Addon");
+    if search {
+        return format!("{kind_label} · {addon_name}");
+    }
+    match (id, kind) {
+        ("top", "movie") => "Películas populares".into(),
+        ("top", "series") => "Series populares".into(),
+        ("imdbRating", "movie") => "Películas mejor valoradas".into(),
+        ("imdbRating", "series") => "Series mejor valoradas".into(),
+        _ => {
+            let name = addon
+                .and_then(|a| {
+                    a.manifest
+                        .catalogs
+                        .iter()
+                        .find(|c| c.id == id && c.r#type == kind)
+                })
+                .and_then(|c| c.name.clone())
+                .unwrap_or_else(|| id.to_string());
+            format!("{name} · {kind_label}")
+        }
+    }
+}
+
+fn episode(video: &Video) -> Episode {
+    let number = video.series_info.as_ref().map(|s| s.episode).unwrap_or(0);
+    let name = if video.title.trim().is_empty() {
+        format!("Episodio {number}")
+    } else {
+        video.title.clone()
+    };
+    Episode {
+        id: video.id.as_str().into(),
+        number: number.to_string().into(),
+        name: name.into(),
+        overview: video
+            .overview
+            .as_deref()
+            .unwrap_or_default()
+            .replace('\n', " ")
+            .into(),
+        released: video
+            .released
+            .map(|d| d.format("%d/%m/%Y").to_string())
+            .unwrap_or_default()
+            .into(),
+    }
+}
+
+/// Convierte una fuente de stremio-core en una fila de la interfaz.
+fn stream_source(addon: &str, stream: &Stream) -> StreamSource {
+    let name = stream.name.clone().unwrap_or_default();
+    let mut lines = name.lines().map(str::trim).filter(|l| !l.is_empty());
+    let first = lines.next().unwrap_or_default().to_string();
+    let rest = lines.collect::<Vec<_>>().join(" ");
+    let quality = if rest.is_empty() { first } else { rest };
+    let mut info = stream
+        .description
+        .as_deref()
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let (url, playable) = match &stream.source {
+        CoreSource::Url { url } => (url.to_string(), true),
+        CoreSource::YouTube { yt_id } => (format!("https://www.youtube.com/watch?v={yt_id}"), true),
+        CoreSource::Torrent { .. } => {
+            info = join_info("Torrent: necesita el servidor de torrents (Fase 5)", &info);
+            (String::new(), false)
+        }
+        _ => {
+            info = join_info("Tipo de fuente no soportado todavía", &info);
+            (String::new(), false)
+        }
+    };
+    StreamSource {
+        addon: addon.into(),
+        quality: if quality.is_empty() {
+            "—".into()
+        } else {
+            quality.into()
+        },
+        info: info.into(),
+        url: url.into(),
+        playable,
+    }
+}
+
+fn join_info(prefix: &str, info: &str) -> String {
+    if info.is_empty() {
+        prefix.to_string()
+    } else {
+        format!("{prefix} · {info}")
+    }
+}
+
+/// Dos colores para el degradado de respaldo, elegidos a partir del id.
+fn fallback_colors(id: &str) -> (Color, Color) {
+    const PALETTE: [(u32, u32); 8] = [
+        (0x4263eb, 0x1c2541),
+        (0xae3ec9, 0x2b1a3d),
+        (0xf76707, 0x3b1f0e),
+        (0x0ca678, 0x0b2e24),
+        (0xe03131, 0x3a1212),
+        (0x1098ad, 0x0d2a33),
+        (0xf59f00, 0x3a2a07),
+        (0x7048e8, 0x1e1640),
+    ];
+    let hash = id
+        .bytes()
+        .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b.into()));
+    let (a, b) = PALETTE[hash as usize % PALETTE.len()];
+    (
+        Color::from_argb_encoded(0xff00_0000 | a),
+        Color::from_argb_encoded(0xff00_0000 | b),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_titles() {
+        assert_eq!(
+            catalog_title(None, "top", "movie", false),
+            "Películas populares"
+        );
+        assert_eq!(
+            catalog_title(None, "imdbRating", "series", false),
+            "Series mejor valoradas"
+        );
+        assert_eq!(
+            catalog_title(None, "other", "movie", false),
+            "other · Películas"
+        );
+        assert_eq!(catalog_title(None, "top", "series", true), "Series · Addon");
+    }
+
+    #[test]
+    fn stream_names() {
+        let stream: Stream = serde_json_like(
+            r#"{"url":"https://example.com/v.mp4","name":"Torrentio\n4k HDR","description":"Movie.2024\n👤 10"}"#,
+        );
+        let row = stream_source("Torrentio", &stream);
+        assert_eq!(row.quality, "4k HDR");
+        assert_eq!(row.info, "Movie.2024 · 👤 10");
+        assert!(row.playable);
+
+        let torrent: Stream = serde_json_like(
+            r#"{"infoHash":"0123456789abcdef0123456789abcdef01234567","fileIdx":0,"name":"1080p"}"#,
+        );
+        let row = stream_source("Torrentio", &torrent);
+        assert_eq!(row.quality, "1080p");
+        assert!(!row.playable);
+    }
+
+    fn serde_json_like(json: &str) -> Stream {
+        serde_json::from_str(json).unwrap()
+    }
+}

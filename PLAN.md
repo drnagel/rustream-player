@@ -40,12 +40,14 @@ El servidor de torrents corre **dentro del mismo proceso** que la app (en un hil
 - Probarla en Mac y en Windows (al menos en la CI, e idealmente en una PC o en Parallels).
 - **Listo cuando:** se ve video fluido con controles superpuestos en las dos plataformas. Si falla, se decide un plan B (ventana de mpv aparte) antes de construir todo lo demás.
 
-### Fase 2: Core conectado (1–2 semanas)
+### Fase 2: Core conectado (1–2 semanas) ✅ completada
 - `rustream-env`: `fetch` con `reqwest`, almacenamiento en archivos JSON en la carpeta de datos de cada sistema y tareas con `tokio`.
 - Puente entre el `Runtime` de stremio-core y Slint: las acciones de la interfaz llegan al core y los cambios de estado vuelven a la pantalla.
 - Carga y caché de pósters (descarga asíncrona y caché en disco).
 - Pantallas reales: inicio con catálogos de Cinemeta, detalle de película o serie (con temporadas y episodios) y búsqueda.
 - **Listo cuando:** el prototipo visual muestra contenido real en lugar de las películas inventadas.
+- Resultado: inicio con los catálogos de Cinemeta y un destacado, búsqueda, detalle con temporadas, episodios y fuentes. Las fuentes con URL directa y los tráilers de YouTube (vía `yt-dlp`) se reproducen en mpv; las de torrent quedan marcadas hasta la Fase 5. Los datos se guardan en la carpeta de datos del sistema (`Rustream/`) y las imágenes en la caché (`Rustream/images`).
+- Pendiente para más adelante: quitar de los addons por defecto los que dependen de servidores de Stremio (WatchHub legacy, el addon local en `127.0.0.1:11470`, que va a responder nuestro servidor de la Fase 5).
 
 ### Fase 3: Addons (1 semana)
 - Instalar un addon pegando la URL del manifest; listar, ordenar y desinstalar.

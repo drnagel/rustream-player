@@ -16,6 +16,13 @@ slint.workspace = true
 rustream-env.workspace = true
 rustream-player.workspace = true
 rustream-server.workspace = true
+dirs = "6"
+futures = "0.3"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+tokio = { version = "1", features = ["sync", "fs", "rt"] }
 
 [build-dependencies]
 slint-build.workspace = true
+
+[dev-dependencies]
+serde_json = "1"

@@ -1,0 +1,165 @@
+// Pantalla del reproductor: el video de mpv se dibuja debajo y los controles encima.
+
+import { Theme, Icons, Icon } from "theme.slint";
+import { IconButton } from "widgets.slint";
+import { Title } from "types.slint";
+
+export global PlayerState {
+    in property <bool> playing;
+    in property <bool> buffering;
+    /// Posición de 0 a 1.
+    in property <float> position;
+    in property <string> time-label: "0:00 / 0:00";
+    in property <string> error;
+    callback start();
+    callback stop();
+    callback toggle-play();
+    /// Salta a una posición de 0 a 1.
+    callback seek(float);
+    /// Salta N segundos (negativo = atrás).
+    callback skip(float);
+    callback toggle-fullscreen();
+}
+
+export component PlayerPage inherits Rectangle {
+    in property <Title> item;
+    callback back();
+    // Fondo transparente: el video de mpv se dibuja debajo de la interfaz.
+    background: transparent;
+
+    if PlayerState.buffering && PlayerState.error == "": Text {
+        text: "Cargando…";
+        color: #ffffffb0;
+        font-size: 16px;
+    }
+    if PlayerState.error != "": Text {
+        text: PlayerState.error;
+        color: #ff8a80;
+        font-size: 15px;
+        wrap: word-wrap;
+        horizontal-alignment: center;
+        width: parent.width * 0.7;
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == " ") {
+                PlayerState.toggle-play();
+                return accept;
+            }
+            if (event.text == Key.LeftArrow) {
+                PlayerState.skip(-10);
+                return accept;
+            }
+            if (event.text == Key.RightArrow) {
+                PlayerState.skip(10);
+                return accept;
+            }
+            if (event.text == "f") {
+                PlayerState.toggle-fullscreen();
+                return accept;
+            }
+            if (event.text == Key.Escape) {
+                root.back();
+                return accept;
+            }
+            reject
+        }
+        hover := TouchArea {
+            clicked => {
+                keys.focus();
+                PlayerState.toggle-play();
+            }
+            double-clicked => { PlayerState.toggle-fullscreen(); }
+        }
+    }
+    init => { keys.focus(); }
+
+    // Barra superior
+    Rectangle {
+        y: 0;
+        height: 90px;
+        background: @linear-gradient(180deg, #000000b0 0%, #00000000 100%);
+        opacity: hover.has-hover || !PlayerState.playing ? 1 : 0;
+        animate opacity { duration: 250ms; }
+        HorizontalLayout {
+            padding: 20px;
+            spacing: 12px;
+            alignment: start;
+            IconButton { icon: Icons.arrow-left; y: 0; clicked => { root.back(); } }
+            VerticalLayout {
+                alignment: start;
+                padding-top: 2px;
+                Text { text: root.item.name; color: white; font-size: 18px; font-weight: 700; }
+                Text { text: root.item.year + " · " + root.item.genre; color: #ffffffa0; font-size: 12px; }
+            }
+        }
+    }
+
+    // Controles inferiores
+    Rectangle {
+        y: parent.height - self.height;
+        height: 130px;
+        background: @linear-gradient(0deg, #000000d0 0%, #00000000 100%);
+        opacity: hover.has-hover || !PlayerState.playing ? 1 : 0;
+        animate opacity { duration: 250ms; }
+        VerticalLayout {
+            padding: 24px;
+            padding-top: 40px;
+            spacing: 10px;
+            // Barra de progreso
+            seek := Rectangle {
+                height: 18px;
+                Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    height: seek-ta.has-hover ? 6px : 4px;
+                    border-radius: 3px;
+                    background: #ffffff40;
+                }
+                Rectangle {
+                    x: 0;
+                    y: (parent.height - self.height) / 2;
+                    width: parent.width * PlayerState.position;
+                    height: seek-ta.has-hover ? 6px : 4px;
+                    border-radius: 3px;
+                    background: Theme.accent;
+                }
+                Rectangle {
+                    x: parent.width * PlayerState.position - self.width / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: 14px;
+                    height: 14px;
+                    border-radius: 7px;
+                    background: white;
+                }
+                seek-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { PlayerState.seek(Math.clamp(self.mouse-x / self.width, 0, 1)); }
+                    moved => {
+                        if (self.pressed) {
+                            PlayerState.seek(Math.clamp(self.mouse-x / self.width, 0, 1));
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                IconButton { icon: PlayerState.playing ? Icons.pause : Icons.play; size: 20px; clicked => { PlayerState.toggle-play(); } }
+                IconButton { icon: Icons.back10; clicked => { PlayerState.skip(-10); } }
+                IconButton { icon: Icons.fwd10; clicked => { PlayerState.skip(10); } }
+                IconButton { icon: Icons.volume; }
+                Text {
+                    vertical-alignment: center;
+                    color: white;
+                    font-size: 13px;
+                    text: PlayerState.time-label;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                IconButton { label: "CC"; }
+                IconButton { icon: Icons.audio; }
+                IconButton { icon: Icons.settings; }
+                IconButton { icon: Icons.fullscreen; clicked => { PlayerState.toggle-fullscreen(); } }
+            }
+        }
+    }
+}

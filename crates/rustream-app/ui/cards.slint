@@ -1,0 +1,199 @@
+// Tarjetas y filas de la interfaz.
+
+import { Theme, Icons, Icon } from "theme.slint";
+import { SectionTitle } from "widgets.slint";
+import { Title, CatalogRow, StreamSource, Episode } from "types.slint";
+
+export component PosterCard inherits Rectangle {
+    in property <Title> item;
+    callback clicked;
+    width: 154px;
+    height: 231px;
+    border-radius: 10px;
+    clip: true;
+    background: @linear-gradient(155deg, item.c1 0%, item.c2 100%);
+
+    if !root.item.has-poster: Rectangle {
+        Rectangle {
+            x: parent.width * 0.35;
+            y: -parent.height * 0.15;
+            width: parent.width;
+            height: parent.width;
+            border-radius: self.width / 2;
+            background: #ffffff14;
+        }
+        Rectangle {
+            y: parent.height * 0.45;
+            height: parent.height * 0.55;
+            background: @linear-gradient(180deg, #00000000 0%, #000000d0 100%);
+        }
+        Text {
+            x: 10px;
+            y: parent.height - 66px;
+            width: parent.width - 20px;
+            height: 40px;
+            text: root.item.name;
+            wrap: word-wrap;
+            vertical-alignment: bottom;
+            font-size: 14px;
+            font-weight: 700;
+            color: white;
+        }
+        Text {
+            x: 10px;
+            y: parent.height - 22px;
+            text: root.item.year;
+            font-size: 11px;
+            color: #ffffffb3;
+        }
+    }
+    if root.item.has-poster: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.item.poster;
+        image-fit: cover;
+    }
+    Rectangle {
+        border-radius: 10px;
+        border-width: ta.has-hover ? 2px : 0px;
+        border-color: Theme.accent;
+        background: ta.has-hover ? #ffffff12 : transparent;
+        animate background { duration: 120ms; }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// Una fila con título y pósters que se desplazan en horizontal.
+export component CatalogRowView inherits VerticalLayout {
+    in property <CatalogRow> data;
+    callback open(Title);
+    spacing: 12px;
+    SectionTitle { text: root.data.title; }
+    Flickable {
+        height: 231px;
+        HorizontalLayout {
+            spacing: 16px;
+            alignment: start;
+            for t in root.data.items: PosterCard {
+                item: t;
+                clicked => { root.open(t); }
+            }
+        }
+    }
+}
+
+export component StreamRow inherits Rectangle {
+    in property <StreamSource> source;
+    callback clicked;
+    height: 60px;
+    border-radius: 10px;
+    background: ta.has-hover && root.source.playable ? #ffffff14 : Theme.card;
+    opacity: root.source.playable ? 1 : 0.55;
+    animate background { duration: 100ms; }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 14px;
+        Rectangle {
+            width: 64px;
+            height: 26px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 6px;
+            background: Theme.accent-soft;
+            Text {
+                text: root.source.quality;
+                color: Theme.accent;
+                font-size: 12px;
+                font-weight: 700;
+                overflow: elide;
+                width: parent.width - 8px;
+                horizontal-alignment: center;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.source.addon;
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.source.info;
+                color: Theme.muted;
+                font-size: 12px;
+                overflow: elide;
+            }
+        }
+        Icon {
+            d: Icons.play;
+            size: 14px;
+            tint: ta.has-hover && root.source.playable ? Theme.accent : Theme.muted;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: root.source.playable ? pointer : default;
+        clicked => {
+            if (root.source.playable) {
+                root.clicked();
+            }
+        }
+    }
+}
+
+export component EpisodeRow inherits Rectangle {
+    in property <Episode> episode;
+    in property <bool> active;
+    callback clicked;
+    height: 64px;
+    border-radius: 10px;
+    background: root.active ? Theme.accent-soft : ta.has-hover ? #ffffff10 : transparent;
+    animate background { duration: 100ms; }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 14px;
+        Text {
+            width: 36px;
+            text: root.episode.number;
+            color: root.active ? Theme.accent : Theme.muted;
+            font-size: 18px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            Text {
+                text: root.episode.name;
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.episode.overview;
+                color: Theme.muted;
+                font-size: 12px;
+                overflow: elide;
+            }
+        }
+        Text {
+            text: root.episode.released;
+            color: Theme.muted;
+            font-size: 12px;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}

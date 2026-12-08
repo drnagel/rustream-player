@@ -3,7 +3,7 @@
 Reproductor multimedia de escritorio escrito en Rust, con interfaz nativa en [Slint](https://slint.dev) y reproducción con [mpv](https://mpv.io).
 Es compatible con el protocolo de addons de Stremio: catálogos, metadatos, fuentes y subtítulos.
 
-> **Estado:** en desarrollo temprano (Fase 1). La interfaz muestra datos de ejemplo y el reproductor ya dibuja video real de mpv dentro de la ventana. Ver [PLAN.md](PLAN.md).
+> **Estado:** en desarrollo temprano (Fase 2). La interfaz muestra catálogos reales de los addons (inicio, búsqueda, detalle con temporadas y episodios) y reproduce con mpv dentro de la ventana las fuentes con URL directa y los tráilers. Los torrents llegan en la Fase 5. Ver [PLAN.md](PLAN.md).
 
 ## Características previstas
 
@@ -39,8 +39,12 @@ Variables útiles para desarrollo:
 
 | Variable | Qué hace |
 |---|---|
-| `RUSTREAM_VIDEO` | URL o archivo que reproduce el botón "Reproducir" (por defecto, el tráiler de Sintel) |
-| `RUSTREAM_PAGE=2` | Abre directamente el reproductor |
+| `RUSTREAM_OPEN=tipo/id` | Abre directamente un detalle, por ejemplo `series/tt0903747` |
+| `RUSTREAM_SEARCH=texto` | Abre directamente una búsqueda |
+| `RUSTREAM_PAGE=2` | Abre directamente el reproductor con un video de prueba |
+| `RUSTREAM_VIDEO` | URL o archivo para `RUSTREAM_PAGE=2` (por defecto, el tráiler de Sintel) |
+| `RUSTREAM_LOG_FETCH=1` | Muestra cada pedido HTTP que hace el core |
+| `RUSTREAM_LOG_CORE=1` | Muestra los eventos y el registro de stremio-core |
 | `RUSTREAM_MPV_LOG=v` | Muestra el registro de mpv en la terminal |
 
 Atajos del reproductor: espacio (pausa), ← / → (10 segundos), `f` o doble clic (pantalla completa), Esc (volver).

@@ -1,0 +1,47 @@
+// Estructuras de datos que llena el código Rust a partir de stremio-core.
+
+/// Un título (película, serie, canal) tal como se muestra en la interfaz.
+export struct Title {
+    id: string,
+    kind: string,
+    name: string,
+    year: string,
+    genre: string,
+    rating: string,
+    runtime: string,
+    description: string,
+    // Colores de respaldo mientras no hay póster.
+    c1: color,
+    c2: color,
+    progress: float,
+    poster: image,
+    has-poster: bool,
+    poster-url: string,
+    background: image,
+    has-background: bool,
+    background-url: string,
+}
+
+/// Una fila de catálogo ("Películas populares", resultados de búsqueda, etc.).
+export struct CatalogRow {
+    title: string,
+    items: [Title],
+}
+
+/// Una fuente para reproducir, devuelta por un addon.
+export struct StreamSource {
+    addon: string,
+    quality: string,
+    info: string,
+    url: string,
+    playable: bool,
+}
+
+/// Un episodio de una serie.
+export struct Episode {
+    id: string,
+    number: string,
+    name: string,
+    overview: string,
+    released: string,
+}

@@ -1,0 +1,47 @@
+// Colores, iconos vectoriales y el componente Icon.
+
+export global Theme {
+    out property <color> bg: #0e0f13;
+    out property <color> panel: #15161c;
+    out property <color> card: #1e1f27;
+    out property <color> border: #2a2b35;
+    out property <color> accent: #ff6a3d;
+    out property <color> accent-soft: #ff6a3d26;
+    out property <color> text: #f3f3f6;
+    out property <color> muted: #9a9cab;
+}
+
+
+export global Icons {
+    out property <string> home: "M3 11 L12 3 L21 11 M5 9.5 L5 21 L19 21 L19 9.5";
+    out property <string> discover: "M12 2 A10 10 0 1 0 12 22 A10 10 0 1 0 12 2 Z M16 8 L14 14 L8 16 L10 10 Z";
+    out property <string> library: "M4 4 L4 20 M9 4 L9 20 M14 4.5 L19 19.5";
+    out property <string> addons: "M12 2 A10 10 0 1 0 12 22 A10 10 0 1 0 12 2 Z M12 7 L12 17 M7 12 L17 12";
+    out property <string> settings: "M12 8 A4 4 0 1 0 12 16 A4 4 0 1 0 12 8 Z M12 1.5 L12 4.5 M12 19.5 L12 22.5 M1.5 12 L4.5 12 M19.5 12 L22.5 12 M4.6 4.6 L6.7 6.7 M17.3 17.3 L19.4 19.4 M4.6 19.4 L6.7 17.3 M17.3 6.7 L19.4 4.6";
+    out property <string> search: "M11 4 A7 7 0 1 0 11 18 A7 7 0 1 0 11 4 Z M16 16 L21 21";
+    out property <string> info: "M12 2 A10 10 0 1 0 12 22 A10 10 0 1 0 12 2 Z M12 11 L12 17 M12 7 L12 8";
+    out property <string> plus: "M12 4 L12 20 M4 12 L20 12";
+    out property <string> pause: "M8 5 L8 19 M16 5 L16 19";
+    out property <string> play: "M7 4 L19 12 L7 20 Z";
+    out property <string> back10: "M3 12 A9 9 0 1 0 6 5.3 M3 3 L3 9 L9 9";
+    out property <string> fwd10: "M21 12 A9 9 0 1 1 18 5.3 M21 3 L21 9 L15 9";
+    out property <string> volume: "M4 9 L8 9 L13 4 L13 20 L8 15 L4 15 Z M17 8.5 A5 5 0 0 1 17 15.5 M19.5 6 A8.5 8.5 0 0 1 19.5 18";
+    out property <string> audio: "M9 18 L9 5 L20 3 L20 16 M9 18 A3 3 0 1 1 3 18 A3 3 0 1 1 9 18 Z M20 16 A3 3 0 1 1 14 16 A3 3 0 1 1 20 16 Z";
+    out property <string> fullscreen: "M4 9 L4 4 L9 4 M15 4 L20 4 L20 9 M20 15 L20 20 L15 20 M9 20 L4 20 L4 15";
+    out property <string> arrow-left: "M19 12 L5 12 M11 6 L5 12 L11 18";
+    out property <string> user: "M12 4 A4 4 0 1 0 12 12 A4 4 0 1 0 12 4 Z M4 21 A8 7 0 0 1 20 21";
+}
+
+export component Icon inherits Path {
+    in property <string> d;
+    in property <color> tint: white;
+    in property <length> size: 18px;
+    width: size;
+    height: size;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    commands: d;
+    stroke: tint;
+    stroke-width: 2px;
+    fill: transparent;
+}

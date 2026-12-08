@@ -35,7 +35,14 @@ Idioma de trabajo con el usuario: español.
 - mpv dibuja en el notificador `BeforeRendering` (Slint ya limpió la ventana y después dibuja la interfaz encima). Por eso `PlayerPage` tiene fondo transparente y el resto de la interfaz se oculta durante la reproducción.
 - El estado del reproductor se comunica con la interfaz por el global `PlayerState` (`app.slint`), que se actualiza desde Rust cada 250 ms.
 - Enlace con libmpv: `crates/rustream-player/build.rs` (`MPV_LIB_DIR`, o Homebrew en macOS). En Windows la CI usa el paquete LGPL de zhongfly/mpv-winbuild y genera `mpv.lib` con `dumpbin` + `lib`.
-- Depuración: `RUSTREAM_VIDEO`, `RUSTREAM_PAGE=2`, `RUSTREAM_MPV_LOG=v`.
+- Depuración: `RUSTREAM_VIDEO`, `RUSTREAM_PAGE=2`, `RUSTREAM_MPV_LOG=v`, `RUSTREAM_OPEN=series/tt0903747`, `RUSTREAM_SEARCH=matrix`, `RUSTREAM_LOG_FETCH=1`, `RUSTREAM_LOG_CORE=1`.
+
+## Core e interfaz (rustream-env, rustream-app)
+
+- `rustream-env`: `DesktopEnv` (Env de stremio-core: reqwest, un JSON por clave de almacenamiento, tokio) y `DesktopModel` (`ctx`, `board`, `search`, `meta_details`). Las acciones de alto nivel están en `model::actions`.
+- `rustream-app/src/bridge.rs`: corre en el hilo de la interfaz. Cada `NewState` del core (o imagen que llega) agenda un `refresh` que rearma la pantalla desde el modelo; las filas se actualizan en el lugar con claves, para no perder el desplazamiento.
+- stremio-core solo baja el contenido de los catálogos que se piden con `ActionCatalogsWithExtra::LoadRange`.
+- La interfaz está separada en `ui/` (`theme`, `widgets`, `types`, `cards`, `sidebar`, `pages`, `player`, `app`). En un componente que hereda de un layout no usar nombres de propiedad como `row` o `col` (ya existen).
 
 ## Licencias a respetar
 

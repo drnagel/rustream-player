@@ -1,0 +1,252 @@
+// Pantallas de inicio, búsqueda y detalle.
+
+import { Theme, Icons, Icon } from "theme.slint";
+import { PillButton, SectionTitle, Chip } from "widgets.slint";
+import { Title, CatalogRow, StreamSource, Episode } from "types.slint";
+import { PosterCard, CatalogRowView, StreamRow, EpisodeRow } from "cards.slint";
+
+/// Texto de estado ("Cargando…", "Sin resultados", errores).
+component StatusText inherits Text {
+    color: Theme.muted;
+    font-size: 14px;
+    wrap: word-wrap;
+}
+
+component HeroBanner inherits Rectangle {
+    in property <Title> item;
+    callback open();
+    height: 360px;
+    border-radius: 16px;
+    clip: true;
+    background: @linear-gradient(120deg, root.item.c1 0%, root.item.c2 100%);
+    if root.item.has-background: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.item.background;
+        image-fit: cover;
+    }
+    Rectangle {
+        background: @linear-gradient(90deg, #000000e0 0%, #00000080 45%, #00000000 80%);
+    }
+    VerticalLayout {
+        padding: 40px;
+        spacing: 14px;
+        alignment: end;
+        Text {
+            text: "DESTACADO";
+            color: Theme.accent;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 2px;
+        }
+        Text {
+            text: root.item.name;
+            color: white;
+            font-size: 44px;
+            font-weight: 800;
+            overflow: elide;
+        }
+        Text {
+            text: root.item.year
+                + (root.item.genre != "" ? "  ·  " + root.item.genre : "")
+                + (root.item.runtime != "" ? "  ·  " + root.item.runtime : "")
+                + (root.item.rating != "" ? "  ·  ★ " + root.item.rating : "");
+            color: #ffffffc0;
+            font-size: 13px;
+        }
+        Text {
+            text: root.item.description;
+            color: #ffffffd8;
+            font-size: 14px;
+            wrap: word-wrap;
+            width: 560px;
+            height: min(self.preferred-height, 64px);
+            overflow: elide;
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            padding-top: 6px;
+            PillButton { label: "Ver fuentes"; icon: Icons.play; clicked => { root.open(); } }
+            PillButton { label: "Más info"; icon: Icons.info; primary: false; clicked => { root.open(); } }
+        }
+    }
+}
+
+export component HomePage inherits Flickable {
+    in property <Title> hero;
+    in property <bool> has-hero;
+    in property <[CatalogRow]> rows;
+    in property <string> status;
+    callback open(Title);
+    VerticalLayout {
+        padding: 28px;
+        padding-top: 8px;
+        spacing: 30px;
+        alignment: start;
+        if root.has-hero: HeroBanner {
+            item: root.hero;
+            open => { root.open(root.hero); }
+        }
+        if root.status != "": StatusText { text: root.status; }
+        for row in root.rows: CatalogRowView {
+            data: row;
+            open(t) => { root.open(t); }
+        }
+    }
+}
+
+export component SearchPage inherits Flickable {
+    in property <string> query;
+    in property <[CatalogRow]> rows;
+    in property <string> status;
+    callback open(Title);
+    VerticalLayout {
+        padding: 28px;
+        padding-top: 8px;
+        spacing: 30px;
+        alignment: start;
+        Text {
+            text: "Resultados para “" + root.query + "”";
+            color: Theme.text;
+            font-size: 26px;
+            font-weight: 800;
+        }
+        if root.status != "": StatusText { text: root.status; }
+        for row in root.rows: CatalogRowView {
+            data: row;
+            open(t) => { root.open(t); }
+        }
+    }
+}
+
+export component DetailPage inherits Flickable {
+    in property <Title> item;
+    in property <string> status;
+    in property <bool> is-series;
+    in property <[string]> seasons;
+    in property <int> selected-season;
+    in property <[Episode]> episodes;
+    in property <string> selected-episode;
+    in property <[StreamSource]> streams;
+    in property <string> streams-status;
+    in property <bool> can-play;
+    callback back();
+    callback play(StreamSource);
+    callback play-first();
+    callback select-season(int);
+    callback select-episode(Episode);
+    VerticalLayout {
+        padding: 28px;
+        padding-top: 8px;
+        spacing: 24px;
+        alignment: start;
+        Rectangle {
+            height: 340px;
+            border-radius: 16px;
+            clip: true;
+            background: @linear-gradient(120deg, root.item.c1 0%, root.item.c2 100%);
+            if root.item.has-background: Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.item.background;
+                image-fit: cover;
+            }
+            Rectangle {
+                background: @linear-gradient(0deg, #000000e8 0%, #00000060 100%);
+            }
+            HorizontalLayout {
+                padding: 32px;
+                spacing: 28px;
+                alignment: start;
+                PosterCard {
+                    item: root.item;
+                    y: (parent.height - self.height) / 2;
+                }
+                VerticalLayout {
+                    alignment: end;
+                    spacing: 10px;
+                    Text {
+                        text: "← Volver";
+                        color: #ffffffb0;
+                        font-size: 13px;
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.back(); }
+                        }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    Text {
+                        text: root.item.name;
+                        color: white;
+                        font-size: 38px;
+                        font-weight: 800;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: root.item.year
+                            + (root.item.genre != "" ? "  ·  " + root.item.genre : "")
+                            + (root.item.runtime != "" ? "  ·  " + root.item.runtime : "")
+                            + (root.item.rating != "" ? "  ·  ★ " + root.item.rating : "");
+                        color: #ffffffc0;
+                        font-size: 13px;
+                    }
+                    Text {
+                        text: root.item.description;
+                        color: #ffffffd8;
+                        font-size: 14px;
+                        wrap: word-wrap;
+                        width: 620px;
+                        height: min(self.preferred-height, 84px);
+                        overflow: elide;
+                    }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: start;
+                        padding-top: 4px;
+                        if root.can-play: PillButton { label: "Reproducir"; icon: Icons.play; clicked => { root.play-first(); } }
+                        PillButton { label: "Mi biblioteca"; icon: Icons.plus; primary: false; }
+                    }
+                }
+            }
+        }
+        if root.status != "": StatusText { text: root.status; }
+
+        if root.is-series && root.seasons.length > 0: VerticalLayout {
+            spacing: 12px;
+            SectionTitle { text: "Episodios"; }
+            Flickable {
+                height: 32px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    for s[i] in root.seasons: Chip {
+                        label: s;
+                        active: i == root.selected-season;
+                        clicked => { root.select-season(i); }
+                    }
+                }
+            }
+            VerticalLayout {
+                spacing: 4px;
+                for ep in root.episodes: EpisodeRow {
+                    episode: ep;
+                    active: ep.id == root.selected-episode;
+                    clicked => { root.select-episode(ep); }
+                }
+            }
+        }
+
+        SectionTitle {
+            text: root.is-series ? "Fuentes del episodio" : "Fuentes disponibles (addons)";
+        }
+        if root.streams-status != "": StatusText { text: root.streams-status; }
+        VerticalLayout {
+            spacing: 8px;
+            for s in root.streams: StreamRow {
+                source: s;
+                clicked => { root.play(s); }
+            }
+        }
+    }
+}

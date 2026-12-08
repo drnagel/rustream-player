@@ -1,6 +1,13 @@
-//! Implementación del Env de stremio-core para escritorio
+//! Conecta stremio-core con el escritorio.
 //!
-//! Fase 2 del plan: red (reqwest), almacenamiento local en JSON y tareas (tokio). Sin telemetría ni sincronización con api.strem.io.
+//! - [`DesktopEnv`]: red (reqwest), almacenamiento local en JSON y tareas (tokio).
+//!   Sin telemetría ni sincronización con api.strem.io (no hay inicio de sesión).
+//! - [`model`]: el modelo de la app y el arranque del runtime de stremio-core.
+
+mod env;
+pub mod model;
+
+pub use env::{DesktopEnv, InitError};
 
 /// Versión del crate.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

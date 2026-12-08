@@ -1,5 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod bridge;
+mod images;
+
+use rustream_env::DesktopEnv;
 use rustream_player::Player;
 use slint::ComponentHandle;
 
@@ -18,10 +22,58 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rustream_server::VERSION,
     );
 
+    // Datos locales (perfil, addons, biblioteca) y caché de imágenes.
+    let data_dir = dirs::data_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("Rustream");
+    let cache_dir = dirs::cache_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("Rustream")
+        .join("images");
+    DesktopEnv::init(data_dir)?;
+    let (runtime, rx) = rustream_env::model::start_runtime()?;
+
     rustream_player::select_backend()?;
     let app = AppWindow::new()?;
     let player = Player::new()?;
     player.attach(&app)?;
+
+    bridge::start(&app, runtime, rx, cache_dir);
+
+    // Reproduce una fuente: muestra el reproductor y le pasa la URL a mpv.
+    let play = {
+        let player = player.clone();
+        let weak = app.as_weak();
+        move |url: &str| {
+            let Some(app) = weak.upgrade() else { return };
+            player.set_active(true);
+            let error = match player.load(url) {
+                Ok(()) => String::new(),
+                Err(e) => format!("No se pudo reproducir: {e}"),
+            };
+            let state = app.global::<PlayerState>();
+            state.set_error(error.into());
+            state.set_position(0.0);
+            state.set_time_label("".into());
+            app.set_page(2);
+        }
+    };
+    app.on_play_stream({
+        let play = play.clone();
+        move |source| {
+            if source.playable {
+                play(&source.url);
+            }
+        }
+    });
+    app.on_play_first({
+        let play = play.clone();
+        move || {
+            if let Some(source) = bridge::first_playable() {
+                play(&source.url);
+            }
+        }
+    });
 
     let state = app.global::<PlayerState>();
 
@@ -122,7 +174,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
     );
 
-    // Solo para desarrollo: RUSTREAM_PAGE=1 abre el detalle, 2 el reproductor.
+    // Solo para desarrollo: RUSTREAM_OPEN=tipo/id abre un detalle (p. ej. series/tt0903747) y
+    // RUSTREAM_SEARCH=texto hace una búsqueda.
+    if let Ok(open) = std::env::var("RUSTREAM_OPEN") {
+        if let Some((kind, id)) = open.split_once('/') {
+            app.set_page(1);
+            app.invoke_open_title(Title {
+                id: id.into(),
+                kind: kind.into(),
+                name: id.into(),
+                ..Default::default()
+            });
+        }
+    } else if let Ok(query) = std::env::var("RUSTREAM_SEARCH") {
+        app.set_search_query(query.as_str().into());
+        app.set_page(3);
+        app.invoke_search(query.into());
+    }
+
+    // Solo para desarrollo: RUSTREAM_PAGE=2 abre el reproductor con el video de prueba.
     if let Ok(page) = std::env::var("RUSTREAM_PAGE") {
         let page: i32 = page.parse().unwrap_or(0);
         app.set_page(page);

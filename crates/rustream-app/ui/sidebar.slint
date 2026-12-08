@@ -1,0 +1,53 @@
+// Barra lateral de navegación.
+
+import { Theme, Icons } from "theme.slint";
+import { NavItem } from "widgets.slint";
+
+export component Sidebar inherits Rectangle {
+    in-out property <int> nav;
+    callback navigate(int);
+    background: Theme.panel;
+    width: 220px;
+    VerticalLayout {
+        padding: 18px;
+        padding-top: 28px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 10px;
+            padding-bottom: 22px;
+            padding-left: 6px;
+            Rectangle {
+                width: 34px;
+                height: 34px;
+                border-radius: 9px;
+                background: @linear-gradient(135deg, #ff8a3d 0%, #e5372a 100%);
+                Text {
+                    text: "▶";
+                    color: white;
+                    font-size: 15px;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Text {
+                    text: "Rustream";
+                    font-size: 18px;
+                    font-weight: 800;
+                    color: Theme.text;
+                }
+                Text {
+                    text: "PLAYER";
+                    font-size: 9px;
+                    letter-spacing: 3px;
+                    color: Theme.accent;
+                }
+            }
+        }
+        NavItem { icon: Icons.home; label: "Inicio"; active: root.nav == 0; clicked => { root.nav = 0; root.navigate(0); } }
+        NavItem { icon: Icons.discover; label: "Descubrir"; active: root.nav == 1; clicked => { root.nav = 1; root.navigate(1); } }
+        NavItem { icon: Icons.library; label: "Biblioteca"; active: root.nav == 2; clicked => { root.nav = 2; root.navigate(2); } }
+        NavItem { icon: Icons.addons; label: "Addons"; active: root.nav == 3; clicked => { root.nav = 3; root.navigate(3); } }
+        Rectangle { }
+        NavItem { icon: Icons.settings; label: "Ajustes"; active: root.nav == 4; clicked => { root.nav = 4; root.navigate(4); } }
+    }
+}
