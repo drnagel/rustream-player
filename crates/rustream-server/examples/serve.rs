@@ -4,6 +4,11 @@
 //! (`RUSTREAM_IDLE_SECS=10` cierra los torrents inactivos a los 10 segundos)
 
 fn main() -> anyhow::Result<()> {
+    // Registro de librqbit con RUST_LOG (por ejemplo, RUST_LOG=librqbit=debug).
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_writer(std::io::stderr)
+        .init();
     let dir = std::env::args()
         .nth(1)
         .map(std::path::PathBuf::from)
@@ -16,6 +21,11 @@ fn main() -> anyhow::Result<()> {
     {
         config.idle_timeout = std::time::Duration::from_secs(secs);
     }
+    // Para simular una conexión lenta.
+    config.download_limit = std::env::var("RUSTREAM_LIMIT_KBPS")
+        .ok()
+        .and_then(|s| s.parse::<u32>().ok())
+        .map(|kbps| kbps * 1024);
     let server = rustream_server::start(config)?;
     println!("Escuchando en {}", server.url());
     loop {

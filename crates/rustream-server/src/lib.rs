@@ -19,7 +19,10 @@ use std::{
     collections::{HashMap, HashSet},
     net::{Ipv4Addr, SocketAddr, TcpListener},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
     thread::JoinHandle,
     time::{Duration, Instant},
 };
@@ -29,9 +32,27 @@ use librqbit::{
     dht::DhtPersistenceConfig, dht::Id20, AddTorrent, AddTorrentOptions, AddTorrentResponse,
     DhtSessionConfig, ManagedTorrent, Session, SessionOptions,
 };
+use tokio_util::sync::CancellationToken;
 
 /// Versión del crate.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Trackers públicos que se suman a todos los torrents.
+const DEFAULT_TRACKERS: [&str; 8] = [
+    "udp://tracker.opentrackr.org:1337/announce",
+    "udp://open.stealth.si:80/announce",
+    "udp://tracker.torrent.eu.org:451/announce",
+    "udp://exodus.desync.com:6969/announce",
+    "udp://explodie.org:6969/announce",
+    "udp://open.demonii.com:1337/announce",
+    "udp://tracker.dler.org:6969/announce",
+    "https://tracker.gbitt.info:443/announce",
+];
+
+/// Conexiones abiertas a la vez por archivo. Al saltar, mpv abre una conexión nueva y la
+/// anterior puede quedar esperando datos sin que nadie la lea; cada una retiene un permiso de
+/// disco de librqbit, y si se juntan muchas el torrent deja de escribir. Las más viejas se cortan.
+const MAX_STREAMS_PER_FILE: usize = 2;
 
 /// Puerto que usa stremio-core por defecto.
 pub const DEFAULT_PORT: u16 = 11470;
@@ -49,6 +70,8 @@ pub struct Config {
     pub idle_timeout: Duration,
     /// Tiempo máximo para conseguir los metadatos de un magnet.
     pub metadata_timeout: Duration,
+    /// Límite de velocidad de bajada en bytes por segundo (`None`: sin límite).
+    pub download_limit: Option<u32>,
 }
 
 impl Config {
@@ -59,6 +82,7 @@ impl Config {
             cache_limit: 10 * 1024 * 1024 * 1024,
             idle_timeout: Duration::from_secs(180),
             metadata_timeout: Duration::from_secs(90),
+            download_limit: None,
         }
     }
 }
@@ -227,6 +251,57 @@ pub(crate) struct State {
     torrents: Mutex<HashMap<Id20, Entry>>,
     /// Un candado por torrent, para que dos pedidos simultáneos no lo agreguen dos veces.
     adding: Mutex<HashMap<Id20, Arc<tokio::sync::Mutex<()>>>>,
+    /// Conexiones abiertas por archivo, de la más vieja a la más nueva.
+    streams: Mutex<HashMap<(Id20, usize), Vec<OpenStream>>>,
+    next_stream: AtomicU64,
+}
+
+/// Una conexión abierta: su número y cómo cortarla.
+type OpenStream = (u64, CancellationToken);
+
+/// Mientras exista, el torrent cuenta como "en uso" y no se cierra por inactividad.
+pub(crate) struct Lease {
+    state: Arc<State>,
+    hash: Id20,
+}
+
+impl Lease {
+    fn new(state: Arc<State>, hash: Id20) -> Self {
+        if let Some(entry) = state.torrents.lock().unwrap().get_mut(&hash) {
+            entry.active += 1;
+            entry.last_used = Instant::now();
+        }
+        Self { state, hash }
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        if let Some(entry) = self.state.torrents.lock().unwrap().get_mut(&self.hash) {
+            entry.active = entry.active.saturating_sub(1);
+            entry.last_used = Instant::now();
+        }
+    }
+}
+
+/// Una conexión que sirve un archivo. Al soltarla se borra de la lista.
+pub(crate) struct StreamSlot {
+    state: Arc<State>,
+    key: (Id20, usize),
+    id: u64,
+    pub(crate) cancel: CancellationToken,
+}
+
+impl Drop for StreamSlot {
+    fn drop(&mut self) {
+        let mut streams = self.state.streams.lock().unwrap();
+        if let Some(list) = streams.get_mut(&self.key) {
+            list.retain(|(id, _)| *id != self.id);
+            if list.is_empty() {
+                streams.remove(&self.key);
+            }
+        }
+    }
 }
 
 impl State {
@@ -240,6 +315,21 @@ impl State {
                 ..Default::default()
             }),
             client_name_and_version: Some(format!("Rustream {VERSION}")),
+            // En librqbit esto solo fija los permisos de disco (8 por defecto). Cada lectura
+            // abierta retiene uno, así que hace falta margen.
+            runtime_worker_threads: Some(64),
+            // Con IPv6 (`[::]`), en macOS la DHT se cae con "Can't assign requested address"
+            // a los pocos segundos, y sin DHT los torrents sin trackers (Torrentio) no arrancan.
+            ipv4_only: true,
+            // Torrentio no manda trackers: estos aceleran la búsqueda de peers.
+            trackers: DEFAULT_TRACKERS
+                .iter()
+                .filter_map(|tracker| url::Url::parse(tracker).ok())
+                .collect(),
+            ratelimits: librqbit::limits::LimitsConfig {
+                download_bps: config.download_limit.and_then(std::num::NonZeroU32::new),
+                upload_bps: None,
+            },
             ..Default::default()
         };
         let session = Session::new_with_opts(config.cache_dir.clone(), options)
@@ -251,6 +341,8 @@ impl State {
             addr,
             torrents: Mutex::new(HashMap::new()),
             adding: Mutex::new(HashMap::new()),
+            streams: Mutex::new(HashMap::new()),
+            next_stream: AtomicU64::new(0),
         }))
     }
 
@@ -265,12 +357,12 @@ impl State {
     /// Abre el torrent (si hace falta) y se asegura de que baje el archivo pedido.
     /// Devuelve el torrent y el índice del archivo.
     async fn open(
-        &self,
+        self: &Arc<Self>,
         hash: Id20,
         file: Option<usize>,
         trackers: Vec<String>,
         must_include: &[String],
-    ) -> anyhow::Result<(Arc<ManagedTorrent>, usize)> {
+    ) -> anyhow::Result<(Arc<ManagedTorrent>, usize, Lease)> {
         let lock = self.adding.lock().unwrap().entry(hash).or_default().clone();
         let _guard = lock.lock().await;
 
@@ -289,6 +381,8 @@ impl State {
                 handle
             }
         };
+        // Desde acá el torrent está en uso, aunque todavía no haya datos para mandar.
+        let lease = Lease::new(self.clone(), hash);
 
         let file = match file {
             Some(file) => file,
@@ -312,7 +406,26 @@ impl State {
         if handle.is_paused() {
             self.session.unpause(&handle).await?;
         }
-        Ok((handle, file))
+        Ok((handle, file, lease))
+    }
+
+    /// Anota una conexión nueva para un archivo y corta las más viejas.
+    fn register_stream(self: &Arc<Self>, hash: Id20, file: usize) -> StreamSlot {
+        let id = self.next_stream.fetch_add(1, Ordering::Relaxed);
+        let cancel = CancellationToken::new();
+        let mut streams = self.streams.lock().unwrap();
+        let list = streams.entry((hash, file)).or_default();
+        list.push((id, cancel.clone()));
+        while list.len() > MAX_STREAMS_PER_FILE {
+            let (_, old) = list.remove(0);
+            old.cancel();
+        }
+        StreamSlot {
+            state: self.clone(),
+            key: (hash, file),
+            id,
+            cancel,
+        }
     }
 
     async fn add(&self, hash: Id20, trackers: Vec<String>) -> anyhow::Result<Arc<ManagedTorrent>> {
@@ -343,22 +456,6 @@ impl State {
             AddTorrentResponse::Added(_, handle)
             | AddTorrentResponse::AlreadyManaged(_, handle) => Ok(handle),
             AddTorrentResponse::ListOnly(_) => anyhow::bail!("respuesta inesperada de librqbit"),
-        }
-    }
-
-    /// Marca el comienzo de una reproducción.
-    fn acquire(&self, hash: &Id20) {
-        if let Some(entry) = self.torrents.lock().unwrap().get_mut(hash) {
-            entry.active += 1;
-            entry.last_used = Instant::now();
-        }
-    }
-
-    /// Marca el fin de una reproducción.
-    fn release(&self, hash: &Id20) {
-        if let Some(entry) = self.torrents.lock().unwrap().get_mut(hash) {
-            entry.active = entry.active.saturating_sub(1);
-            entry.last_used = Instant::now();
         }
     }
 

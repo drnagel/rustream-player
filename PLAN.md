@@ -72,6 +72,7 @@ El servidor de torrents corre **dentro del mismo proceso** que la app (en un hil
 - Límite de caché en disco y cierre de torrents inactivos.
 - **Listo cuando:** Torrentio funciona sin debrid.
 - **Estado (2026-12-08):** hecha. `rustream-server` arranca con la app en `127.0.0.1:11470` (si el puerto está ocupado, por ejemplo por Stremio, usa uno libre) y sirve `/{infoHash}/{fileIdx}` con rangos (`-1` elige el archivo más grande; acepta `tr` y `f`), `stats.json` y `settings`. Baja solo el archivo que se reproduce; cierra el torrent 3 minutos después de la última reproducción y recorta la caché (10 GB, en la carpeta de caché del sistema) borrando lo más viejo. Mientras carga, el reproductor muestra peers, velocidad y avance. Probado de punta a punta en la app con el torrent libre de Sintel, con las mismas URL que arma Torrentio (infoHash, fileIdx y trackers). Pendiente para la Fase 6: tamaño de caché y tiempo de cierre configurables en Ajustes.
+- **Arreglos después de probar con Torrentio (2026-12-08):** Torrentio no manda trackers y la DHT de librqbit se caía en macOS, así que no arrancaba ningún torrent. Se parcheó `librqbit-dht` (`vendor/`), se agregaron trackers públicos por defecto, se cortan las conexiones viejas de mpv (que retenían permisos de disco y trababan el torrent) y el reproductor muestra un error si no puede abrir la fuente.
 
 ### Fase 6: Pulido y releases (continuo)
 - Biblioteca, ajustes, pantalla de addons y estados de carga y error.

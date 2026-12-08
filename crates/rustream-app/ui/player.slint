@@ -94,7 +94,7 @@ export component PlayerPage inherits Rectangle {
     callback back();
     // 0 = ninguno, 1 = subtítulos, 2 = audio, 3 = velocidad
     property <int> menu: 0;
-    property <bool> show-controls: hover.has-hover || !PlayerState.playing || root.menu != 0 || PlayerState.ended;
+    property <bool> show-controls: hover.has-hover || !PlayerState.playing || root.menu != 0 || PlayerState.ended || PlayerState.error != "";
     // Fondo transparente: el video de mpv se dibuja debajo de la interfaz.
     background: transparent;
 

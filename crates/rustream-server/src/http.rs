@@ -1,6 +1,7 @@
 //! Rutas HTTP del servidor.
 
 use std::{
+    future::Future,
     io::SeekFrom,
     pin::Pin,
     sync::Arc,
@@ -19,7 +20,7 @@ use librqbit::{dht::Id20, ManagedTorrent};
 use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, ReadBuf};
 
-use crate::{files, parse_hash, State, TorrentStatus, VERSION};
+use crate::{files, parse_hash, Lease, State, StreamSlot, TorrentStatus, VERSION};
 
 type Shared = Arc<State>;
 
@@ -117,11 +118,11 @@ async fn stream(
         Err(_) => return error(StatusCode::BAD_REQUEST, "índice de archivo inválido"),
     };
     let (trackers, must_include) = query_params(query);
-    let (handle, file) = match state.open(hash, file, trackers, &must_include).await {
+    let (handle, file, lease) = match state.open(hash, file, trackers, &must_include).await {
         Ok(opened) => opened,
         Err(err) => return error(StatusCode::NOT_FOUND, format!("{err:#}")),
     };
-    match serve_file(&state, hash, handle, file, &headers).await {
+    match serve_file(&state, hash, handle, file, lease, &headers).await {
         Ok(response) => response,
         Err(response) => response,
     }
@@ -132,6 +133,7 @@ async fn serve_file(
     hash: Id20,
     handle: Arc<ManagedTorrent>,
     file: usize,
+    lease: Lease,
     headers: &HeaderMap,
 ) -> Result<Response, Response> {
     let name = handle
@@ -184,7 +186,8 @@ async fn serve_file(
         }
     };
 
-    let tracked = Tracked::new(state.clone(), hash, body);
+    let slot = state.register_stream(hash, file);
+    let tracked = Tracked::new(body, lease, slot);
     let stream = tokio_util::io::ReaderStream::with_capacity(tracked, 256 * 1024);
     Ok((status, out, Body::from_stream(stream)).into_response())
 }
@@ -219,23 +222,23 @@ fn parse_range(headers: &HeaderMap, length: u64) -> Option<Result<(u64, u64), ()
     Some(Ok(range))
 }
 
-/// Envuelve la lectura de un archivo para saber cuándo termina la reproducción.
+/// Envuelve la lectura de un archivo: mantiene el torrent "en uso" mientras dura y se corta
+/// si llega una conexión más nueva para el mismo archivo.
 struct Tracked<R> {
     inner: R,
-    state: Shared,
-    hash: Id20,
+    cancelled: Pin<Box<tokio_util::sync::WaitForCancellationFutureOwned>>,
+    _slot: StreamSlot,
+    _lease: Lease,
 }
 
 impl<R> Tracked<R> {
-    fn new(state: Shared, hash: Id20, inner: R) -> Self {
-        state.acquire(&hash);
-        Self { inner, state, hash }
-    }
-}
-
-impl<R> Drop for Tracked<R> {
-    fn drop(&mut self) {
-        self.state.release(&self.hash);
+    fn new(inner: R, lease: Lease, slot: StreamSlot) -> Self {
+        Self {
+            inner,
+            cancelled: Box::pin(slot.cancel.clone().cancelled_owned()),
+            _slot: slot,
+            _lease: lease,
+        }
     }
 }
 
@@ -245,6 +248,11 @@ impl<R: AsyncRead + Unpin> AsyncRead for Tracked<R> {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
+        if self.cancelled.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(Err(std::io::Error::other(
+                "reemplazada por una conexión más nueva",
+            )));
+        }
         Pin::new(&mut self.inner).poll_read(cx, buf)
     }
 }

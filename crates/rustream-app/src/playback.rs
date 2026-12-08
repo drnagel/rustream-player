@@ -67,6 +67,10 @@ struct Session {
     /// Si es un torrent: infoHash y archivo.
     torrent: Option<(String, Option<usize>)>,
     hints: FileHints,
+    /// Si mpv ya empezó a abrir la fuente (dejó de estar inactivo).
+    opened: bool,
+    /// Si ya se mostró un error de apertura.
+    failed: bool,
 }
 
 fn with<R>(f: impl FnOnce(&mut Playback) -> R) -> Option<R> {
@@ -298,6 +302,8 @@ fn start(item: PlayItem, context: PlayContext) {
             toast_ticks: 0,
             torrent,
             hints,
+            opened: false,
+            failed: false,
         });
         p.player.set_active(true);
         let error = p.player.load(&url).err().map(|e| e.to_string());
@@ -465,14 +471,36 @@ impl Playback {
         };
 
         // Estado del torrent, para mostrarlo mientras carga.
+        let torrent_status = session
+            .torrent
+            .as_ref()
+            .and_then(|(hash, file)| self.server.as_ref()?.status(hash, *file));
         if every_second || self.ticks == 1 {
-            let info = session
-                .torrent
-                .as_ref()
-                .and_then(|(hash, file)| self.server.as_ref()?.status(hash, *file))
-                .map(|status| torrent_info(&status))
-                .unwrap_or_default();
+            let info = match (&session.torrent, &torrent_status) {
+                (Some(_), Some(status)) => torrent_info(status),
+                // Todavía buscando los datos del torrent (DHT y trackers).
+                (Some(_), None) => "Buscando peers…".to_string(),
+                _ => String::new(),
+            };
             state.set_torrent_info(info.into());
+        }
+
+        // mpv vuelve a quedar inactivo si no pudo abrir la fuente: mostrar el error en lugar de
+        // "Cargando…" para siempre.
+        if !status.idle {
+            session.opened = true;
+        } else if session.opened && !session.failed && !status.eof {
+            session.failed = true;
+            let message = match (&session.torrent, &torrent_status) {
+                (Some(_), None) => {
+                    "No se pudo reproducir: no se encontraron peers para este torrent. Probá con otra fuente (con más semillas)."
+                }
+                (Some(_), Some(_)) => {
+                    "No se pudo reproducir: el torrent no mandó datos a tiempo. Probá de nuevo o con otra fuente."
+                }
+                _ => "No se pudo reproducir: no se pudo abrir la fuente.",
+            };
+            state.set_error(message.into());
         }
 
         // Retomar donde quedó, apenas se conoce la duración.

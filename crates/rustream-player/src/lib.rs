@@ -70,6 +70,8 @@ pub struct Status {
     pub eof: bool,
     /// Velocidad de reproducción (1.0 = normal).
     pub speed: f64,
+    /// Si mpv no tiene nada abierto (por ejemplo, porque no pudo abrir el archivo).
+    pub idle: bool,
 }
 
 /// Tipo de pista de un archivo.
@@ -130,6 +132,8 @@ impl Player {
             init.set_property("idle", "yes")?;
             // Los subtítulos externos pueden venir en cualquier codificación.
             init.set_property("sub-codepage", "auto")?;
+            // Un torrent puede tardar en encontrar peers antes de mandar el primer byte.
+            init.set_property("network-timeout", 120)?;
             // Para depurar: RUSTREAM_MPV_LOG=v muestra el registro de mpv en la terminal.
             if let Ok(level) = std::env::var("RUSTREAM_MPV_LOG") {
                 init.set_property("terminal", "yes")?;
@@ -340,7 +344,9 @@ impl Player {
     /// Lee el estado actual de la reproducción.
     pub fn status(&self) -> Status {
         let mpv = self.mpv();
+        let idle = mpv.get_property::<bool>("idle-active").unwrap_or(false);
         Status {
+            idle,
             volume: mpv.get_property::<f64>("volume").unwrap_or(100.0),
             muted: mpv.get_property::<bool>("mute").unwrap_or(false),
             eof: mpv.get_property::<bool>("eof-reached").unwrap_or(false),
@@ -351,7 +357,7 @@ impl Player {
             buffering: mpv
                 .get_property::<bool>("paused-for-cache")
                 .unwrap_or(false)
-                || mpv.get_property::<bool>("idle-active").unwrap_or(false),
+                || idle,
         }
     }
 
