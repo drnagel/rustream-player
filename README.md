@@ -3,7 +3,7 @@
 Reproductor multimedia de escritorio escrito en Rust, con interfaz nativa en [Slint](https://slint.dev) y reproducción con [mpv](https://mpv.io).
 Es compatible con el protocolo de addons de Stremio: catálogos, metadatos, fuentes y subtítulos.
 
-> **Estado:** en desarrollo temprano (Fase 0). Por ahora la interfaz muestra datos de ejemplo. Ver [PLAN.md](PLAN.md).
+> **Estado:** en desarrollo temprano (Fase 1). La interfaz muestra datos de ejemplo y el reproductor ya dibuja video real de mpv dentro de la ventana. Ver [PLAN.md](PLAN.md).
 
 ## Características previstas
 
@@ -25,13 +25,25 @@ Es compatible con el protocolo de addons de Stremio: catálogos, metadatos, fuen
 
 ## Compilar y ejecutar
 
-Requiere Rust estable (1.85 o superior).
+Requiere Rust estable (1.85 o superior) y libmpv:
+
+- **macOS:** `brew install mpv`
+- **Linux:** `libmpv-dev libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev`
+- **Windows:** el paquete de desarrollo de libmpv (por ejemplo `mpv-dev-lgpl-x86_64` de [zhongfly/mpv-winbuild](https://github.com/zhongfly/mpv-winbuild)), con un `mpv.lib` generado para MSVC. Definir `MPV_LIB_DIR` con esa carpeta y agregarla al `PATH`. La CI muestra los pasos exactos.
 
 ```bash
 cargo run -p rustream-app
 ```
 
-En Linux hacen falta además: `libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev`.
+Variables útiles para desarrollo:
+
+| Variable | Qué hace |
+|---|---|
+| `RUSTREAM_VIDEO` | URL o archivo que reproduce el botón "Reproducir" (por defecto, el tráiler de Sintel) |
+| `RUSTREAM_PAGE=2` | Abre directamente el reproductor |
+| `RUSTREAM_MPV_LOG=v` | Muestra el registro de mpv en la terminal |
+
+Atajos del reproductor: espacio (pausa), ← / → (10 segundos), `f` o doble clic (pantalla completa), Esc (volver).
 
 ## Licencia
 

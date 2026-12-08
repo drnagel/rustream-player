@@ -1,6 +1,286 @@
-//! Integración con libmpv para dibujar video dentro de la ventana Slint
+//! Integración con libmpv para dibujar video dentro de la ventana Slint.
 //!
-//! Fase 1 del plan: render API de libmpv con OpenGL.
+//! Usa la render API de libmpv con OpenGL. Slint (renderer femtovg) limpia la ventana,
+//! después llama a nuestro notificador `BeforeRendering`, donde mpv dibuja el cuadro
+//! actual en el framebuffer, y por último Slint dibuja la interfaz encima. Así los
+//! controles quedan superpuestos al video y el código es el mismo en macOS, Windows y Linux.
+//!
+//! Requisito: la app tiene que usar el renderer `femtovg` (OpenGL); ver [`select_backend`].
+
+use std::cell::RefCell;
+use std::ffi::{c_void, CStr, CString};
+use std::rc::Rc;
+
+use glow::HasContext;
+use libmpv2::render::{OpenGLInitParams, RenderContext, RenderParam, RenderParamApiType};
+use libmpv2::Mpv;
+use slint::{ComponentHandle, GraphicsAPI, RenderingState, SetRenderingNotifierError};
 
 /// Versión del crate.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Configura Slint para usar winit con el renderer femtovg (OpenGL), que es el que
+/// permite que mpv dibuje en la misma ventana. Llamar antes de crear la primera ventana.
+pub fn select_backend() -> Result<(), slint::PlatformError> {
+    slint::BackendSelector::new()
+        .backend_name("winit".into())
+        .renderer_name("femtovg".into())
+        .select()
+}
+
+/// Errores del reproductor.
+#[derive(Debug)]
+pub enum Error {
+    Mpv(libmpv2::Error),
+    Notifier(SetRenderingNotifierError),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Mpv(e) => write!(f, "error de mpv: {e}"),
+            Error::Notifier(e) => write!(f, "no se pudo conectar el video a la ventana: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<libmpv2::Error> for Error {
+    fn from(e: libmpv2::Error) -> Self {
+        Error::Mpv(e)
+    }
+}
+
+/// Estado de la reproducción, para mostrar en los controles.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Status {
+    /// Posición actual en segundos.
+    pub position: f64,
+    /// Duración total en segundos (0 si todavía no se conoce).
+    pub duration: f64,
+    /// Si está en pausa.
+    pub paused: bool,
+    /// Si mpv está esperando datos (cargando o llenando el buffer).
+    pub buffering: bool,
+}
+
+struct GlState {
+    gl: glow::Context,
+    render: RenderContext<'static>,
+}
+
+struct Inner {
+    mpv: &'static Mpv,
+    gl: Option<GlState>,
+    active: bool,
+}
+
+/// Reproductor de video basado en mpv, dibujado dentro de una ventana Slint.
+///
+/// Se crea una sola vez y vive toda la vida de la app: para reproducir otra cosa se usa
+/// [`Player::load`] sobre la misma instancia.
+#[derive(Clone)]
+pub struct Player {
+    inner: Rc<RefCell<Inner>>,
+}
+
+impl Player {
+    /// Crea la instancia de mpv (todavía sin ventana).
+    pub fn new() -> Result<Self, Error> {
+        let mpv = Mpv::with_initializer(|init| {
+            init.set_property("vo", "libmpv")?;
+            init.set_property("hwdec", "auto-safe")?;
+            init.set_property("keep-open", "yes")?;
+            init.set_property("idle", "yes")?;
+            // Para depurar: RUSTREAM_MPV_LOG=v muestra el registro de mpv en la terminal.
+            if let Ok(level) = std::env::var("RUSTREAM_MPV_LOG") {
+                init.set_property("terminal", "yes")?;
+                init.set_property("msg-level", format!("all={level}"))?;
+            }
+            Ok(())
+        })?;
+        // La instancia de mpv vive toda la vida de la app; la "filtramos" para que el
+        // contexto de render (que la referencia) pueda guardarse junto a ella.
+        let mpv: &'static Mpv = Box::leak(Box::new(mpv));
+        Ok(Self {
+            inner: Rc::new(RefCell::new(Inner {
+                mpv,
+                gl: None,
+                active: false,
+            })),
+        })
+    }
+
+    /// Conecta el reproductor a la ventana de `component`: a partir de ahí, mientras esté
+    /// activo ([`Player::set_active`]), cada cuadro de video se dibuja debajo de la interfaz.
+    pub fn attach<C: ComponentHandle + 'static>(&self, component: &C) -> Result<(), Error> {
+        let inner = self.inner.clone();
+        let weak = component.as_weak();
+        component
+            .window()
+            .set_rendering_notifier(move |state, api| match state {
+                RenderingState::RenderingSetup => {
+                    if let Err(e) = setup_gl(&inner, weak.clone(), api) {
+                        eprintln!("rustream-player: {e}");
+                    }
+                }
+                RenderingState::BeforeRendering => {
+                    let inner = inner.borrow();
+                    let (Some(gl), Some(component)) = (inner.gl.as_ref(), weak.upgrade()) else {
+                        return;
+                    };
+                    if !inner.active {
+                        return;
+                    }
+                    let size = component.window().size();
+                    // SAFETY: estamos dentro del notificador de Slint, con su contexto
+                    // OpenGL activo.
+                    unsafe {
+                        let fbo = gl.gl.get_parameter_i32(glow::DRAW_FRAMEBUFFER_BINDING);
+                        if let Err(e) =
+                            gl.render
+                                .render::<()>(fbo, size.width as i32, size.height as i32, true)
+                        {
+                            eprintln!("rustream-player: error al dibujar: {e}");
+                        }
+                        // mpv cambia estado de OpenGL; devolvemos lo básico que usa femtovg.
+                        gl.gl.bind_framebuffer(glow::FRAMEBUFFER, framebuffer(fbo));
+                        gl.gl.viewport(0, 0, size.width as i32, size.height as i32);
+                        gl.gl.use_program(None);
+                        gl.gl.bind_vertex_array(None);
+                        gl.gl.bind_buffer(glow::ARRAY_BUFFER, None);
+                        gl.gl.active_texture(glow::TEXTURE0);
+                        gl.gl.bind_texture(glow::TEXTURE_2D, None);
+                        gl.gl.disable(glow::SCISSOR_TEST);
+                        gl.gl.disable(glow::DEPTH_TEST);
+                        gl.gl.enable(glow::BLEND);
+                    }
+                }
+                RenderingState::AfterRendering => {
+                    if let Some(gl) = inner.borrow().gl.as_ref() {
+                        gl.render.report_swap();
+                    }
+                }
+                RenderingState::RenderingTeardown => {
+                    inner.borrow_mut().gl = None;
+                }
+                _ => {}
+            })
+            .map_err(Error::Notifier)
+    }
+
+    /// Activa o desactiva el dibujo del video (por ejemplo, al salir de la pantalla del
+    /// reproductor). No pausa la reproducción.
+    pub fn set_active(&self, active: bool) {
+        self.inner.borrow_mut().active = active;
+    }
+
+    /// Empieza a reproducir una URL (HTTP, archivo local, etc.).
+    pub fn load(&self, url: &str) -> Result<(), Error> {
+        self.mpv().command("loadfile", &[url, "replace"])?;
+        self.mpv().set_property("pause", false)?;
+        Ok(())
+    }
+
+    /// Detiene la reproducción y libera el archivo.
+    pub fn stop(&self) -> Result<(), Error> {
+        Ok(self.mpv().command("stop", &[])?)
+    }
+
+    pub fn set_paused(&self, paused: bool) -> Result<(), Error> {
+        Ok(self.mpv().set_property("pause", paused)?)
+    }
+
+    pub fn toggle_pause(&self) -> Result<(), Error> {
+        Ok(self.mpv().command("cycle", &["pause"])?)
+    }
+
+    /// Salta a una posición absoluta, en segundos.
+    pub fn seek_to(&self, seconds: f64) -> Result<(), Error> {
+        Ok(self
+            .mpv()
+            .command("seek", &[&format!("{seconds:.3}"), "absolute"])?)
+    }
+
+    /// Salta hacia adelante (positivo) o hacia atrás (negativo), en segundos.
+    pub fn seek_by(&self, seconds: f64) -> Result<(), Error> {
+        Ok(self
+            .mpv()
+            .command("seek", &[&format!("{seconds:.3}"), "relative"])?)
+    }
+
+    /// Lee el estado actual de la reproducción.
+    pub fn status(&self) -> Status {
+        let mpv = self.mpv();
+        Status {
+            position: mpv.get_property::<f64>("time-pos").unwrap_or(0.0),
+            duration: mpv.get_property::<f64>("duration").unwrap_or(0.0),
+            paused: mpv.get_property::<bool>("pause").unwrap_or(false),
+            buffering: mpv
+                .get_property::<bool>("paused-for-cache")
+                .unwrap_or(false)
+                || mpv.get_property::<bool>("idle-active").unwrap_or(false),
+        }
+    }
+
+    fn mpv(&self) -> &'static Mpv {
+        self.inner.borrow().mpv
+    }
+}
+
+fn framebuffer(fbo: i32) -> Option<glow::NativeFramebuffer> {
+    std::num::NonZeroU32::new(fbo as u32).map(glow::NativeFramebuffer)
+}
+
+/// Crea el contexto de render de mpv usando el contexto OpenGL de Slint.
+fn setup_gl<C: ComponentHandle + 'static>(
+    inner: &Rc<RefCell<Inner>>,
+    weak: slint::Weak<C>,
+    api: &GraphicsAPI<'_>,
+) -> Result<(), String> {
+    let GraphicsAPI::NativeOpenGL { get_proc_address } = api else {
+        return Err("el renderer de Slint no es OpenGL; usar select_backend()".into());
+    };
+
+    // SAFETY: Slint nos da el contexto activo y su función para resolver símbolos.
+    let gl = unsafe { glow::Context::from_loader_function_cstr(|name| get_proc_address(name)) };
+
+    // mpv resuelve las funciones de OpenGL solo mientras se crea el contexto de render,
+    // así que le pasamos un puntero a la función de Slint que es válido durante esta llamada.
+    let loader: &dyn Fn(&CStr) -> *const c_void = *get_proc_address;
+    let loader_ptr = &loader as *const &dyn Fn(&CStr) -> *const c_void as usize;
+
+    fn get_proc(ctx: &usize, name: &str) -> *mut c_void {
+        let Ok(name) = CString::new(name) else {
+            return std::ptr::null_mut();
+        };
+        // SAFETY: `ctx` apunta a `loader`, vivo durante `create_render_context`.
+        let loader = unsafe { &*(*ctx as *const &dyn Fn(&CStr) -> *const c_void) };
+        loader(&name) as *mut c_void
+    }
+
+    let mpv = inner.borrow().mpv;
+    let mut render = mpv
+        .create_render_context(vec![
+            RenderParam::ApiType(RenderParamApiType::OpenGl),
+            RenderParam::InitParams(OpenGLInitParams {
+                get_proc_address: get_proc,
+                ctx: loader_ptr,
+            }),
+        ])
+        .map_err(|e| format!("no se pudo crear el contexto de render de mpv: {e}"))?;
+
+    // Cuando mpv tiene un cuadro nuevo, pedimos a Slint que redibuje la ventana.
+    render.set_update_callback(move || {
+        let weak = weak.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(c) = weak.upgrade() {
+                c.window().request_redraw();
+            }
+        });
+    });
+
+    inner.borrow_mut().gl = Some(GlState { gl, render });
+    Ok(())
+}

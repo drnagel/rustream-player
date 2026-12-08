@@ -8,4 +8,6 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-
+glow = "0.18"
+libmpv2 = "7.0"
+slint.workspace = true

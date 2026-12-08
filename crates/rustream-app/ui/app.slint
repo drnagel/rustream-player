@@ -607,42 +607,84 @@ component IconButton inherits Rectangle {
     }
 }
 
+/// Estado del reproductor real (mpv). Lo actualiza el código Rust.
+export global PlayerState {
+    in property <bool> playing;
+    in property <bool> buffering;
+    /// Posición de 0 a 1.
+    in property <float> position;
+    in property <string> time-label: "0:00 / 0:00";
+    in property <string> error;
+    callback start();
+    callback stop();
+    callback toggle-play();
+    /// Salta a una posición de 0 a 1.
+    callback seek(float);
+    /// Salta N segundos (negativo = atrás).
+    callback skip(float);
+    callback toggle-fullscreen();
+}
+
 component PlayerPage inherits Rectangle {
     in property <Title> item;
     callback back();
-    property <bool> playing: true;
-    property <float> position: 0.18;
-    property <int> total-min: 112;
-    property <int> current-min: Math.floor(position * total-min);
-    background: black;
+    // Fondo transparente: el video de mpv se dibuja debajo de la interfaz.
+    background: transparent;
 
-    Timer {
-        interval: 250ms;
-        running: root.playing;
-        triggered => { root.position = Math.min(1.0, root.position + 0.0008); }
+    if PlayerState.buffering && PlayerState.error == "": Text {
+        text: "Cargando…";
+        color: #ffffffb0;
+        font-size: 16px;
     }
-
-    // "Video" simulado
-    Rectangle {
-        background: @radial-gradient(circle, root.item.c1 0%, root.item.c2 60%, #000000 100%);
-        opacity: 0.85;
-    }
-    Text {
-        text: "Aquí se dibuja el video de mpv";
-        color: #ffffff40;
+    if PlayerState.error != "": Text {
+        text: PlayerState.error;
+        color: #ff8a80;
         font-size: 15px;
+        wrap: word-wrap;
+        horizontal-alignment: center;
+        width: parent.width * 0.7;
     }
 
-    hover := TouchArea {
-        clicked => { root.playing = !root.playing; }
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == " ") {
+                PlayerState.toggle-play();
+                return accept;
+            }
+            if (event.text == Key.LeftArrow) {
+                PlayerState.skip(-10);
+                return accept;
+            }
+            if (event.text == Key.RightArrow) {
+                PlayerState.skip(10);
+                return accept;
+            }
+            if (event.text == "f") {
+                PlayerState.toggle-fullscreen();
+                return accept;
+            }
+            if (event.text == Key.Escape) {
+                root.back();
+                return accept;
+            }
+            reject
+        }
+        hover := TouchArea {
+            clicked => {
+                keys.focus();
+                PlayerState.toggle-play();
+            }
+            double-clicked => { PlayerState.toggle-fullscreen(); }
+        }
     }
+    init => { keys.focus(); }
 
     // Barra superior
     Rectangle {
         y: 0;
         height: 90px;
         background: @linear-gradient(180deg, #000000b0 0%, #00000000 100%);
-        opacity: hover.has-hover ? 1 : 0;
+        opacity: hover.has-hover || !PlayerState.playing ? 1 : 0;
         animate opacity { duration: 250ms; }
         HorizontalLayout {
             padding: 20px;
@@ -663,7 +705,7 @@ component PlayerPage inherits Rectangle {
         y: parent.height - self.height;
         height: 130px;
         background: @linear-gradient(0deg, #000000d0 0%, #00000000 100%);
-        opacity: hover.has-hover ? 1 : 0;
+        opacity: hover.has-hover || !PlayerState.playing ? 1 : 0;
         animate opacity { duration: 250ms; }
         VerticalLayout {
             padding: 24px;
@@ -681,21 +723,13 @@ component PlayerPage inherits Rectangle {
                 Rectangle {
                     x: 0;
                     y: (parent.height - self.height) / 2;
-                    width: parent.width * 0.42;
-                    height: seek-ta.has-hover ? 6px : 4px;
-                    border-radius: 3px;
-                    background: #ffffff50;
-                }
-                Rectangle {
-                    x: 0;
-                    y: (parent.height - self.height) / 2;
-                    width: parent.width * root.position;
+                    width: parent.width * PlayerState.position;
                     height: seek-ta.has-hover ? 6px : 4px;
                     border-radius: 3px;
                     background: Theme.accent;
                 }
                 Rectangle {
-                    x: parent.width * root.position - self.width / 2;
+                    x: parent.width * PlayerState.position - self.width / 2;
                     y: (parent.height - self.height) / 2;
                     width: 14px;
                     height: 14px;
@@ -704,32 +738,31 @@ component PlayerPage inherits Rectangle {
                 }
                 seek-ta := TouchArea {
                     mouse-cursor: pointer;
-                    clicked => { root.position = Math.clamp(self.mouse-x / self.width, 0, 1); }
+                    clicked => { PlayerState.seek(Math.clamp(self.mouse-x / self.width, 0, 1)); }
                     moved => {
                         if (self.pressed) {
-                            root.position = Math.clamp(self.mouse-x / self.width, 0, 1);
+                            PlayerState.seek(Math.clamp(self.mouse-x / self.width, 0, 1));
                         }
                     }
                 }
             }
             HorizontalLayout {
                 spacing: 6px;
-                IconButton { icon: root.playing ? Icons.pause : Icons.play; size: 20px; clicked => { root.playing = !root.playing; } }
-                IconButton { icon: Icons.back10; clicked => { root.position = Math.max(0, root.position - 0.01); } }
-                IconButton { icon: Icons.fwd10; clicked => { root.position = Math.min(1, root.position + 0.01); } }
+                IconButton { icon: PlayerState.playing ? Icons.pause : Icons.play; size: 20px; clicked => { PlayerState.toggle-play(); } }
+                IconButton { icon: Icons.back10; clicked => { PlayerState.skip(-10); } }
+                IconButton { icon: Icons.fwd10; clicked => { PlayerState.skip(10); } }
                 IconButton { icon: Icons.volume; }
                 Text {
                     vertical-alignment: center;
                     color: white;
                     font-size: 13px;
-                    text: Math.floor(root.current-min / 60) + ":" + (Math.mod(root.current-min, 60) < 10 ? "0" : "") + Math.mod(root.current-min, 60)
-                        + "  /  " + Math.floor(root.total-min / 60) + ":" + (Math.mod(root.total-min, 60) < 10 ? "0" : "") + Math.mod(root.total-min, 60);
+                    text: PlayerState.time-label;
                 }
                 Rectangle { horizontal-stretch: 1; }
                 IconButton { label: "CC"; }
                 IconButton { icon: Icons.audio; }
                 IconButton { icon: Icons.settings; }
-                IconButton { icon: Icons.fullscreen; }
+                IconButton { icon: Icons.fullscreen; clicked => { PlayerState.toggle-fullscreen(); } }
             }
         }
     }
@@ -783,42 +816,49 @@ export component AppWindow inherits Window {
         { addon: "NoTorrent", quality: "1080p", info: "HTTP directo" },
     ];
 
-    HorizontalLayout {
-        Sidebar { nav <=> root.nav; }
-        VerticalLayout {
-            // Barra superior
-            HorizontalLayout {
-                padding: 20px;
-                padding-left: 28px;
-                padding-right: 28px;
-                spacing: 16px;
-                SearchBox { }
-                Rectangle { horizontal-stretch: 1; }
-                Rectangle {
-                    width: 40px;
-                    height: 40px;
-                    border-radius: 20px;
-                    background: @linear-gradient(135deg, #4263eb 0%, #ae3ec9 100%);
-                    Text { text: "D"; color: white; font-weight: 700; font-size: 15px; }
-                }
-            }
-            Rectangle {
-                vertical-stretch: 1;
-                if root.page == 0: HomePage {
-                    hero: root.movies[0];
-                    continue-watching: root.continue-watching;
-                    movies: root.movies;
-                    series: root.series;
-                    open(t) => {
-                        root.selected = t;
-                        root.page = 1;
+    // Mientras se reproduce se oculta el resto de la interfaz: el video ocupa toda la ventana.
+    Rectangle {
+        visible: root.page != 2;
+        HorizontalLayout {
+            Sidebar { nav <=> root.nav; }
+            VerticalLayout {
+                // Barra superior
+                HorizontalLayout {
+                    padding: 20px;
+                    padding-left: 28px;
+                    padding-right: 28px;
+                    spacing: 16px;
+                    SearchBox { }
+                    Rectangle { horizontal-stretch: 1; }
+                    Rectangle {
+                        width: 40px;
+                        height: 40px;
+                        border-radius: 20px;
+                        background: @linear-gradient(135deg, #4263eb 0%, #ae3ec9 100%);
+                        Text { text: "D"; color: white; font-weight: 700; font-size: 15px; }
                     }
                 }
-                if root.page == 1: DetailPage {
-                    item: root.selected;
-                    streams: root.streams;
-                    back => { root.page = 0; }
-                    play => { root.page = 2; }
+                Rectangle {
+                    vertical-stretch: 1;
+                    if root.page == 0: HomePage {
+                        hero: root.movies[0];
+                        continue-watching: root.continue-watching;
+                        movies: root.movies;
+                        series: root.series;
+                        open(t) => {
+                            root.selected = t;
+                            root.page = 1;
+                        }
+                    }
+                    if root.page == 1: DetailPage {
+                        item: root.selected;
+                        streams: root.streams;
+                        back => { root.page = 0; }
+                        play => {
+                            root.page = 2;
+                            PlayerState.start();
+                        }
+                    }
                 }
             }
         }
@@ -826,6 +866,9 @@ export component AppWindow inherits Window {
 
     if root.page == 2: PlayerPage {
         item: root.selected;
-        back => { root.page = 1; }
+        back => {
+            PlayerState.stop();
+            root.page = 1;
+        }
     }
 }

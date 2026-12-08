@@ -45,7 +45,37 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libwayland-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev
+            libwayland-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libmpv-dev
+
+      - name: libmpv (macOS)
+        if: runner.os == 'macOS'
+        run: brew install mpv
+
+      - name: Herramientas de MSVC (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: libmpv (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Paquete de desarrollo LGPL de libmpv (zhongfly/mpv-winbuild).
+          $dir = "$env:RUNNER_TEMP\mpv"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          gh release download --repo zhongfly/mpv-winbuild --pattern "mpv-dev-lgpl-x86_64-2*" --dir $dir
+          7z x -y "-o$dir" (Get-ChildItem "$dir\*.7z").FullName | Out-Null
+          # MSVC necesita mpv.lib: se genera a partir de las funciones que exporta la DLL.
+          Push-Location $dir
+          "EXPORTS" | Out-File mpv.def -Encoding ascii
+          dumpbin /exports libmpv-2.dll | ForEach-Object {
+            if ($_ -match '^\s+\d+\s+[0-9A-F]+\s+[0-9A-F]+\s+(\S+)') { $Matches[1] | Out-File mpv.def -Append -Encoding ascii }
+          }
+          lib /nologo /def:mpv.def /name:libmpv-2.dll /out:mpv.lib /machine:x64
+          Pop-Location
+          "MPV_LIB_DIR=$dir" | Out-File $env:GITHUB_ENV -Append
+          $dir | Out-File $env:GITHUB_PATH -Append
 
       - uses: dtolnay/rust-toolchain@stable
         with:

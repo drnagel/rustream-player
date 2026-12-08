@@ -29,13 +29,13 @@ El servidor de torrents corre **dentro del mismo proceso** que la app (en un hil
 
 ## Fases
 
-### Fase 0: Base del proyecto (1–2 días)
+### Fase 0: Base del proyecto (1–2 días) ✅ completada
 - Repositorio git y repositorio en GitHub (privado o público, a decidir).
 - Workspace con los cuatro crates vacíos que compilan.
 - CI con GitHub Actions en macOS, Windows y Linux: compilar, `clippy` y tests.
 - **Listo cuando:** cada cambio subido compila en las tres plataformas.
 
-### Fase 1: Prueba técnica de video (2–4 días), lo más riesgoso primero
+### Fase 1: Prueba técnica de video (2–4 días), lo más riesgoso primero 🟡 funciona en macOS; falta confirmar Windows
 - Ventana Slint mínima que reproduce un archivo o una URL de prueba con libmpv, dibujado con OpenGL dentro de la ventana y con un botón de Slint encima.
 - Probarla en Mac y en Windows (al menos en la CI, e idealmente en una PC o en Parallels).
 - **Listo cuando:** se ve video fluido con controles superpuestos en las dos plataformas. Si falla, se decide un plan B (ventana de mpv aparte) antes de construir todo lo demás.

@@ -29,6 +29,14 @@ Idioma de trabajo con el usuario: español.
 - La CI (`.github/workflows/ci.yml`) corre fmt, clippy con `-D warnings`, tests y build release en macOS, Windows y Linux. Antes de subir cambios: `cargo fmt --all` y `cargo clippy --workspace --all-targets -- -D warnings`.
 - Los commits de este repo usan el email noreply de GitHub (configurado en el `.git/config` local), no el email personal.
 
+## Reproductor (rustream-player)
+
+- Slint con backend winit + renderer femtovg (`rustream_player::select_backend()`), obligatorio para que mpv dibuje en la ventana.
+- mpv dibuja en el notificador `BeforeRendering` (Slint ya limpió la ventana y después dibuja la interfaz encima). Por eso `PlayerPage` tiene fondo transparente y el resto de la interfaz se oculta durante la reproducción.
+- El estado del reproductor se comunica con la interfaz por el global `PlayerState` (`app.slint`), que se actualiza desde Rust cada 250 ms.
+- Enlace con libmpv: `crates/rustream-player/build.rs` (`MPV_LIB_DIR`, o Homebrew en macOS). En Windows la CI usa el paquete LGPL de zhongfly/mpv-winbuild y genera `mpv.lib` con `dumpbin` + `lib`.
+- Depuración: `RUSTREAM_VIDEO`, `RUSTREAM_PAGE=2`, `RUSTREAM_MPV_LOG=v`.
+
 ## Licencias a respetar
 
 - `stremio-core`: MIT, uso libre.
