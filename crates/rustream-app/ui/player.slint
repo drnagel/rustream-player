@@ -1,8 +1,8 @@
 // Pantalla del reproductor: el video de mpv se dibuja debajo y los controles encima.
 
 import { Theme, Icons, Icon } from "theme.slint";
-import { IconButton } from "widgets.slint";
-import { Title } from "types.slint";
+import { IconButton, PillButton } from "widgets.slint";
+import { Title, TrackItem, SubItem } from "types.slint";
 
 export global PlayerState {
     in property <bool> playing;
@@ -11,6 +11,21 @@ export global PlayerState {
     in property <float> position;
     in property <string> time-label: "0:00 / 0:00";
     in property <string> error;
+    /// "Temporada 1 · Episodio 2", si es un episodio.
+    in property <string> episode;
+    /// Volumen de 0 a 1.
+    in property <float> volume: 1;
+    in property <bool> muted;
+    in property <float> speed: 1;
+    in property <bool> ended;
+    in property <bool> has-next;
+    in property <string> next-label;
+    /// Aviso breve ("Retomando desde 12:34").
+    in property <string> toast;
+    in property <[TrackItem]> audio-tracks;
+    in property <[TrackItem]> sub-tracks;
+    in property <bool> subs-off: true;
+    in property <[SubItem]> addon-subs;
     callback start();
     callback stop();
     callback toggle-play();
@@ -19,11 +34,65 @@ export global PlayerState {
     /// Salta N segundos (negativo = atrás).
     callback skip(float);
     callback toggle-fullscreen();
+    callback set-volume(float);
+    callback toggle-mute();
+    callback set-speed(float);
+    callback select-audio(int);
+    /// -1 desactiva los subtítulos.
+    callback select-subtitle(int);
+    callback add-addon-subtitle(string, string);
+    callback next();
+}
+
+component MenuItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    callback clicked;
+    height: 34px;
+    border-radius: 8px;
+    background: ta.has-hover ? #ffffff1a : transparent;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        Rectangle {
+            width: 16px;
+            if root.selected: Icon {
+                d: Icons.check;
+                size: 14px;
+                tint: Theme.accent;
+                y: (parent.height - self.height) / 2;
+            }
+        }
+        Text {
+            text: root.label;
+            color: root.selected ? Theme.accent : white;
+            font-size: 13px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component MenuTitle inherits Text {
+    color: #ffffff80;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    height: 26px;
+    vertical-alignment: center;
 }
 
 export component PlayerPage inherits Rectangle {
     in property <Title> item;
     callback back();
+    // 0 = ninguno, 1 = subtítulos, 2 = audio, 3 = velocidad
+    property <int> menu: 0;
+    property <bool> show-controls: hover.has-hover || !PlayerState.playing || root.menu != 0 || PlayerState.ended;
     // Fondo transparente: el video de mpv se dibuja debajo de la interfaz.
     background: transparent;
 
@@ -55,12 +124,32 @@ export component PlayerPage inherits Rectangle {
                 PlayerState.skip(10);
                 return accept;
             }
+            if (event.text == Key.UpArrow) {
+                PlayerState.set-volume(Math.min(PlayerState.volume + 0.05, 1.3));
+                return accept;
+            }
+            if (event.text == Key.DownArrow) {
+                PlayerState.set-volume(Math.max(PlayerState.volume - 0.05, 0));
+                return accept;
+            }
+            if (event.text == "m") {
+                PlayerState.toggle-mute();
+                return accept;
+            }
             if (event.text == "f") {
                 PlayerState.toggle-fullscreen();
                 return accept;
             }
+            if (event.text == "n" && PlayerState.has-next) {
+                PlayerState.next();
+                return accept;
+            }
             if (event.text == Key.Escape) {
-                root.back();
+                if (root.menu != 0) {
+                    root.menu = 0;
+                } else {
+                    root.back();
+                }
                 return accept;
             }
             reject
@@ -68,19 +157,75 @@ export component PlayerPage inherits Rectangle {
         hover := TouchArea {
             clicked => {
                 keys.focus();
-                PlayerState.toggle-play();
+                if (root.menu != 0) {
+                    root.menu = 0;
+                } else {
+                    PlayerState.toggle-play();
+                }
             }
             double-clicked => { PlayerState.toggle-fullscreen(); }
         }
     }
     init => { keys.focus(); }
 
+    // Aviso breve
+    if PlayerState.toast != "": Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 100px;
+        width: toast-text.preferred-width + 32px;
+        height: 36px;
+        border-radius: 18px;
+        background: #000000b0;
+        toast-text := Text {
+            text: PlayerState.toast;
+            color: white;
+            font-size: 13px;
+        }
+    }
+
+    // Fin del video
+    if PlayerState.ended: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 380px;
+        height: PlayerState.has-next ? 150px : 110px;
+        border-radius: 16px;
+        background: #000000c8;
+        VerticalLayout {
+            padding: 22px;
+            spacing: 14px;
+            alignment: center;
+            Text {
+                text: PlayerState.has-next ? "Siguiente: " + PlayerState.next-label : "Terminó";
+                color: white;
+                font-size: 15px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 10px;
+                if PlayerState.has-next: PillButton {
+                    label: "Ver siguiente";
+                    icon: Icons.next;
+                    clicked => { PlayerState.next(); }
+                }
+                PillButton {
+                    label: "Volver";
+                    primary: !PlayerState.has-next;
+                    clicked => { root.back(); }
+                }
+            }
+        }
+    }
+
     // Barra superior
     Rectangle {
         y: 0;
         height: 90px;
         background: @linear-gradient(180deg, #000000b0 0%, #00000000 100%);
-        opacity: hover.has-hover || !PlayerState.playing ? 1 : 0;
+        opacity: root.show-controls ? 1 : 0;
         animate opacity { duration: 250ms; }
         HorizontalLayout {
             padding: 20px;
@@ -91,7 +236,73 @@ export component PlayerPage inherits Rectangle {
                 alignment: start;
                 padding-top: 2px;
                 Text { text: root.item.name; color: white; font-size: 18px; font-weight: 700; }
-                Text { text: root.item.year + " · " + root.item.genre; color: #ffffffa0; font-size: 12px; }
+                Text {
+                    text: PlayerState.episode != "" ? PlayerState.episode : root.item.year + (root.item.genre != "" ? " · " + root.item.genre : "");
+                    color: #ffffffa0;
+                    font-size: 12px;
+                }
+            }
+        }
+    }
+
+    // Menús (subtítulos, audio, velocidad)
+    if root.menu != 0: Rectangle {
+        x: parent.width - self.width - 24px;
+        y: parent.height - 130px - self.height;
+        width: 300px;
+        height: min(menu-list.preferred-height + 16px, parent.height - 260px);
+        border-radius: 12px;
+        background: #16171dee;
+        border-width: 1px;
+        border-color: #ffffff1a;
+        TouchArea { }
+        Flickable {
+            x: 8px;
+            y: 8px;
+            width: parent.width - 16px;
+            height: parent.height - 16px;
+            menu-list := VerticalLayout {
+                alignment: start;
+                if root.menu == 1: VerticalLayout {
+                    MenuTitle { text: "SUBTÍTULOS"; }
+                    MenuItem {
+                        label: "Desactivados";
+                        selected: PlayerState.subs-off;
+                        clicked => { PlayerState.select-subtitle(-1); }
+                    }
+                    for t in PlayerState.sub-tracks: MenuItem {
+                        label: t.label;
+                        selected: t.selected;
+                        clicked => { PlayerState.select-subtitle(t.id); }
+                    }
+                    if PlayerState.addon-subs.length > 0: MenuTitle { text: "DE LOS ADDONS"; }
+                    for s in PlayerState.addon-subs: MenuItem {
+                        label: s.label;
+                        clicked => { PlayerState.add-addon-subtitle(s.url, s.label); }
+                    }
+                }
+                if root.menu == 2: VerticalLayout {
+                    MenuTitle { text: "AUDIO"; }
+                    if PlayerState.audio-tracks.length == 0: Text {
+                        text: "Sin pistas de audio";
+                        color: #ffffff80;
+                        font-size: 13px;
+                        height: 30px;
+                    }
+                    for t in PlayerState.audio-tracks: MenuItem {
+                        label: t.label;
+                        selected: t.selected;
+                        clicked => { PlayerState.select-audio(t.id); }
+                    }
+                }
+                if root.menu == 3: VerticalLayout {
+                    MenuTitle { text: "VELOCIDAD"; }
+                    for v in [0.5, 0.75, 1, 1.25, 1.5, 2]: MenuItem {
+                        label: v == 1 ? "Normal" : v + "×";
+                        selected: Math.abs(PlayerState.speed - v) < 0.01;
+                        clicked => { PlayerState.set-speed(v); }
+                    }
+                }
             }
         }
     }
@@ -101,7 +312,7 @@ export component PlayerPage inherits Rectangle {
         y: parent.height - self.height;
         height: 130px;
         background: @linear-gradient(0deg, #000000d0 0%, #00000000 100%);
-        opacity: hover.has-hover || !PlayerState.playing ? 1 : 0;
+        opacity: root.show-controls ? 1 : 0;
         animate opacity { duration: 250ms; }
         VerticalLayout {
             padding: 24px;
@@ -147,17 +358,48 @@ export component PlayerPage inherits Rectangle {
                 IconButton { icon: PlayerState.playing ? Icons.pause : Icons.play; size: 20px; clicked => { PlayerState.toggle-play(); } }
                 IconButton { icon: Icons.back10; clicked => { PlayerState.skip(-10); } }
                 IconButton { icon: Icons.fwd10; clicked => { PlayerState.skip(10); } }
-                IconButton { icon: Icons.volume; }
+                if PlayerState.has-next: IconButton { icon: Icons.next; clicked => { PlayerState.next(); } }
+                IconButton {
+                    icon: PlayerState.muted || PlayerState.volume == 0 ? Icons.volume-off : Icons.volume;
+                    clicked => { PlayerState.toggle-mute(); }
+                }
+                // Volumen
+                Rectangle {
+                    width: 90px;
+                    Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        height: 4px;
+                        border-radius: 2px;
+                        background: #ffffff40;
+                    }
+                    Rectangle {
+                        x: 0;
+                        y: (parent.height - self.height) / 2;
+                        width: parent.width * (PlayerState.muted ? 0 : Math.min(PlayerState.volume, 1));
+                        height: 4px;
+                        border-radius: 2px;
+                        background: white;
+                    }
+                    vol-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { PlayerState.set-volume(Math.clamp(self.mouse-x / self.width, 0, 1)); }
+                        moved => {
+                            if (self.pressed) {
+                                PlayerState.set-volume(Math.clamp(self.mouse-x / self.width, 0, 1));
+                            }
+                        }
+                    }
+                }
                 Text {
                     vertical-alignment: center;
                     color: white;
                     font-size: 13px;
-                    text: PlayerState.time-label;
+                    text: "   " + PlayerState.time-label;
                 }
                 Rectangle { horizontal-stretch: 1; }
-                IconButton { label: "CC"; }
-                IconButton { icon: Icons.audio; }
-                IconButton { icon: Icons.settings; }
+                IconButton { label: "CC"; clicked => { root.menu = root.menu == 1 ? 0 : 1; } }
+                IconButton { icon: Icons.audio; clicked => { root.menu = root.menu == 2 ? 0 : 2; } }
+                IconButton { icon: Icons.settings; clicked => { root.menu = root.menu == 3 ? 0 : 3; } }
                 IconButton { icon: Icons.fullscreen; clicked => { PlayerState.toggle-fullscreen(); } }
             }
         }

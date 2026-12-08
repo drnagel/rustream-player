@@ -1,14 +1,14 @@
 // Rustream Player — ventana principal. Los datos los llena el código Rust desde stremio-core.
 
 import { Theme, Icons, Icon } from "theme.slint";
-import { Title, CatalogRow, StreamSource, StreamGroup, Episode, AddonInfo } from "types.slint";
+import { Title, CatalogRow, StreamSource, StreamGroup, Episode, AddonInfo, TrackItem, SubItem } from "types.slint";
 import { AddonsPage } from "addons.slint";
 import { SettingsPage } from "settings.slint";
 import { Sidebar } from "sidebar.slint";
 import { HomePage, SearchPage, DetailPage } from "pages.slint";
 import { PlayerState, PlayerPage } from "player.slint";
 
-export { Title, CatalogRow, StreamSource, StreamGroup, Episode, AddonInfo, PlayerState }
+export { Title, CatalogRow, StreamSource, StreamGroup, Episode, AddonInfo, TrackItem, SubItem, PlayerState }
 
 component SearchBox inherits Rectangle {
     in-out property <string> text <=> input.text;

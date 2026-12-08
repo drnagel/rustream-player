@@ -35,6 +35,8 @@ export struct StreamSource {
     info: string,
     url: string,
     playable: bool,
+    // Posición en la lista interna de fuentes (para reproducirla con stremio-core).
+    index: int,
 }
 
 /// Un episodio de una serie.
@@ -63,4 +65,17 @@ export struct AddonInfo {
     configurable: bool,
     can-up: bool,
     can-down: bool,
+}
+
+/// Una pista de audio o subtítulos del archivo que se reproduce.
+export struct TrackItem {
+    id: int,
+    label: string,
+    selected: bool,
+}
+
+/// Un subtítulo ofrecido por un addon (por ejemplo, OpenSubtitles).
+export struct SubItem {
+    url: string,
+    label: string,
 }

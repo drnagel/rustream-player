@@ -3,7 +3,7 @@
 Reproductor multimedia de escritorio escrito en Rust, con interfaz nativa en [Slint](https://slint.dev) y reproducción con [mpv](https://mpv.io).
 Es compatible con el protocolo de addons de Stremio: catálogos, metadatos, fuentes y subtítulos.
 
-> **Estado:** en desarrollo temprano (Fase 3). La interfaz muestra catálogos reales de los addons (inicio, búsqueda, detalle con temporadas y episodios), permite instalar addons como Torrentio pegando la URL de su manifest (o, en Windows y Linux, con los botones "Install" de los sitios si se activa en Ajustes), y reproduce con mpv dentro de la ventana las fuentes con URL directa y los tráilers. Los torrents llegan en la Fase 5. Ver [PLAN.md](PLAN.md).
+> **Estado:** en desarrollo temprano (Fase 4). La interfaz muestra catálogos reales de los addons (inicio, búsqueda, detalle con temporadas y episodios), permite instalar addons como Torrentio pegando la URL de su manifest (o, en Windows y Linux, con los botones "Install" de los sitios si se activa en Ajustes), y reproduce con mpv dentro de la ventana las fuentes con URL directa (incluidas las de debrid) y los tráilers, con subtítulos de OpenSubtitles, elección de audio, "Seguir viendo" y siguiente episodio. Los torrents llegan en la Fase 5. Ver [PLAN.md](PLAN.md).
 
 ## Características previstas
 
@@ -45,11 +45,13 @@ Variables útiles para desarrollo:
 | `RUSTREAM_SEARCH=texto` | Abre directamente una búsqueda |
 | `RUSTREAM_PAGE=2` | Abre directamente el reproductor con un video de prueba |
 | `RUSTREAM_VIDEO` | URL o archivo para `RUSTREAM_PAGE=2` (por defecto, el tráiler de Sintel) |
+| `RUSTREAM_AUTOPLAY=1` | Con `RUSTREAM_OPEN`, reproduce la primera fuente (sin contar tráilers) |
+| `RUSTREAM_QUIT_AFTER=segundos` | Cierra la app después de esos segundos (para pruebas automáticas) |
 | `RUSTREAM_LOG_FETCH=1` | Muestra cada pedido HTTP que hace el core |
 | `RUSTREAM_LOG_CORE=1` | Muestra los eventos y el registro de stremio-core |
 | `RUSTREAM_MPV_LOG=v` | Muestra el registro de mpv en la terminal |
 
-Atajos del reproductor: espacio (pausa), ← / → (10 segundos), `f` o doble clic (pantalla completa), Esc (volver).
+Atajos del reproductor: espacio (pausa), ← / → (10 segundos), ↑ / ↓ (volumen), `m` (silencio), `n` (siguiente episodio), `f` o doble clic (pantalla completa), Esc (cierra el menú abierto o vuelve). Los botones CC, nota musical y engranaje abren los menús de subtítulos, audio y velocidad.
 
 ## Licencia
 

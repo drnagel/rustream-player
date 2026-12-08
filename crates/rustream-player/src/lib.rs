@@ -63,6 +63,41 @@ pub struct Status {
     pub paused: bool,
     /// Si mpv está esperando datos (cargando o llenando el buffer).
     pub buffering: bool,
+    /// Volumen de 0 a 100 (mpv permite hasta 130).
+    pub volume: f64,
+    pub muted: bool,
+    /// Si llegó al final del archivo.
+    pub eof: bool,
+    /// Velocidad de reproducción (1.0 = normal).
+    pub speed: f64,
+}
+
+/// Tipo de pista de un archivo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrackKind {
+    Video,
+    Audio,
+    Subtitle,
+}
+
+/// Una pista de audio, video o subtítulos del archivo abierto (o un subtítulo externo agregado).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Track {
+    pub id: i64,
+    pub kind: TrackKind,
+    pub title: Option<String>,
+    pub lang: Option<String>,
+    pub codec: Option<String>,
+    pub selected: bool,
+    /// URL o ruta, si es un subtítulo externo.
+    pub external: Option<String>,
+}
+
+/// Datos del archivo abierto que sirven para buscar subtítulos.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MediaInfo {
+    pub filename: Option<String>,
+    pub size: Option<u64>,
 }
 
 struct GlState {
@@ -93,6 +128,8 @@ impl Player {
             init.set_property("hwdec", "auto-safe")?;
             init.set_property("keep-open", "yes")?;
             init.set_property("idle", "yes")?;
+            // Los subtítulos externos pueden venir en cualquier codificación.
+            init.set_property("sub-codepage", "auto")?;
             // Para depurar: RUSTREAM_MPV_LOG=v muestra el registro de mpv en la terminal.
             if let Ok(level) = std::env::var("RUSTREAM_MPV_LOG") {
                 init.set_property("terminal", "yes")?;
@@ -210,10 +247,104 @@ impl Player {
             .command("seek", &[&format!("{seconds:.3}"), "relative"])?)
     }
 
+    pub fn set_volume(&self, volume: f64) -> Result<(), Error> {
+        let mpv = self.mpv();
+        mpv.set_property("volume", volume.clamp(0.0, 130.0))?;
+        Ok(mpv.set_property("mute", false)?)
+    }
+
+    pub fn toggle_mute(&self) -> Result<(), Error> {
+        Ok(self.mpv().command("cycle", &["mute"])?)
+    }
+
+    pub fn set_speed(&self, speed: f64) -> Result<(), Error> {
+        Ok(self.mpv().set_property("speed", speed.clamp(0.25, 4.0))?)
+    }
+
+    /// Idiomas preferidos para audio y subtítulos (códigos separados por comas, p. ej. "spa,eng").
+    pub fn set_preferred_languages(&self, audio: &str, subtitles: &str) -> Result<(), Error> {
+        let mpv = self.mpv();
+        mpv.set_property("alang", audio)?;
+        Ok(mpv.set_property("slang", subtitles)?)
+    }
+
+    /// Las pistas del archivo abierto, incluidos los subtítulos externos agregados.
+    pub fn tracks(&self) -> Vec<Track> {
+        let mpv = self.mpv();
+        let count = mpv.get_property::<i64>("track-list/count").unwrap_or(0);
+        let text = |i: i64, key: &str| -> Option<String> {
+            mpv.get_property::<String>(&format!("track-list/{i}/{key}"))
+                .ok()
+                .filter(|v| !v.is_empty())
+        };
+        (0..count)
+            .filter_map(|i| {
+                let kind = match text(i, "type")?.as_str() {
+                    "video" => TrackKind::Video,
+                    "audio" => TrackKind::Audio,
+                    "sub" => TrackKind::Subtitle,
+                    _ => return None,
+                };
+                Some(Track {
+                    id: mpv
+                        .get_property::<i64>(&format!("track-list/{i}/id"))
+                        .ok()?,
+                    kind,
+                    title: text(i, "title"),
+                    lang: text(i, "lang"),
+                    codec: text(i, "codec"),
+                    selected: mpv
+                        .get_property::<bool>(&format!("track-list/{i}/selected"))
+                        .unwrap_or(false),
+                    external: text(i, "external-filename"),
+                })
+            })
+            .collect()
+    }
+
+    pub fn select_audio(&self, id: i64) -> Result<(), Error> {
+        Ok(self.mpv().set_property("aid", id)?)
+    }
+
+    /// Elige una pista de subtítulos; `None` los desactiva.
+    pub fn select_subtitle(&self, id: Option<i64>) -> Result<(), Error> {
+        let mpv = self.mpv();
+        match id {
+            Some(id) => Ok(mpv.set_property("sid", id)?),
+            None => Ok(mpv.set_property("sid", "no")?),
+        }
+    }
+
+    /// Agrega un subtítulo externo (URL o archivo) y lo elige.
+    pub fn add_subtitle(&self, url: &str, title: &str, lang: &str) -> Result<(), Error> {
+        Ok(self
+            .mpv()
+            .command("sub-add", &[url, "select", title, lang])?)
+    }
+
+    /// Nombre y tamaño del archivo abierto.
+    pub fn media_info(&self) -> MediaInfo {
+        let mpv = self.mpv();
+        MediaInfo {
+            filename: mpv
+                .get_property::<String>("filename")
+                .ok()
+                .filter(|f| !f.is_empty()),
+            size: mpv
+                .get_property::<i64>("file-size")
+                .ok()
+                .and_then(|s| u64::try_from(s).ok()),
+        }
+    }
+
     /// Lee el estado actual de la reproducción.
     pub fn status(&self) -> Status {
         let mpv = self.mpv();
         Status {
+            volume: mpv.get_property::<f64>("volume").unwrap_or(100.0),
+            muted: mpv.get_property::<bool>("mute").unwrap_or(false),
+            eof: mpv.get_property::<bool>("eof-reached").unwrap_or(false),
+            speed: mpv.get_property::<f64>("speed").unwrap_or(1.0),
             position: mpv.get_property::<f64>("time-pos").unwrap_or(0.0),
             duration: mpv.get_property::<f64>("duration").unwrap_or(0.0),
             paused: mpv.get_property::<bool>("pause").unwrap_or(false),

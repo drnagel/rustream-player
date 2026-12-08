@@ -33,9 +33,11 @@ Idioma de trabajo con el usuario: español.
 
 - Slint con backend winit + renderer femtovg (`rustream_player::select_backend()`), obligatorio para que mpv dibuje en la ventana.
 - mpv dibuja en el notificador `BeforeRendering` (Slint ya limpió la ventana y después dibuja la interfaz encima). Por eso `PlayerPage` tiene fondo transparente y el resto de la interfaz se oculta durante la reproducción.
-- El estado del reproductor se comunica con la interfaz por el global `PlayerState` (`app.slint`), que se actualiza desde Rust cada 250 ms.
+- El estado del reproductor se comunica con la interfaz por el global `PlayerState` (`ui/player.slint`), que actualiza `rustream-app/src/playback.rs` cada 250 ms.
+- `playback.rs`: cada reproducción es una `Session`. Si el stream vino de un addon, carga el modelo `Player` del core (progreso en la biblioteca, subtítulos de addons, siguiente episodio) y le manda `TimeChanged`, `PausedChanged`, `VideoParamsChanged` y `Ended`. Los tráilers no pasan por el core (flag `core`), para no pisar el progreso. Retoma si hay más de 30 s guardados y menos del 95 %.
+- Pruebas del reproductor sin debrid: un addon local servido con `python3 -m http.server` que devuelve una URL directa (por ejemplo el tráiler de Sintel), instalado con `RUSTREAM_INSTALL` en un `RUSTREAM_DATA_DIR` de prueba, más `RUSTREAM_OPEN`, `RUSTREAM_AUTOPLAY` y `RUSTREAM_QUIT_AFTER`.
 - Enlace con libmpv: `crates/rustream-player/build.rs` (`MPV_LIB_DIR`, o Homebrew en macOS). En Windows la CI usa el paquete LGPL de zhongfly/mpv-winbuild y genera `mpv.lib` con `dumpbin` + `lib`.
-- Depuración: `RUSTREAM_VIDEO`, `RUSTREAM_PAGE=2`, `RUSTREAM_MPV_LOG=v`, `RUSTREAM_OPEN=series/tt0903747[/tt0903747:1:1]`, `RUSTREAM_SEARCH=matrix`, `RUSTREAM_INSTALL=url`, `RUSTREAM_DATA_DIR=carpeta` (perfil de prueba, para no tocar el del usuario), `RUSTREAM_LOG_FETCH=1`, `RUSTREAM_LOG_CORE=1`.
+- Depuración: `RUSTREAM_VIDEO`, `RUSTREAM_PAGE=2`, `RUSTREAM_MPV_LOG=v`, `RUSTREAM_OPEN=series/tt0903747[/tt0903747:1:1]`, `RUSTREAM_SEARCH=matrix`, `RUSTREAM_INSTALL=url`, `RUSTREAM_DATA_DIR=carpeta` (perfil de prueba, para no tocar el del usuario), `RUSTREAM_AUTOPLAY=1`, `RUSTREAM_QUIT_AFTER=segundos`, `RUSTREAM_LOG_FETCH=1`, `RUSTREAM_LOG_CORE=1`.
 
 ## Core e interfaz (rustream-env, rustream-app)
 

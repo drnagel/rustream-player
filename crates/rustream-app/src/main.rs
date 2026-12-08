@@ -4,6 +4,7 @@ mod addons;
 mod bridge;
 mod images;
 mod links;
+mod playback;
 mod settings;
 
 use rustream_env::DesktopEnv;
@@ -69,93 +70,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         addons::offer_link(link);
     }
 
-    // Reproduce una fuente: muestra el reproductor y le pasa la URL a mpv.
-    let play = {
-        let player = player.clone();
-        let weak = app.as_weak();
-        move |url: &str| {
-            let Some(app) = weak.upgrade() else { return };
-            player.set_active(true);
-            let error = match player.load(url) {
-                Ok(()) => String::new(),
-                Err(e) => format!("No se pudo reproducir: {e}"),
-            };
-            let state = app.global::<PlayerState>();
-            state.set_error(error.into());
-            state.set_position(0.0);
-            state.set_time_label("".into());
-            app.set_page(2);
-        }
-    };
-    app.on_play_stream({
-        let play = play.clone();
-        move |source| {
-            if source.playable {
-                play(&source.url);
-            }
+    // Reproducción: mpv más el modelo Player de stremio-core (progreso, subtítulos, siguiente).
+    let _playback_timer = playback::init(&app, player.clone());
+    app.on_play_stream(|source| {
+        if source.playable {
+            playback::play(source.index);
         }
     });
-    app.on_play_first({
-        let play = play.clone();
-        move || {
-            if let Some(source) = bridge::first_playable() {
-                play(&source.url);
-            }
+    app.on_play_first(|| {
+        if let Some(source) = bridge::first_playable() {
+            playback::play(source.index);
         }
     });
 
     let state = app.global::<PlayerState>();
-
-    state.on_start({
-        let player = player.clone();
-        let weak = app.as_weak();
-        move || {
-            let url = std::env::var("RUSTREAM_VIDEO").unwrap_or_else(|_| TEST_VIDEO.into());
-            player.set_active(true);
-            let error = match player.load(&url) {
-                Ok(()) => String::new(),
-                Err(e) => format!("No se pudo reproducir: {e}"),
-            };
-            if let Some(app) = weak.upgrade() {
-                app.global::<PlayerState>().set_error(error.into());
-            }
-        }
-    });
-
-    state.on_stop({
-        let player = player.clone();
-        let weak = app.as_weak();
-        move || {
-            let _ = player.stop();
-            player.set_active(false);
-            if let Some(app) = weak.upgrade() {
-                app.window().set_fullscreen(false);
-            }
-        }
-    });
-
-    state.on_toggle_play({
-        let player = player.clone();
-        move || {
-            let _ = player.toggle_pause();
-        }
-    });
-
-    state.on_seek({
-        let player = player.clone();
-        move |fraction| {
-            let duration = player.status().duration;
-            if duration > 0.0 {
-                let _ = player.seek_to(fraction as f64 * duration);
-            }
-        }
-    });
-
-    state.on_skip({
-        let player = player.clone();
-        move |seconds| {
-            let _ = player.seek_by(seconds as f64);
-        }
+    state.on_start(|| {
+        let url = std::env::var("RUSTREAM_VIDEO").unwrap_or_else(|_| TEST_VIDEO.into());
+        playback::play_url(&url);
     });
 
     state.on_toggle_fullscreen({
@@ -167,41 +98,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
-
-    // Actualiza los controles con el estado de mpv cuatro veces por segundo.
-    let poll = slint::Timer::default();
-    poll.start(
-        slint::TimerMode::Repeated,
-        std::time::Duration::from_millis(250),
-        {
-            let player = player.clone();
-            let weak = app.as_weak();
-            move || {
-                let Some(app) = weak.upgrade() else { return };
-                if app.get_page() != 2 {
-                    return;
-                }
-                let status = player.status();
-                let state = app.global::<PlayerState>();
-                state.set_playing(!status.paused);
-                state.set_buffering(status.buffering);
-                let position = if status.duration > 0.0 {
-                    (status.position / status.duration) as f32
-                } else {
-                    0.0
-                };
-                state.set_position(position);
-                state.set_time_label(
-                    format!(
-                        "{}  /  {}",
-                        format_time(status.position),
-                        format_time(status.duration)
-                    )
-                    .into(),
-                );
-            }
-        },
-    );
 
     // Solo para desarrollo: RUSTREAM_INSTALL=url instala un addon, RUSTREAM_OPEN=tipo/id abre un detalle (p. ej. series/tt0903747 o series/tt0903747/tt0903747:1:1) y
     // RUSTREAM_SEARCH=texto hace una búsqueda.
@@ -245,7 +141,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    // Solo para desarrollo: RUSTREAM_AUTOPLAY=1 reproduce la primera fuente reproducible del
+    // detalle apenas aparece, y RUSTREAM_QUIT_AFTER=segundos cierra la app sola.
+    let autoplay = slint::Timer::default();
+    if std::env::var_os("RUSTREAM_AUTOPLAY").is_some() {
+        let weak = app.as_weak();
+        autoplay.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(500),
+            move || {
+                let Some(app) = weak.upgrade() else { return };
+                if app.get_page() == 1 {
+                    if let Some(source) = bridge::first_playable().filter(|s| s.addon != "Tráiler")
+                    {
+                        app.set_page(2);
+                        playback::play(source.index);
+                    }
+                }
+            },
+        );
+    }
+    if let Some(seconds) = std::env::var("RUSTREAM_QUIT_AFTER")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+    {
+        slint::Timer::single_shot(std::time::Duration::from_secs(seconds), || {
+            let _ = slint::quit_event_loop();
+        });
+    }
+
     app.run()?;
+    // Guarda el progreso si se cerró la ventana durante la reproducción.
+    playback::shutdown();
+    std::thread::sleep(std::time::Duration::from_millis(500));
     Ok(())
 }
 

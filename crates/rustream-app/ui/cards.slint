@@ -53,6 +53,17 @@ export component PosterCard inherits Rectangle {
         source: root.item.poster;
         image-fit: cover;
     }
+    // Progreso (en "Seguir viendo")
+    if root.item.progress > 0: Rectangle {
+        y: parent.height - 5px;
+        height: 5px;
+        background: #00000099;
+        Rectangle {
+            x: 0;
+            width: parent.width * root.item.progress;
+            background: Theme.accent;
+        }
+    }
     Rectangle {
         border-radius: 10px;
         border-width: ta.has-hover ? 2px : 0px;

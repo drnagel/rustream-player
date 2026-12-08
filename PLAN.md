@@ -60,11 +60,12 @@ El servidor de torrents corre **dentro del mismo proceso** que la app (en un hil
 - Instancia única: si Rustream ya está abierto, la nueva instancia le pasa el enlace por `127.0.0.1:11471` y se cierra.
 - Pendiente para la Fase 6 (macOS): registrar los esquemas en el `Info.plist` del `.app` y recibir el evento de Apple "abrir URL" (winit no lo expone).
 
-### Fase 4: Reproductor completo (2–3 semanas)
+### Fase 4: Reproductor completo (2–3 semanas) ✅ completada (falta probar debrid con una cuenta)
 - Controles: pausa, salto, volumen, pantalla completa y atajos de teclado.
 - Pistas de audio y subtítulos, incluidos los de OpenSubtitles.
 - Guardar el progreso en la biblioteca para que funcione "Seguir viendo" y siguiente episodio.
 - **Listo cuando:** se miran de punta a punta streams HTTP y debrid (NoTorrent, Comet).
+- **Estado (2026-12-08):** hecha. Controles con atajos, menús de subtítulos (pistas del archivo y de los addons, como OpenSubtitles), audio y velocidad, volumen, progreso guardado en la biblioteca local, fila "Seguir viendo" con barra de progreso, retomar donde quedó y pasar al siguiente episodio. Probado de punta a punta con streams HTTP (addon de prueba local). Falta probar debrid con una cuenta real: Comet devuelve 403 si no está configurado con una.
 
 ### Fase 5: Servidor de torrents (1–2 semanas)
 - `rustream-server` con `librqbit`: rutas `/{infoHash}/{fileIdx}` (con soporte de rangos), `stats.json` y `settings`, compatibles con lo que espera stremio-core.

@@ -8,9 +8,11 @@ use stremio_core::constants::{
     STREAM_PRESETS_STORAGE_KEY,
 };
 use stremio_core::models::catalogs_with_extra::{self, CatalogsWithExtra};
+use stremio_core::models::continue_watching_preview::ContinueWatchingPreview;
 use stremio_core::models::ctx::Ctx;
 use stremio_core::models::meta_details::{self, MetaDetails};
-use stremio_core::runtime::msg::{Action, ActionCatalogsWithExtra, ActionLoad};
+use stremio_core::models::player::{self, Player};
+use stremio_core::runtime::msg::{Action, ActionCatalogsWithExtra, ActionLoad, ActionPlayer};
 use stremio_core::runtime::{Env, EnvError, Runtime, RuntimeAction, RuntimeEvent};
 use stremio_core::types::addon::{ExtraValue, ResourcePath};
 use stremio_core::types::content_settings::ContentSettingsBucket;
@@ -28,14 +30,17 @@ use crate::{DesktopEnv, InitError};
 
 /// Estado completo de la app que maneja stremio-core.
 ///
-/// Por ahora: contexto (perfil, addons, biblioteca), catálogos de inicio, búsqueda y detalle.
+/// Contexto (perfil, addons, biblioteca), "Seguir viendo", catálogos de inicio, búsqueda,
+/// detalle y reproductor (progreso, subtítulos de addons, siguiente episodio).
 #[derive(Model, Clone)]
 #[model(DesktopEnv)]
 pub struct DesktopModel {
     pub ctx: Ctx,
+    pub continue_watching_preview: ContinueWatchingPreview,
     pub board: CatalogsWithExtra,
     pub search: CatalogsWithExtra,
     pub meta_details: MetaDetails,
+    pub player: Player,
 }
 
 /// Runtime de stremio-core con nuestro entorno y modelo.
@@ -108,11 +113,15 @@ async fn load_model() -> Result<DesktopModel, EnvError> {
         dismissed_events.unwrap_or_else(|| DismissedEventsBucket::new(uid.clone())),
     );
 
+    let (continue_watching_preview, _) =
+        ContinueWatchingPreview::new(&ctx.library, &ctx.notifications);
     Ok(DesktopModel {
         ctx,
+        continue_watching_preview,
         board: Default::default(),
         search: Default::default(),
         meta_details: Default::default(),
+        player: Default::default(),
     })
 }
 
@@ -177,6 +186,30 @@ pub mod actions {
                 guess_stream: true,
             }),
         )
+    }
+
+    /// Abre una fuente en el modelo del reproductor (progreso, subtítulos, siguiente episodio).
+    pub fn load_player(selected: player::Selected) -> RuntimeAction<DesktopEnv, DesktopModel> {
+        load(
+            DesktopModelField::Player,
+            ActionLoad::Player(Box::new(selected)),
+        )
+    }
+
+    /// Avisa al modelo del reproductor lo que pasa en mpv (tiempo, pausa, fin, etc.).
+    pub fn player(action: ActionPlayer) -> RuntimeAction<DesktopEnv, DesktopModel> {
+        RuntimeAction {
+            field: Some(DesktopModelField::Player),
+            action: Action::Player(action),
+        }
+    }
+
+    /// Cierra el reproductor (guarda el progreso).
+    pub fn unload_player() -> RuntimeAction<DesktopEnv, DesktopModel> {
+        RuntimeAction {
+            field: Some(DesktopModelField::Player),
+            action: Action::Unload,
+        }
     }
 
     /// Carga las fuentes de un episodio o video concreto dentro de la ficha abierta.

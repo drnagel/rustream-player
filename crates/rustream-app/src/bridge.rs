@@ -15,7 +15,7 @@ use futures::StreamExt;
 use rustream_env::model::{actions, CoreEvent, CoreRuntime, DesktopModel, DesktopModelField};
 use rustream_env::stremio_core::models::catalogs_with_extra::CatalogsWithExtra;
 use rustream_env::stremio_core::models::common::{Loadable, ResourceLoadable};
-use rustream_env::stremio_core::types::addon::Descriptor;
+use rustream_env::stremio_core::types::addon::{Descriptor, ResourceRequest};
 use rustream_env::stremio_core::types::resource::{
     MetaItemPreview, Stream, StreamSource as CoreSource, Video,
 };
@@ -32,6 +32,22 @@ const REFRESH_DELAY: Duration = Duration::from_millis(40);
 
 thread_local! {
     static BRIDGE: RefCell<Option<Bridge>> = const { RefCell::new(None) };
+}
+
+/// Una fuente tal como la devolvió el addon, con el pedido que la trajo.
+#[derive(Clone)]
+pub(crate) struct PlayItem {
+    pub stream: Stream,
+    pub request: Option<ResourceRequest>,
+}
+
+/// El título y el episodio de las fuentes que se muestran.
+#[derive(Clone)]
+pub(crate) struct PlayContext {
+    pub kind: String,
+    pub meta_id: String,
+    pub video_id: String,
+    pub meta_request: Option<ResourceRequest>,
 }
 
 pub(crate) struct Bridge {
@@ -56,6 +72,8 @@ pub(crate) struct Bridge {
     episodes_key: String,
     streams: Vec<StreamSource>,
     streams_key: String,
+    play_items: Vec<PlayItem>,
+    play_context: Option<PlayContext>,
     /// Calidad elegida en el filtro (`None` = todas).
     selected_quality: Option<String>,
     addons_key: String,
@@ -89,6 +107,8 @@ pub fn start(app: &AppWindow, runtime: CoreRuntime, rx: Receiver<CoreEvent>, cac
             selected_season: 0,
             episodes_key: String::new(),
             streams: vec![],
+            play_items: vec![],
+            play_context: None,
             streams_key: String::new(),
             selected_quality: None,
             addons_key: String::new(),
@@ -140,9 +160,26 @@ pub fn start(app: &AppWindow, runtime: CoreRuntime, rx: Receiver<CoreEvent>, cac
     ));
 }
 
+/// La fuente `index` del título abierto, con su contexto, para reproducirla.
+pub(crate) fn play_item(index: i32) -> Option<(PlayItem, PlayContext)> {
+    with(|b| {
+        let item = b.play_items.get(usize::try_from(index).ok()?)?.clone();
+        Some((item, b.play_context.clone()?))
+    })
+    .flatten()
+}
+
 /// La primera fuente reproducible del título abierto.
 pub fn first_playable() -> Option<StreamSource> {
-    with(|b| b.streams.iter().find(|s| s.playable).cloned()).flatten()
+    with(|b| {
+        // Primero las fuentes de los addons; el tráiler solo si no hay otra.
+        b.streams
+            .iter()
+            .filter(|s| s.playable)
+            .min_by_key(|s| s.addon == "Tráiler")
+            .cloned()
+    })
+    .flatten()
 }
 
 /// Vuelve a pedir los catálogos de inicio (por ejemplo, después de instalar un addon).
@@ -270,10 +307,13 @@ impl Bridge {
         let Ok(model) = runtime.model() else { return };
         let addons = &model.ctx.profile.addons;
 
-        // Inicio
-        let rows = self.catalog_rows(&model.board, addons, false);
+        // Inicio: "Seguir viendo" (de la biblioteca local) y después los catálogos.
+        let mut rows = self.catalog_rows(&model.board, addons, false);
         if let Some((_, first)) = rows.first() {
             self.update_hero(&app, first);
+        }
+        if let Some(row) = self.continue_watching_row(&model) {
+            rows.insert(0, row);
         }
         app.set_home_status(
             match catalogs_state(&model.board) {
@@ -478,8 +518,19 @@ impl Bridge {
             .iter()
             .chain(details.streams.iter())
             .collect();
-        // Una lista por addon, en el orden de los addons instalados.
+        // Una lista por addon, en el orden de los addons instalados. `items` guarda la fuente
+        // original de stremio-core de cada fila, para reproducirla.
         let mut groups: Vec<(String, Vec<StreamSource>)> = vec![];
+        let mut items: Vec<PlayItem> = vec![];
+        let mut register = |addon: &str, stream: &Stream, request: Option<&ResourceRequest>| {
+            let mut row = stream_source(addon, stream);
+            row.index = items.len() as i32;
+            items.push(PlayItem {
+                stream: stream.clone(),
+                request: request.cloned(),
+            });
+            row
+        };
         for list in &lists {
             if let Some(Loadable::Ready(items)) = &list.content {
                 let addon = addons
@@ -491,7 +542,7 @@ impl Bridge {
                 let streams: Vec<StreamSource> = items
                     .iter()
                     .filter(|s| !matches!(s.source, CoreSource::External { .. }))
-                    .map(|s| stream_source(addon, s))
+                    .map(|s| register(addon, s, Some(&list.request)))
                     .collect();
                 push_group(&mut groups, addon, streams);
             }
@@ -502,7 +553,7 @@ impl Bridge {
                     .preview
                     .trailer_streams
                     .iter()
-                    .map(|s| stream_source("Tráiler", s))
+                    .map(|s| register("Tráiler", s, None))
                     .collect();
                 push_group(&mut groups, "Tráiler", trailers);
             }
@@ -594,7 +645,73 @@ impl Bridge {
                 .collect();
             app.set_stream_groups(ModelRc::new(VecModel::from(groups)));
             self.streams = flat;
+            self.play_items = items;
+            self.play_context = Some(PlayContext {
+                kind: kind.clone(),
+                meta_id: id.clone(),
+                video_id: selected
+                    .stream_path
+                    .as_ref()
+                    .map(|p| p.id.clone())
+                    .unwrap_or_else(|| id.clone()),
+                meta_request: details.meta_items.iter().find_map(|m| match &m.content {
+                    Some(Loadable::Ready(_)) => Some(m.request.clone()),
+                    _ => None,
+                }),
+            });
         }
+    }
+
+    fn continue_watching_row(&mut self, model: &DesktopModel) -> Option<(String, CatalogRow)> {
+        let items = &model.continue_watching_preview.items;
+        if items.is_empty() {
+            return None;
+        }
+        let titles: Vec<Title> = items
+            .iter()
+            .map(|item| {
+                let library_item = &item.library_item;
+                let (c1, c2) = fallback_colors(&library_item.id);
+                let poster = self.image_opt(library_item.poster.as_ref(), Kind::Poster);
+                let state = &library_item.state;
+                let progress = if state.duration > 0 {
+                    (state.time_offset as f32 / state.duration as f32).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                Title {
+                    id: library_item.id.as_str().into(),
+                    kind: library_item.r#type.as_str().into(),
+                    name: library_item.name.as_str().into(),
+                    c1,
+                    c2,
+                    progress,
+                    has_poster: poster.is_some(),
+                    poster: poster.unwrap_or_default(),
+                    poster_url: library_item
+                        .poster
+                        .as_ref()
+                        .map(|u| u.to_string())
+                        .unwrap_or_default()
+                        .into(),
+                    ..Default::default()
+                }
+            })
+            .collect();
+        let key = format!(
+            "cw|{}",
+            titles
+                .iter()
+                .map(|t| format!("{}{}{}", t.id, t.has_poster, (t.progress * 100.0) as u32))
+                .collect::<String>()
+        );
+        Some((
+            key,
+            CatalogRow {
+                title: "Seguir viendo".into(),
+                items: ModelRc::new(VecModel::from(titles)),
+            },
+        ))
     }
 
     fn title(&mut self, item: &MetaItemPreview) -> Title {
@@ -888,6 +1005,7 @@ fn stream_source(addon: &str, stream: &Stream) -> StreamSource {
         info: info.into(),
         url: url.into(),
         playable,
+        index: -1,
     }
 }
 
