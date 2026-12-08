@@ -19,7 +19,7 @@ Idioma de trabajo con el usuario: español.
   - Iconos: usar iconos vectoriales (`Path`), no símbolos de texto: la fuente por defecto de Slint no tiene muchos símbolos Unicode y salen como cuadritos.
 - **CI:** compilar en macOS, Windows y Linux desde el primer día (GitHub Actions); el empaquetado de Windows (instalador, firma) se hace al momento del release.
 - **Rust en esta Mac:** instalado con Homebrew (`rustup`, keg-only); en el PATH hace falta `/opt/homebrew/opt/rustup/bin`.
-- **Instalación de addons:** pegando la URL del manifest, y registrando un esquema de URL propio para los botones "Install" de los sitios de addons.
+- **Instalación de addons:** pegando la URL del manifest. Para los botones "Install" (enlaces `stremio://`), opción en Ajustes, desactivada por defecto, porque choca con Stremio si está instalado; al desactivarla se restaura el programa anterior. Un enlace nunca instala sin confirmación. `rustream://` se acepta siempre (decidido el 2026-12-08).
 
 ## Repositorio y estructura
 
@@ -35,13 +35,16 @@ Idioma de trabajo con el usuario: español.
 - mpv dibuja en el notificador `BeforeRendering` (Slint ya limpió la ventana y después dibuja la interfaz encima). Por eso `PlayerPage` tiene fondo transparente y el resto de la interfaz se oculta durante la reproducción.
 - El estado del reproductor se comunica con la interfaz por el global `PlayerState` (`app.slint`), que se actualiza desde Rust cada 250 ms.
 - Enlace con libmpv: `crates/rustream-player/build.rs` (`MPV_LIB_DIR`, o Homebrew en macOS). En Windows la CI usa el paquete LGPL de zhongfly/mpv-winbuild y genera `mpv.lib` con `dumpbin` + `lib`.
-- Depuración: `RUSTREAM_VIDEO`, `RUSTREAM_PAGE=2`, `RUSTREAM_MPV_LOG=v`, `RUSTREAM_OPEN=series/tt0903747`, `RUSTREAM_SEARCH=matrix`, `RUSTREAM_LOG_FETCH=1`, `RUSTREAM_LOG_CORE=1`.
+- Depuración: `RUSTREAM_VIDEO`, `RUSTREAM_PAGE=2`, `RUSTREAM_MPV_LOG=v`, `RUSTREAM_OPEN=series/tt0903747[/tt0903747:1:1]`, `RUSTREAM_SEARCH=matrix`, `RUSTREAM_INSTALL=url`, `RUSTREAM_DATA_DIR=carpeta` (perfil de prueba, para no tocar el del usuario), `RUSTREAM_LOG_FETCH=1`, `RUSTREAM_LOG_CORE=1`.
 
 ## Core e interfaz (rustream-env, rustream-app)
 
 - `rustream-env`: `DesktopEnv` (Env de stremio-core: reqwest, un JSON por clave de almacenamiento, tokio) y `DesktopModel` (`ctx`, `board`, `search`, `meta_details`). Las acciones de alto nivel están en `model::actions`.
 - `rustream-app/src/bridge.rs`: corre en el hilo de la interfaz. Cada `NewState` del core (o imagen que llega) agenda un `refresh` que rearma la pantalla desde el modelo; las filas se actualizan en el lugar con claves, para no perder el desplazamiento.
 - stremio-core solo baja el contenido de los catálogos que se piden con `ActionCatalogsWithExtra::LoadRange`.
+- Addons (`rustream-app/src/addons.rs`): el manifest se descarga desde Rust y se instala con `ActionCtx::InstallAddon`. Para ordenar se desinstalan y reinstalan los addons del usuario (el core no tiene acción de ordenar).
+- Enlaces e instancia única: `rustream-app/src/links.rs` (puerto local 11471). Ajustes propios en `rustream-settings.json` (`settings.rs`).
+- La fuente de Slint no tiene emojis: los textos de los addons pasan por `clean_text` (bridge.rs).
 - La interfaz está separada en `ui/` (`theme`, `widgets`, `types`, `cards`, `sidebar`, `pages`, `player`, `app`). En un componente que hereda de un layout no usar nombres de propiedad como `row` o `col` (ya existen).
 
 ## Licencias a respetar

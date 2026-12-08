@@ -2,7 +2,7 @@
 
 import { Theme, Icons, Icon } from "theme.slint";
 import { PillButton, SectionTitle, Chip } from "widgets.slint";
-import { Title, CatalogRow, StreamSource, Episode } from "types.slint";
+import { Title, CatalogRow, StreamSource, StreamGroup, Episode } from "types.slint";
 import { PosterCard, CatalogRowView, StreamRow, EpisodeRow } from "cards.slint";
 
 /// Texto de estado ("Cargando…", "Sin resultados", errores).
@@ -128,7 +128,9 @@ export component DetailPage inherits Flickable {
     in property <int> selected-season;
     in property <[Episode]> episodes;
     in property <string> selected-episode;
-    in property <[StreamSource]> streams;
+    in property <[StreamGroup]> stream-groups;
+    in property <[string]> qualities;
+    in property <int> selected-quality;
     in property <string> streams-status;
     in property <bool> can-play;
     callback back();
@@ -136,6 +138,7 @@ export component DetailPage inherits Flickable {
     callback play-first();
     callback select-season(int);
     callback select-episode(Episode);
+    callback select-quality(int);
     VerticalLayout {
         padding: 28px;
         padding-top: 8px;
@@ -240,10 +243,28 @@ export component DetailPage inherits Flickable {
         SectionTitle {
             text: root.is-series ? "Fuentes del episodio" : "Fuentes disponibles (addons)";
         }
+        if root.qualities.length > 1: Flickable {
+            height: 32px;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                for q[i] in root.qualities: Chip {
+                    label: q;
+                    active: i == root.selected-quality;
+                    clicked => { root.select-quality(i); }
+                }
+            }
+        }
         if root.streams-status != "": StatusText { text: root.streams-status; }
-        VerticalLayout {
+        for g in root.stream-groups: VerticalLayout {
             spacing: 8px;
-            for s in root.streams: StreamRow {
+            Text {
+                text: g.addon + "  ·  " + g.streams.length;
+                color: Theme.muted;
+                font-size: 13px;
+                font-weight: 700;
+            }
+            for s in g.streams: StreamRow {
                 source: s;
                 clicked => { root.play(s); }
             }

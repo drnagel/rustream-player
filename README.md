@@ -3,7 +3,7 @@
 Reproductor multimedia de escritorio escrito en Rust, con interfaz nativa en [Slint](https://slint.dev) y reproducción con [mpv](https://mpv.io).
 Es compatible con el protocolo de addons de Stremio: catálogos, metadatos, fuentes y subtítulos.
 
-> **Estado:** en desarrollo temprano (Fase 2). La interfaz muestra catálogos reales de los addons (inicio, búsqueda, detalle con temporadas y episodios) y reproduce con mpv dentro de la ventana las fuentes con URL directa y los tráilers. Los torrents llegan en la Fase 5. Ver [PLAN.md](PLAN.md).
+> **Estado:** en desarrollo temprano (Fase 3). La interfaz muestra catálogos reales de los addons (inicio, búsqueda, detalle con temporadas y episodios), permite instalar addons como Torrentio pegando la URL de su manifest (o, en Windows y Linux, con los botones "Install" de los sitios si se activa en Ajustes), y reproduce con mpv dentro de la ventana las fuentes con URL directa y los tráilers. Los torrents llegan en la Fase 5. Ver [PLAN.md](PLAN.md).
 
 ## Características previstas
 
@@ -39,7 +39,9 @@ Variables útiles para desarrollo:
 
 | Variable | Qué hace |
 |---|---|
-| `RUSTREAM_OPEN=tipo/id` | Abre directamente un detalle, por ejemplo `series/tt0903747` |
+| `RUSTREAM_OPEN=tipo/id[/video]` | Abre directamente un detalle, por ejemplo `series/tt0903747` o el episodio `series/tt0903747/tt0903747:1:1` |
+| `RUSTREAM_INSTALL=url` | Instala uno o más addons (separados por espacios) y abre la pantalla de addons |
+| `RUSTREAM_DATA_DIR=carpeta` | Usa otra carpeta de datos (perfil y addons), útil para pruebas |
 | `RUSTREAM_SEARCH=texto` | Abre directamente una búsqueda |
 | `RUSTREAM_PAGE=2` | Abre directamente el reproductor con un video de prueba |
 | `RUSTREAM_VIDEO` | URL o archivo para `RUSTREAM_PAGE=2` (por defecto, el tráiler de Sintel) |

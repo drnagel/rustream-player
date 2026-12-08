@@ -49,11 +49,16 @@ El servidor de torrents corre **dentro del mismo proceso** que la app (en un hil
 - Resultado: inicio con los catálogos de Cinemeta y un destacado, búsqueda, detalle con temporadas, episodios y fuentes. Las fuentes con URL directa y los tráilers de YouTube (vía `yt-dlp`) se reproducen en mpv; las de torrent quedan marcadas hasta la Fase 5. Los datos se guardan en la carpeta de datos del sistema (`Rustream/`) y las imágenes en la caché (`Rustream/images`).
 - Pendiente para más adelante: quitar de los addons por defecto los que dependen de servidores de Stremio (WatchHub legacy, el addon local en `127.0.0.1:11470`, que va a responder nuestro servidor de la Fase 5).
 
-### Fase 3: Addons (1 semana)
+### Fase 3: Addons (1 semana) ✅ completada (en macOS el esquema queda para la Fase 6)
 - Instalar un addon pegando la URL del manifest; listar, ordenar y desinstalar.
-- Esquema de URL propio para los botones "Install" de los sitios de addons (macOS: `Info.plist`; Windows: registro).
+- Esquema de URL para los botones "Install" de los sitios de addons (`stremio://` opcional; macOS: `Info.plist`; Windows: registro; Linux: `xdg-mime`).
 - Lista de fuentes en el detalle, agrupadas por addon y calidad.
 - **Listo cuando:** se instalan Torrentio, Comet y OpenSubtitles y sus fuentes aparecen en el detalle.
+- Resultado: pantalla de Addons para instalar pegando la URL (acepta `stremio://` y agrega `/manifest.json` si falta), ordenar, desinstalar y abrir la página de configuración. Si un addon exige configuración antes de instalarse, se avisa. Las fuentes del detalle se agrupan por addon, se ordenan por calidad y se filtran (4K, 1080p, 720p, SD). Probado con Torrentio y Comet; OpenSubtitles v3 viene instalado.
+- stremio-core no tiene una acción para ordenar: se desinstalan y reinstalan los addons del usuario en el orden nuevo (los del sistema quedan primero).
+- Enlaces de los botones "Install": opción en Ajustes (desactivada por defecto) para que `stremio://` abra Rustream. En Windows se registra en `HKCU\Software\Classes\stremio` y en Linux con un `.desktop` y `xdg-mime`; se guarda el programa anterior y se restaura al desactivarla. El enlace nunca instala solo: abre la pantalla de Addons con la URL para confirmar. `rustream://` también se acepta (lo registran los instaladores de la Fase 6).
+- Instancia única: si Rustream ya está abierto, la nueva instancia le pasa el enlace por `127.0.0.1:11471` y se cierra.
+- Pendiente para la Fase 6 (macOS): registrar los esquemas en el `Info.plist` del `.app` y recibir el evento de Apple "abrir URL" (winit no lo expone).
 
 ### Fase 4: Reproductor completo (2–3 semanas)
 - Controles: pausa, salto, volumen, pantalla completa y atajos de teclado.

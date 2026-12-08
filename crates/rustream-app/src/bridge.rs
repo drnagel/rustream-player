@@ -23,7 +23,7 @@ use rustream_env::DesktopEnv;
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
 
 use crate::images::{self, Kind};
-use crate::{AppWindow, CatalogRow, Episode, StreamSource, Title};
+use crate::{AppWindow, CatalogRow, Episode, StreamGroup, StreamSource, Title};
 
 /// Cuántos catálogos de inicio se piden a los addons.
 const BOARD_CATALOGS: usize = 20;
@@ -34,7 +34,7 @@ thread_local! {
     static BRIDGE: RefCell<Option<Bridge>> = const { RefCell::new(None) };
 }
 
-struct Bridge {
+pub(crate) struct Bridge {
     app: Weak<AppWindow>,
     runtime: CoreRuntime,
     cache_dir: PathBuf,
@@ -56,6 +56,9 @@ struct Bridge {
     episodes_key: String,
     streams: Vec<StreamSource>,
     streams_key: String,
+    /// Calidad elegida en el filtro (`None` = todas).
+    selected_quality: Option<String>,
+    addons_key: String,
 }
 
 /// Arranca el puente: conecta los callbacks, pide los catálogos de inicio y escucha los cambios
@@ -87,6 +90,8 @@ pub fn start(app: &AppWindow, runtime: CoreRuntime, rx: Receiver<CoreEvent>, cac
             episodes_key: String::new(),
             streams: vec![],
             streams_key: String::new(),
+            selected_quality: None,
+            addons_key: String::new(),
         })
     });
 
@@ -97,6 +102,21 @@ pub fn start(app: &AppWindow, runtime: CoreRuntime, rx: Receiver<CoreEvent>, cac
         schedule_refresh();
     });
     app.on_select_episode(select_episode);
+    app.on_select_quality(|index| {
+        with(|b| {
+            b.selected_quality = if index <= 0 {
+                None
+            } else {
+                b.app().and_then(|app| {
+                    app.get_qualities()
+                        .row_data(index as usize)
+                        .map(|q| q.to_string())
+                })
+            };
+            b.streams_key.clear();
+        });
+        schedule_refresh();
+    });
 
     // Los cambios del modelo llegan por este canal desde el runtime de tareas.
     let log_core = std::env::var_os("RUSTREAM_LOG_CORE").is_some();
@@ -125,11 +145,22 @@ pub fn first_playable() -> Option<StreamSource> {
     with(|b| b.streams.iter().find(|s| s.playable).cloned()).flatten()
 }
 
-fn with<R>(f: impl FnOnce(&mut Bridge) -> R) -> Option<R> {
+/// Vuelve a pedir los catálogos de inicio (por ejemplo, después de instalar un addon).
+pub(crate) fn reload_board() {
+    dispatch(actions::load_board());
+    dispatch(actions::load_catalogs_range(
+        DesktopModelField::Board,
+        0..BOARD_CATALOGS,
+    ));
+}
+
+pub(crate) fn with<R>(f: impl FnOnce(&mut Bridge) -> R) -> Option<R> {
     BRIDGE.with(|cell| cell.borrow_mut().as_mut().map(f))
 }
 
-fn dispatch(action: rustream_env::stremio_core::runtime::RuntimeAction<DesktopEnv, DesktopModel>) {
+pub(crate) fn dispatch(
+    action: rustream_env::stremio_core::runtime::RuntimeAction<DesktopEnv, DesktopModel>,
+) {
     // Se clona el runtime para no tener el puente prestado mientras el core procesa la acción.
     if let Some(runtime) = with(|b| b.runtime.clone()) {
         runtime.dispatch(action);
@@ -168,7 +199,7 @@ fn open_title(title: Title) {
             app.set_seasons(ModelRc::default());
             app.set_episodes(ModelRc::default());
             app.set_selected_episode(SharedString::new());
-            app.set_streams(ModelRc::default());
+            app.set_stream_groups(ModelRc::default());
             app.set_streams_status("Buscando fuentes…".into());
             app.set_can_play(false);
         }
@@ -206,7 +237,7 @@ fn select_episode(episode: Episode) {
         b.streams.clear();
         if let Some(app) = b.app.upgrade() {
             app.set_selected_episode(episode.id.clone());
-            app.set_streams(ModelRc::default());
+            app.set_stream_groups(ModelRc::default());
             app.set_streams_status("Buscando fuentes…".into());
             app.set_can_play(false);
         }
@@ -223,6 +254,14 @@ fn select_episode(episode: Episode) {
 // ---------------------------------------------------------------------------------------------
 
 impl Bridge {
+    pub(crate) fn app(&self) -> Option<AppWindow> {
+        self.app.upgrade()
+    }
+
+    pub(crate) fn runtime(&self) -> &CoreRuntime {
+        &self.runtime
+    }
+
     fn refresh(&mut self) {
         let Some(app) = self.app.upgrade() else {
             return;
@@ -258,6 +297,17 @@ impl Bridge {
                 .into(),
             );
             sync_rows(&self.search_rows, &mut self.search_keys, rows);
+        }
+
+        // Addons
+        let key = addons
+            .iter()
+            .map(|a| format!("{}@{}", a.transport_url, a.manifest.version))
+            .collect::<Vec<_>>()
+            .join("|");
+        if key != self.addons_key {
+            self.addons_key = key;
+            app.set_addons(ModelRc::new(VecModel::from(crate::addons::rows(addons))));
         }
 
         // Detalle
@@ -428,7 +478,8 @@ impl Bridge {
             .iter()
             .chain(details.streams.iter())
             .collect();
-        let mut streams: Vec<StreamSource> = vec![];
+        // Una lista por addon, en el orden de los addons instalados.
+        let mut groups: Vec<(String, Vec<StreamSource>)> = vec![];
         for list in &lists {
             if let Some(Loadable::Ready(items)) = &list.content {
                 let addon = addons
@@ -437,51 +488,112 @@ impl Bridge {
                     .map(|a| a.manifest.name.as_str())
                     .unwrap_or("Addon");
                 // Los enlaces externos (tiendas, sitios web) no se pueden reproducir: se omiten.
-                streams.extend(
-                    items
-                        .iter()
-                        .filter(|s| !matches!(s.source, CoreSource::External { .. }))
-                        .map(|s| stream_source(addon, s)),
-                );
+                let streams: Vec<StreamSource> = items
+                    .iter()
+                    .filter(|s| !matches!(s.source, CoreSource::External { .. }))
+                    .map(|s| stream_source(addon, s))
+                    .collect();
+                push_group(&mut groups, addon, streams);
             }
         }
         if let Some(meta) = meta {
             if !is_series || stream_video.is_some() {
-                streams.extend(
-                    meta.preview
-                        .trailer_streams
-                        .iter()
-                        .map(|s| stream_source("Tráiler", s)),
-                );
+                let trailers = meta
+                    .preview
+                    .trailer_streams
+                    .iter()
+                    .map(|s| stream_source("Tráiler", s))
+                    .collect();
+                push_group(&mut groups, "Tráiler", trailers);
             }
         }
+        for (_, streams) in &mut groups {
+            streams.sort_by_key(Quality::of);
+        }
+
+        // Filtro por calidad: "Todas" más las calidades que aparecen.
+        let mut present: Vec<Quality> = groups
+            .iter()
+            .flat_map(|(_, streams)| streams.iter().map(Quality::of))
+            .collect();
+        present.sort();
+        present.dedup();
+        let mut qualities = vec!["Todas".to_string()];
+        qualities.extend(present.iter().map(|q| q.label().to_string()));
+        let filter = self
+            .selected_quality
+            .as_ref()
+            .and_then(|label| present.iter().find(|q| q.label() == label))
+            .copied();
+        let selected_quality = filter
+            .and_then(|q| present.iter().position(|p| *p == q))
+            .map_or(0, |i| i + 1);
+        let visible: Vec<(String, Vec<StreamSource>)> = groups
+            .iter()
+            .map(|(addon, streams)| {
+                let streams = streams
+                    .iter()
+                    .filter(|s| filter.is_none_or(|q| Quality::of(s) == q))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                (addon.clone(), streams)
+            })
+            .filter(|(_, streams)| !streams.is_empty())
+            .collect();
+
+        let total: usize = groups.iter().map(|(_, s)| s.len()).sum();
         let loading = lists
             .iter()
             .any(|l| matches!(l.content, None | Some(Loadable::Loading)));
         let status = if is_series && stream_video.is_none() {
             "Elegí un episodio para ver sus fuentes."
-        } else if loading {
+        } else if loading && total == 0 {
             "Buscando fuentes…"
-        } else if streams.is_empty() {
-            "No se encontraron fuentes. Instalá addons de fuentes para ver más (Fase 3)."
+        } else if total == 0 {
+            "No se encontraron fuentes. Instalá addons de fuentes desde la sección Addons."
+        } else if groups
+            .iter()
+            .flat_map(|(_, streams)| streams.iter())
+            .any(|s| !s.playable && s.url.is_empty())
+        {
+            "Las fuentes atenuadas (torrents) se van a poder reproducir cuando esté el servidor de torrents (Fase 5)."
         } else {
             ""
         };
         app.set_streams_status(status.into());
         let key = format!(
-            "{}|{}",
+            "{}|{selected_quality}|{}",
             stream_video.unwrap_or_default(),
-            streams
+            visible
                 .iter()
-                .map(|s| s.url.as_str())
+                .flat_map(|(_, streams)| streams.iter())
+                .map(|s| format!("{}{}{}{}", s.addon, s.quality, s.info, s.url))
                 .collect::<Vec<_>>()
                 .join("|")
         );
         if key != self.streams_key {
             self.streams_key = key;
-            app.set_can_play(streams.iter().any(|s| s.playable));
-            app.set_streams(ModelRc::new(VecModel::from(streams.clone())));
-            self.streams = streams;
+            let flat: Vec<StreamSource> = visible
+                .iter()
+                .flat_map(|(_, streams)| streams.iter().cloned())
+                .collect();
+            app.set_can_play(flat.iter().any(|s| s.playable));
+            app.set_qualities(ModelRc::new(VecModel::from(
+                qualities
+                    .into_iter()
+                    .map(SharedString::from)
+                    .collect::<Vec<_>>(),
+            )));
+            app.set_selected_quality(selected_quality as i32);
+            let groups: Vec<StreamGroup> = visible
+                .into_iter()
+                .map(|(addon, streams)| StreamGroup {
+                    addon: addon.into(),
+                    streams: ModelRc::new(VecModel::from(streams)),
+                })
+                .collect();
+            app.set_stream_groups(ModelRc::new(VecModel::from(groups)));
+            self.streams = flat;
         }
     }
 
@@ -662,10 +774,88 @@ fn episode(video: &Video) -> Episode {
     }
 }
 
+/// Agrega un grupo de fuentes; si ya hay uno del mismo addon (por ejemplo, fuentes de la ficha y
+/// del episodio), las suma ahí.
+fn push_group(
+    groups: &mut Vec<(String, Vec<StreamSource>)>,
+    addon: &str,
+    streams: Vec<StreamSource>,
+) {
+    if streams.is_empty() {
+        return;
+    }
+    match groups.iter_mut().find(|(name, _)| name == addon) {
+        Some((_, existing)) => existing.extend(streams),
+        None => groups.push((addon.to_string(), streams)),
+    }
+}
+
+/// Calidad aproximada de una fuente, deducida del nombre y la descripción.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Quality {
+    Uhd,
+    FullHd,
+    Hd,
+    Sd,
+    Other,
+}
+
+impl Quality {
+    fn of(stream: &StreamSource) -> Quality {
+        let text = format!("{} {}", stream.quality, stream.info).to_lowercase();
+        if text.contains("2160") || text.contains("4k") || text.contains("uhd") {
+            Quality::Uhd
+        } else if text.contains("1080") {
+            Quality::FullHd
+        } else if text.contains("720") {
+            Quality::Hd
+        } else if ["480", "576", "360", "dvd", "sdr "]
+            .iter()
+            .any(|k| text.contains(k))
+        {
+            Quality::Sd
+        } else {
+            Quality::Other
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Quality::Uhd => "4K",
+            Quality::FullHd => "1080p",
+            Quality::Hd => "720p",
+            Quality::Sd => "SD",
+            Quality::Other => "Otras",
+        }
+    }
+}
+
+/// Saca los emojis (la fuente de la interfaz no los tiene y saldrían como cuadritos).
+/// El de semillas de Torrentio (👤) se reemplaza por texto.
+fn clean_text(text: &str) -> String {
+    let text = text.replace('👤', "Seeds ");
+    let kept: String = text
+        .chars()
+        .filter(|c| {
+            let c = *c as u32;
+            !((0x1F000..=0x1FFFF).contains(&c)
+                || (0x2600..=0x27BF).contains(&c)
+                || (0x2B00..=0x2BFF).contains(&c)
+                || (0xFE00..=0xFE0F).contains(&c)
+                || c == 0x200D)
+        })
+        .collect();
+    // Quitar los emojis de banderas deja separadores sueltos ("/ / /"): se descartan.
+    kept.split_whitespace()
+        .filter(|word| !word.chars().all(|c| matches!(c, '/' | '|' | '-')))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Convierte una fuente de stremio-core en una fila de la interfaz.
 fn stream_source(addon: &str, stream: &Stream) -> StreamSource {
     let name = stream.name.clone().unwrap_or_default();
-    let mut lines = name.lines().map(str::trim).filter(|l| !l.is_empty());
+    let mut lines = name.lines().map(clean_text).filter(|l| !l.is_empty());
     let first = lines.next().unwrap_or_default().to_string();
     let rest = lines.collect::<Vec<_>>().join(" ");
     let quality = if rest.is_empty() { first } else { rest };
@@ -674,17 +864,15 @@ fn stream_source(addon: &str, stream: &Stream) -> StreamSource {
         .as_deref()
         .unwrap_or_default()
         .lines()
-        .map(str::trim)
+        .map(clean_text)
         .filter(|l| !l.is_empty())
         .collect::<Vec<_>>()
         .join(" · ");
     let (url, playable) = match &stream.source {
         CoreSource::Url { url } => (url.to_string(), true),
         CoreSource::YouTube { yt_id } => (format!("https://www.youtube.com/watch?v={yt_id}"), true),
-        CoreSource::Torrent { .. } => {
-            info = join_info("Torrent: necesita el servidor de torrents (Fase 5)", &info);
-            (String::new(), false)
-        }
+        // Se van a poder reproducir con el servidor de torrents (Fase 5).
+        CoreSource::Torrent { .. } => (String::new(), false),
         _ => {
             info = join_info("Tipo de fuente no soportado todavía", &info);
             (String::new(), false)
@@ -755,13 +943,22 @@ mod tests {
     }
 
     #[test]
+    fn cleans_emojis() {
+        assert_eq!(
+            clean_text("👤 12 💾 1.2 GB ⚙️ RARBG"),
+            "Seeds 12 1.2 GB RARBG"
+        );
+        assert_eq!(clean_text("Multi Audio / 🇬🇧 / 🇪🇸"), "Multi Audio");
+    }
+
+    #[test]
     fn stream_names() {
         let stream: Stream = serde_json_like(
             r#"{"url":"https://example.com/v.mp4","name":"Torrentio\n4k HDR","description":"Movie.2024\n👤 10"}"#,
         );
         let row = stream_source("Torrentio", &stream);
         assert_eq!(row.quality, "4k HDR");
-        assert_eq!(row.info, "Movie.2024 · 👤 10");
+        assert_eq!(row.info, "Movie.2024 · Seeds 10");
         assert!(row.playable);
 
         let torrent: Stream = serde_json_like(
@@ -769,6 +966,7 @@ mod tests {
         );
         let row = stream_source("Torrentio", &torrent);
         assert_eq!(row.quality, "1080p");
+        assert_eq!(row.info, "");
         assert!(!row.playable);
     }
 

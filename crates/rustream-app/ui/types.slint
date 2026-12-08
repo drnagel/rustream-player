@@ -45,3 +45,22 @@ export struct Episode {
     overview: string,
     released: string,
 }
+
+/// Las fuentes de un addon, ya ordenadas por calidad.
+export struct StreamGroup {
+    addon: string,
+    streams: [StreamSource],
+}
+
+/// Un addon instalado.
+export struct AddonInfo {
+    name: string,
+    version: string,
+    description: string,
+    url: string,
+    types: string,
+    protected: bool,
+    configurable: bool,
+    can-up: bool,
+    can-down: bool,
+}

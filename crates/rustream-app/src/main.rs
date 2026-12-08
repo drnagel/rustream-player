@@ -1,7 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod addons;
 mod bridge;
 mod images;
+mod links;
+mod settings;
 
 use rustream_env::DesktopEnv;
 use rustream_player::Player;
@@ -23,13 +26,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     // Datos locales (perfil, addons, biblioteca) y caché de imágenes.
-    let data_dir = dirs::data_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("Rustream");
+    // Un enlace stremio:// o rustream:// (botón "Install" de un sitio de addons). Si Rustream ya
+    // está abierto, se lo pasa a esa ventana y esta instancia termina.
+    let link = links::from_args(std::env::args().skip(1));
+    if let Some(link) = &link {
+        if links::forward_to_running(link) {
+            return Ok(());
+        }
+    }
+
+    // RUSTREAM_DATA_DIR permite usar otra carpeta (para pruebas).
+    let data_dir = std::env::var_os("RUSTREAM_DATA_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            dirs::data_dir()
+                .unwrap_or_else(std::env::temp_dir)
+                .join("Rustream")
+        });
     let cache_dir = dirs::cache_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("Rustream")
         .join("images");
+    let settings = std::rc::Rc::new(std::cell::RefCell::new(settings::Settings::load(&{
+        std::fs::create_dir_all(&data_dir)?;
+        data_dir.clone()
+    })));
     DesktopEnv::init(data_dir)?;
     let (runtime, rx) = rustream_env::model::start_runtime()?;
 
@@ -39,6 +60,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     player.attach(&app)?;
 
     bridge::start(&app, runtime, rx, cache_dir);
+    addons::connect(&app);
+    connect_settings(&app, settings);
+    links::listen(|link| {
+        let _ = slint::invoke_from_event_loop(move || addons::offer_link(&link));
+    });
+    if let Some(link) = &link {
+        addons::offer_link(link);
+    }
 
     // Reproduce una fuente: muestra el reproductor y le pasa la URL a mpv.
     let play = {
@@ -174,10 +203,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
     );
 
-    // Solo para desarrollo: RUSTREAM_OPEN=tipo/id abre un detalle (p. ej. series/tt0903747) y
+    // Solo para desarrollo: RUSTREAM_INSTALL=url instala un addon, RUSTREAM_OPEN=tipo/id abre un detalle (p. ej. series/tt0903747 o series/tt0903747/tt0903747:1:1) y
     // RUSTREAM_SEARCH=texto hace una búsqueda.
     if let Ok(open) = std::env::var("RUSTREAM_OPEN") {
-        if let Some((kind, id)) = open.split_once('/') {
+        // tipo/id o tipo/id/video (para abrir un episodio: series/tt0903747/tt0903747:1:1).
+        let mut parts = open.splitn(3, '/');
+        if let (Some(kind), Some(id)) = (parts.next(), parts.next()) {
             app.set_page(1);
             app.invoke_open_title(Title {
                 id: id.into(),
@@ -185,6 +216,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 name: id.into(),
                 ..Default::default()
             });
+            if let Some(video) = parts.next() {
+                app.invoke_select_episode(Episode {
+                    id: video.into(),
+                    ..Default::default()
+                });
+            }
+        }
+    } else if let Ok(url) = std::env::var("RUSTREAM_INSTALL") {
+        // Instala uno o más addons (separados por espacios) y abre la pantalla de addons.
+        app.set_nav(3);
+        app.set_page(4);
+        for url in url.split_whitespace() {
+            app.invoke_install_addon(url.into());
         }
     } else if let Ok(query) = std::env::var("RUSTREAM_SEARCH") {
         app.set_search_query(query.as_str().into());
@@ -203,6 +247,48 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     app.run()?;
     Ok(())
+}
+
+/// Pantalla de ajustes: versión y opción de abrir los enlaces `stremio://`.
+fn connect_settings(
+    app: &AppWindow,
+    settings: std::rc::Rc<std::cell::RefCell<settings::Settings>>,
+) {
+    app.set_version(env!("CARGO_PKG_VERSION").into());
+    app.set_links_supported(links::can_register());
+    app.set_stremio_links(settings.borrow().stremio_links);
+    let weak = app.as_weak();
+    app.on_set_stremio_links(move |enable| {
+        let Some(app) = weak.upgrade() else { return };
+        let mut settings = settings.borrow_mut();
+        let result = if enable {
+            links::register_stremio().map(|previous| {
+                settings.previous_stremio_handler = previous;
+                "Listo: los enlaces stremio:// ahora abren Rustream Player."
+            })
+        } else {
+            links::unregister_stremio(settings.previous_stremio_handler.as_deref()).map(|()| {
+                settings.previous_stremio_handler = None;
+                "Listo: se restauró el programa anterior para los enlaces stremio://."
+            })
+        };
+        match result {
+            Ok(message) => {
+                settings.stremio_links = enable;
+                let message = match settings.save() {
+                    Ok(()) => message.to_string(),
+                    Err(e) => format!("{message} (No se pudo guardar el ajuste: {e})"),
+                };
+                app.set_stremio_links(enable);
+                app.set_settings_status(message.into());
+                app.set_settings_status_error(false);
+            }
+            Err(e) => {
+                app.set_settings_status(format!("No se pudo cambiar la opción: {e}").into());
+                app.set_settings_status_error(true);
+            }
+        }
+    });
 }
 
 /// Convierte segundos a "h:mm:ss" o "m:ss".
