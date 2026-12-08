@@ -1,0 +1,166 @@
+//! Elección de archivos dentro de un torrent y manejo de la caché en disco.
+
+use std::{collections::HashSet, fs, path::Path, time::SystemTime};
+
+use librqbit::FileInfos;
+
+/// Elige el archivo más grande. Si hay textos en `must_include`, solo entre los
+/// archivos cuyo nombre incluye alguno (sin distinguir mayúsculas).
+pub(crate) fn pick_largest(files: &FileInfos, must_include: &[String]) -> Option<usize> {
+    let candidates = |filter: bool| {
+        files
+            .iter()
+            .enumerate()
+            .filter(move |(_, file)| {
+                if !filter {
+                    return true;
+                }
+                let name = file.relative_filename.to_string_lossy().to_lowercase();
+                must_include
+                    .iter()
+                    .any(|part| name.contains(&part.to_lowercase()))
+            })
+            .max_by_key(|(_, file)| file.len)
+            .map(|(index, _)| index)
+    };
+    if must_include.is_empty() {
+        candidates(false)
+    } else {
+        candidates(true).or_else(|| candidates(false))
+    }
+}
+
+/// Tipo MIME según la extensión, para los reproductores que lo miran.
+pub(crate) fn mime_type(name: &str) -> &'static str {
+    let extension = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match extension.as_str() {
+        "mp4" | "m4v" => "video/mp4",
+        "mkv" => "video/x-matroska",
+        "webm" => "video/webm",
+        "avi" => "video/x-msvideo",
+        "mov" => "video/quicktime",
+        "ts" | "m2ts" => "video/mp2t",
+        "wmv" => "video/x-ms-wmv",
+        "flv" => "video/x-flv",
+        "mp3" => "audio/mpeg",
+        "flac" => "audio/flac",
+        "srt" => "application/x-subrip",
+        "vtt" => "text/vtt",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Borra las carpetas de torrents más viejas hasta que la caché quede por debajo
+/// de `limit`. No toca las de `open` (torrents abiertos) ni otros archivos.
+pub(crate) fn trim_cache(dir: &Path, limit: u64, open: &HashSet<String>) -> std::io::Result<()> {
+    let mut entries = Vec::new();
+    let mut total = 0u64;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !entry.file_type()?.is_dir() || !is_hash(&name) {
+            continue;
+        }
+        let (size, modified) = dir_usage(&entry.path());
+        total += size;
+        if !open.contains(&name) {
+            entries.push((modified, size, entry.path()));
+        }
+    }
+    entries.sort_by_key(|(modified, _, _)| *modified);
+    for (_, size, path) in entries {
+        if total <= limit {
+            break;
+        }
+        if fs::remove_dir_all(&path).is_ok() {
+            total = total.saturating_sub(size);
+        }
+    }
+    Ok(())
+}
+
+fn is_hash(name: &str) -> bool {
+    name.len() == 40 && name.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Tamaño total y última modificación de una carpeta (recursivo).
+fn dir_usage(path: &Path) -> (u64, SystemTime) {
+    let mut size = 0;
+    let mut modified = SystemTime::UNIX_EPOCH;
+    let mut pending = vec![path.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                pending.push(entry.path());
+            } else {
+                // En los sistemas que lo soportan, los archivos de los torrents
+                // son "sparse": se cuenta lo que realmente ocupa en disco.
+                size += disk_size(&meta);
+                if let Ok(time) = meta.modified() {
+                    modified = modified.max(time);
+                }
+            }
+        }
+    }
+    (size, modified)
+}
+
+#[cfg(unix)]
+fn disk_size(meta: &fs::Metadata) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    meta.blocks() * 512
+}
+
+#[cfg(not(unix))]
+fn disk_size(meta: &fs::Metadata) -> u64 {
+    meta.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mime_types() {
+        assert_eq!(mime_type("Movie.2024.1080p.MKV"), "video/x-matroska");
+        assert_eq!(mime_type("a/b/c.mp4"), "video/mp4");
+        assert_eq!(mime_type("readme"), "application/octet-stream");
+    }
+
+    #[test]
+    fn trims_oldest_first() {
+        let dir = std::env::temp_dir().join(format!("rustream-cache-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let old = "a".repeat(40);
+        let new = "b".repeat(40);
+        let open = "c".repeat(40);
+        for (name, wait) in [(&old, false), (&open, true), (&new, true)] {
+            if wait {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            fs::create_dir_all(dir.join(name)).unwrap();
+            fs::write(dir.join(name).join("file"), vec![1u8; 64 * 1024]).unwrap();
+        }
+        fs::write(dir.join("dht.json"), b"{}").unwrap();
+
+        let open_set = HashSet::from([open.clone()]);
+        // Entran dos carpetas: se va la más vieja que no está abierta.
+        trim_cache(&dir, 2 * 64 * 1024 + 8192, &open_set).unwrap();
+        assert!(!dir.join(&old).exists());
+        assert!(dir.join(&new).exists());
+        assert!(dir.join(&open).exists());
+        assert!(dir.join("dht.json").exists());
+
+        // Sin lugar: se borra todo lo que no está abierto.
+        trim_cache(&dir, 0, &open_set).unwrap();
+        assert!(!dir.join(&new).exists());
+        assert!(dir.join(&open).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

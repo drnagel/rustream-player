@@ -3,7 +3,7 @@
 Reproductor multimedia de escritorio escrito en Rust, con interfaz nativa en [Slint](https://slint.dev) y reproducción con [mpv](https://mpv.io).
 Es compatible con el protocolo de addons de Stremio: catálogos, metadatos, fuentes y subtítulos.
 
-> **Estado:** en desarrollo temprano (Fase 4). La interfaz muestra catálogos reales de los addons (inicio, búsqueda, detalle con temporadas y episodios), permite instalar addons como Torrentio pegando la URL de su manifest (o, en Windows y Linux, con los botones "Install" de los sitios si se activa en Ajustes), y reproduce con mpv dentro de la ventana las fuentes con URL directa (incluidas las de debrid) y los tráilers, con subtítulos de OpenSubtitles, elección de audio, "Seguir viendo" y siguiente episodio. Los torrents llegan en la Fase 5. Ver [PLAN.md](PLAN.md).
+> **Estado:** en desarrollo temprano (Fase 5). La interfaz muestra catálogos reales de los addons (inicio, búsqueda, detalle con temporadas y episodios), permite instalar addons como Torrentio pegando la URL de su manifest (o, en Windows y Linux, con los botones "Install" de los sitios si se activa en Ajustes), y reproduce con mpv dentro de la ventana las fuentes con URL directa (incluidas las de debrid) y los tráilers, con subtítulos de OpenSubtitles, elección de audio, "Seguir viendo" y siguiente episodio. Los torrents (por ejemplo, de Torrentio sin debrid) se reproducen con un servidor propio en Rust basado en librqbit. Ver [PLAN.md](PLAN.md).
 
 ## Características previstas
 
@@ -59,6 +59,7 @@ Atajos del reproductor: espacio (pausa), ← / → (10 segundos), ↑ / ↓ (vol
 
 - [`stremio-core`](https://github.com/Stremio/stremio-core) se usa como dependencia bajo su licencia MIT.
 - La interfaz usa [Slint](https://slint.dev) bajo su licencia Royalty-free, que pide mostrar la atribución de Slint.
+- Los torrents se bajan con [librqbit](https://github.com/ikatson/rqbit), bajo su licencia Apache-2.0.
 - Rustream no está afiliado a Stremio ni respaldado por Stremio. "Stremio" es una marca de sus respectivos dueños.
 - Rustream no aloja ni provee contenido: lo que se reproduce depende de los addons que instale cada usuario.
 

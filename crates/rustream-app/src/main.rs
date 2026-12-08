@@ -44,10 +44,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .unwrap_or_else(std::env::temp_dir)
                 .join("Rustream")
         });
-    let cache_dir = dirs::cache_dir()
+    let cache_root = dirs::cache_dir()
         .unwrap_or_else(std::env::temp_dir)
-        .join("Rustream")
-        .join("images");
+        .join("Rustream");
+    let cache_dir = cache_root.join("images");
+    // Con un perfil de prueba, la caché de torrents también queda en esa carpeta.
+    let torrent_dir = if std::env::var_os("RUSTREAM_DATA_DIR").is_some() {
+        data_dir.join("torrents")
+    } else {
+        cache_root.join("torrents")
+    };
     let settings = std::rc::Rc::new(std::cell::RefCell::new(settings::Settings::load(&{
         std::fs::create_dir_all(&data_dir)?;
         data_dir.clone()
@@ -71,7 +77,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Reproducción: mpv más el modelo Player de stremio-core (progreso, subtítulos, siguiente).
-    let _playback_timer = playback::init(&app, player.clone());
+    // Servidor local de torrents (librqbit), en 127.0.0.1.
+    let server = match rustream_server::start(rustream_server::Config::new(torrent_dir)) {
+        Ok(server) => {
+            eprintln!("[server] escuchando en {}", server.url());
+            Some(server)
+        }
+        Err(error) => {
+            eprintln!("[server] no se pudo iniciar el servidor de torrents: {error:#}");
+            None
+        }
+    };
+    let _playback_timer = playback::init(&app, player.clone(), server);
     app.on_play_stream(|source| {
         if source.playable {
             playback::play(source.index);

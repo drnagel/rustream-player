@@ -1,6 +1,427 @@
-//! Servidor de streaming de torrents local, compatible con las rutas de Stremio
+//! Servidor de streaming de torrents local, compatible con las rutas de Stremio.
 //!
-//! Fase 5 del plan: librqbit, escuchando solo en 127.0.0.1:11470.
+//! Usa `librqbit` para bajar los torrents y los sirve por HTTP, con soporte de
+//! rangos, solo en `127.0.0.1`. Rutas:
+//!
+//! - `GET /{infoHash}/{fileIdx}`: el archivo (`fileIdx = -1` elige el más grande).
+//!   Acepta `?tr=tracker` (varias veces) y `?f=texto` (el nombre debe incluirlo).
+//! - `GET /{infoHash}/{fileIdx}/stats.json` y `/{infoHash}/stats.json`: estadísticas.
+//! - `GET /stats.json`: estadísticas de todos los torrents.
+//! - `GET|POST /settings`: ajustes (por ahora solo de lectura).
+//!
+//! Un torrent sin reproducciones abiertas se cierra después de `idle_timeout`, y
+//! la caché en disco se recorta (borrando lo más viejo) para no pasar `cache_limit`.
+
+mod files;
+mod http;
+
+use std::{
+    collections::{HashMap, HashSet},
+    net::{Ipv4Addr, SocketAddr, TcpListener},
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    thread::JoinHandle,
+    time::{Duration, Instant},
+};
+
+use anyhow::Context;
+use librqbit::{
+    dht::DhtPersistenceConfig, dht::Id20, AddTorrent, AddTorrentOptions, AddTorrentResponse,
+    DhtSessionConfig, ManagedTorrent, Session, SessionOptions,
+};
 
 /// Versión del crate.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Puerto que usa stremio-core por defecto.
+pub const DEFAULT_PORT: u16 = 11470;
+
+/// Ajustes del servidor.
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// Puerto preferido. Si está ocupado (por ejemplo, por Stremio), se usa uno libre.
+    pub port: u16,
+    /// Carpeta de la caché: una subcarpeta por torrent, con el infoHash como nombre.
+    pub cache_dir: PathBuf,
+    /// Tamaño máximo de la caché en bytes.
+    pub cache_limit: u64,
+    /// Tiempo sin reproducciones abiertas antes de cerrar un torrent.
+    pub idle_timeout: Duration,
+    /// Tiempo máximo para conseguir los metadatos de un magnet.
+    pub metadata_timeout: Duration,
+}
+
+impl Config {
+    pub fn new(cache_dir: PathBuf) -> Self {
+        Self {
+            port: DEFAULT_PORT,
+            cache_dir,
+            cache_limit: 10 * 1024 * 1024 * 1024,
+            idle_timeout: Duration::from_secs(180),
+            metadata_timeout: Duration::from_secs(90),
+        }
+    }
+}
+
+/// Estado de un torrent, para mostrarlo mientras carga.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TorrentStatus {
+    /// Nombre del archivo que se reproduce.
+    pub file_name: Option<String>,
+    /// Tamaño de ese archivo en bytes.
+    pub file_length: u64,
+    /// Parte del archivo ya bajada (0 a 1).
+    pub file_progress: f64,
+    /// Peers conectados.
+    pub peers: u32,
+    /// Velocidad de bajada en bytes por segundo.
+    pub download_speed: f64,
+}
+
+/// Servidor en marcha. Al soltarlo se detiene.
+pub struct Server {
+    url: String,
+    state: Arc<State>,
+    shutdown: Option<tokio::sync::oneshot::Sender<()>>,
+    finished: std::sync::mpsc::Receiver<()>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Server {
+    /// URL base, con barra final: `http://127.0.0.1:11470/`.
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// Estado de un torrent abierto. `file` en `None` usa el archivo que se está bajando.
+    pub fn status(&self, info_hash: &str, file: Option<usize>) -> Option<TorrentStatus> {
+        let handle = self.state.get(&parse_hash(info_hash)?)?;
+        Some(http::status(&handle, file))
+    }
+
+    /// Detiene el servidor y espera (un rato) a que se cierre.
+    pub fn stop(mut self) {
+        self.shutdown_now();
+    }
+
+    fn shutdown_now(&mut self) {
+        if let Some(tx) = self.shutdown.take() {
+            let _ = tx.send(());
+            if self.finished.recv_timeout(Duration::from_secs(3)).is_ok() {
+                if let Some(thread) = self.thread.take() {
+                    let _ = thread.join();
+                }
+            }
+        }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.shutdown_now();
+    }
+}
+
+/// Arranca el servidor en un hilo propio, con su runtime de tokio.
+pub fn start(config: Config) -> anyhow::Result<Server> {
+    std::fs::create_dir_all(&config.cache_dir)
+        .with_context(|| format!("no se pudo crear {}", config.cache_dir.display()))?;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, config.port))
+        .or_else(|_| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)))
+        .context("no se pudo abrir el puerto del servidor")?;
+    listener.set_nonblocking(true)?;
+    let addr = listener.local_addr()?;
+    let url = format!("http://{addr}/");
+
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<anyhow::Result<Arc<State>>>();
+    let (finished_tx, finished_rx) = std::sync::mpsc::channel();
+
+    let thread = std::thread::Builder::new()
+        .name("rustream-server".into())
+        .spawn(move || {
+            let runtime = match tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(4)
+                .thread_name("rustream-server-rt")
+                .enable_all()
+                .build()
+            {
+                Ok(runtime) => runtime,
+                Err(error) => {
+                    let _ = ready_tx.send(Err(error.into()));
+                    return;
+                }
+            };
+            runtime.block_on(async move {
+                let state = match State::new(config, addr).await {
+                    Ok(state) => state,
+                    Err(error) => {
+                        let _ = ready_tx.send(Err(error));
+                        return;
+                    }
+                };
+                let _ = ready_tx.send(Ok(state.clone()));
+                run(state, listener, shutdown_rx).await;
+            });
+            let _ = finished_tx.send(());
+        })?;
+
+    let state = ready_rx
+        .recv()
+        .context("el servidor se cerró al arrancar")??;
+    Ok(Server {
+        url,
+        state,
+        shutdown: Some(shutdown_tx),
+        finished: finished_rx,
+        thread: Some(thread),
+    })
+}
+
+async fn run(
+    state: Arc<State>,
+    listener: TcpListener,
+    shutdown: tokio::sync::oneshot::Receiver<()>,
+) {
+    let reaper = tokio::spawn({
+        let state = state.clone();
+        async move {
+            state.enforce_cache_limit().await;
+            loop {
+                tokio::time::sleep(Duration::from_secs(15)).await;
+                state.close_idle().await;
+            }
+        }
+    });
+
+    match tokio::net::TcpListener::from_std(listener) {
+        Ok(listener) => {
+            let app = http::router(state.clone());
+            let result = axum::serve(listener, app)
+                .with_graceful_shutdown(async {
+                    let _ = shutdown.await;
+                })
+                .await;
+            if let Err(error) = result {
+                eprintln!("[server] error: {error}");
+            }
+        }
+        Err(error) => eprintln!("[server] error: {error}"),
+    }
+    reaper.abort();
+    state.session.stop().await;
+}
+
+/// Un torrent abierto por el servidor.
+struct Entry {
+    handle: Arc<ManagedTorrent>,
+    /// Reproducciones (respuestas HTTP) abiertas en este momento.
+    active: usize,
+    last_used: Instant,
+}
+
+pub(crate) struct State {
+    session: Arc<Session>,
+    config: Config,
+    addr: SocketAddr,
+    torrents: Mutex<HashMap<Id20, Entry>>,
+    /// Un candado por torrent, para que dos pedidos simultáneos no lo agreguen dos veces.
+    adding: Mutex<HashMap<Id20, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+impl State {
+    async fn new(config: Config, addr: SocketAddr) -> anyhow::Result<Arc<Self>> {
+        let options = SessionOptions {
+            dht: Some(DhtSessionConfig {
+                persistence: Some(DhtPersistenceConfig {
+                    config_filename: Some(config.cache_dir.join("dht.json")),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            client_name_and_version: Some(format!("Rustream {VERSION}")),
+            ..Default::default()
+        };
+        let session = Session::new_with_opts(config.cache_dir.clone(), options)
+            .await
+            .context("no se pudo iniciar librqbit")?;
+        Ok(Arc::new(Self {
+            session,
+            config,
+            addr,
+            torrents: Mutex::new(HashMap::new()),
+            adding: Mutex::new(HashMap::new()),
+        }))
+    }
+
+    fn get(&self, hash: &Id20) -> Option<Arc<ManagedTorrent>> {
+        self.torrents
+            .lock()
+            .unwrap()
+            .get(hash)
+            .map(|entry| entry.handle.clone())
+    }
+
+    /// Abre el torrent (si hace falta) y se asegura de que baje el archivo pedido.
+    /// Devuelve el torrent y el índice del archivo.
+    async fn open(
+        &self,
+        hash: Id20,
+        file: Option<usize>,
+        trackers: Vec<String>,
+        must_include: &[String],
+    ) -> anyhow::Result<(Arc<ManagedTorrent>, usize)> {
+        let lock = self.adding.lock().unwrap().entry(hash).or_default().clone();
+        let _guard = lock.lock().await;
+
+        let handle = match self.get(&hash) {
+            Some(handle) => handle,
+            None => {
+                let handle = self.add(hash, trackers).await?;
+                self.torrents.lock().unwrap().insert(
+                    hash,
+                    Entry {
+                        handle: handle.clone(),
+                        active: 0,
+                        last_used: Instant::now(),
+                    },
+                );
+                handle
+            }
+        };
+
+        let file = match file {
+            Some(file) => file,
+            None => handle
+                .with_metadata(|meta| files::pick_largest(&meta.file_infos, must_include))?
+                .context("el torrent no tiene archivos")?,
+        };
+        let count = handle.with_metadata(|meta| meta.file_infos.len())?;
+        anyhow::ensure!(file < count, "el torrent no tiene el archivo {file}");
+
+        // librqbit no deja cambiar los archivos mientras revisa lo que ya hay en disco.
+        handle.wait_until_initialized().await?;
+        let mut only: HashSet<usize> = handle
+            .only_files()
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        if only.insert(file) {
+            self.session.update_only_files(&handle, &only).await?;
+        }
+        if handle.is_paused() {
+            self.session.unpause(&handle).await?;
+        }
+        Ok((handle, file))
+    }
+
+    async fn add(&self, hash: Id20, trackers: Vec<String>) -> anyhow::Result<Arc<ManagedTorrent>> {
+        let magnet = format!("magnet:?xt=urn:btih:{}", hash.as_string());
+        let options = AddTorrentOptions {
+            // Arranca en pausa: primero se eligen los archivos que hay que bajar.
+            paused: true,
+            overwrite: true,
+            only_files: Some(Vec::new()),
+            output_folder: Some(
+                self.config
+                    .cache_dir
+                    .join(hash.as_string())
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            trackers: (!trackers.is_empty()).then_some(trackers),
+            ..Default::default()
+        };
+        let added = tokio::time::timeout(
+            self.config.metadata_timeout,
+            self.session
+                .add_torrent(AddTorrent::from_url(magnet), Some(options)),
+        )
+        .await
+        .context("no se encontraron los datos del torrent a tiempo")??;
+        match added {
+            AddTorrentResponse::Added(_, handle)
+            | AddTorrentResponse::AlreadyManaged(_, handle) => Ok(handle),
+            AddTorrentResponse::ListOnly(_) => anyhow::bail!("respuesta inesperada de librqbit"),
+        }
+    }
+
+    /// Marca el comienzo de una reproducción.
+    fn acquire(&self, hash: &Id20) {
+        if let Some(entry) = self.torrents.lock().unwrap().get_mut(hash) {
+            entry.active += 1;
+            entry.last_used = Instant::now();
+        }
+    }
+
+    /// Marca el fin de una reproducción.
+    fn release(&self, hash: &Id20) {
+        if let Some(entry) = self.torrents.lock().unwrap().get_mut(hash) {
+            entry.active = entry.active.saturating_sub(1);
+            entry.last_used = Instant::now();
+        }
+    }
+
+    /// Cierra los torrents que no se usan hace rato y recorta la caché.
+    async fn close_idle(&self) {
+        let idle: Vec<Id20> = {
+            let torrents = self.torrents.lock().unwrap();
+            torrents
+                .iter()
+                .filter(|(_, entry)| {
+                    entry.active == 0 && entry.last_used.elapsed() >= self.config.idle_timeout
+                })
+                .map(|(hash, _)| *hash)
+                .collect()
+        };
+        if idle.is_empty() {
+            return;
+        }
+        for hash in idle {
+            self.torrents.lock().unwrap().remove(&hash);
+            self.adding.lock().unwrap().remove(&hash);
+            // Los archivos quedan en la caché por si se vuelve a ver.
+            if let Err(error) = self.session.delete(hash.into(), false).await {
+                eprintln!("[server] no se pudo cerrar {}: {error}", hash.as_string());
+            }
+        }
+        self.enforce_cache_limit().await;
+    }
+
+    async fn enforce_cache_limit(&self) {
+        let open: HashSet<String> = self
+            .torrents
+            .lock()
+            .unwrap()
+            .keys()
+            .map(|hash| hash.as_string())
+            .collect();
+        let dir = self.config.cache_dir.clone();
+        let limit = self.config.cache_limit;
+        let result =
+            tokio::task::spawn_blocking(move || files::trim_cache(&dir, limit, &open)).await;
+        if let Ok(Err(error)) = result {
+            eprintln!("[server] error al recortar la caché: {error}");
+        }
+    }
+}
+
+/// Convierte un infoHash en hexadecimal (40 caracteres).
+pub(crate) fn parse_hash(text: &str) -> Option<Id20> {
+    (text.len() == 40)
+        .then(|| text.to_ascii_lowercase().parse::<Id20>().ok())
+        .flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hashes() {
+        assert!(parse_hash("08ada5a7a6183aae1e09d831df6748d566095a10").is_some());
+        assert!(parse_hash("08ADA5A7A6183AAE1E09D831DF6748D566095A10").is_some());
+        assert!(parse_hash("08ada5a7").is_none());
+        assert!(parse_hash("stats.json").is_none());
+    }
+}

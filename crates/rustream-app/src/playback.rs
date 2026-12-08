@@ -5,6 +5,7 @@
 //! - Cuatro veces por segundo actualiza los controles; una vez por segundo avisa al core el
 //!   tiempo, la pausa y el fin, y refresca las pistas y los subtítulos disponibles.
 //! - Si el título ya se había empezado, retoma desde donde quedó.
+//! - Los torrents se reproducen a través del servidor local (`rustream-server`).
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -15,8 +16,9 @@ use rustream_env::stremio_core::models::player::Selected;
 use rustream_env::stremio_core::runtime::msg::ActionPlayer;
 use rustream_env::stremio_core::types::addon::ResourcePath;
 use rustream_env::stremio_core::types::player::VideoParams;
-use rustream_env::stremio_core::types::resource::StreamSource as CoreSource;
+use rustream_env::stremio_core::types::resource::{Stream, StreamSource as CoreSource};
 use rustream_player::{Player, TrackKind};
+use rustream_server::Server;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
 
 use crate::bridge::{self, PlayContext, PlayItem};
@@ -33,8 +35,18 @@ thread_local! {
 struct Playback {
     app: Weak<AppWindow>,
     player: Player,
+    /// Servidor de torrents (si pudo arrancar).
+    server: Option<Server>,
     session: Option<Session>,
     ticks: u64,
+}
+
+/// Datos del archivo que da el addon, para que OpenSubtitles encuentre los subtítulos.
+#[derive(Default)]
+struct FileHints {
+    filename: Option<String>,
+    size: Option<u64>,
+    hash: Option<String>,
 }
 
 struct Session {
@@ -52,6 +64,9 @@ struct Session {
     added_subs: HashSet<String>,
     /// Cuántos ciclos (de 250 ms) le quedan al aviso en pantalla.
     toast_ticks: u32,
+    /// Si es un torrent: infoHash y archivo.
+    torrent: Option<(String, Option<usize>)>,
+    hints: FileHints,
 }
 
 fn with<R>(f: impl FnOnce(&mut Playback) -> R) -> Option<R> {
@@ -59,12 +74,13 @@ fn with<R>(f: impl FnOnce(&mut Playback) -> R) -> Option<R> {
 }
 
 /// Conecta los controles del reproductor y arranca la actualización periódica.
-pub fn init(app: &AppWindow, player: Player) -> slint::Timer {
+pub fn init(app: &AppWindow, player: Player, server: Option<Server>) -> slint::Timer {
     let _ = player.set_preferred_languages("", &PREFERRED_SUBS.join(","));
     PLAYBACK.with(|cell| {
         *cell.borrow_mut() = Some(Playback {
             app: app.as_weak(),
             player,
+            server,
             session: None,
             ticks: 0,
         })
@@ -157,12 +173,97 @@ pub fn play_url(url: &str) {
     });
 }
 
+/// Si la app sabe reproducir esta fuente.
+pub(crate) fn is_playable(source: &CoreSource) -> bool {
+    matches!(
+        source,
+        CoreSource::Url { .. } | CoreSource::YouTube { .. } | CoreSource::Torrent { .. }
+    )
+}
+
+/// La URL que se le pasa a mpv. Los torrents van por el servidor local, con la misma forma de
+/// URL que arma stremio-core: `/{infoHash}/{fileIdx}?tr=...&f=...`.
+fn stream_url(stream: &Stream, server: Option<&str>) -> Result<String, String> {
+    match &stream.source {
+        CoreSource::Url { url } => Ok(url.to_string()),
+        CoreSource::YouTube { yt_id } => Ok(format!("https://www.youtube.com/watch?v={yt_id}")),
+        CoreSource::Torrent {
+            info_hash,
+            file_idx,
+            announce,
+            file_must_include,
+        } => {
+            let server = server.ok_or("el servidor de torrents no está funcionando")?;
+            let mut url = url::Url::parse(server).map_err(|e| e.to_string())?;
+            url.path_segments_mut()
+                .map_err(|_| "URL del servidor inválida")?
+                .pop_if_empty()
+                .extend([
+                    hex(info_hash),
+                    file_idx.map_or_else(|| "-1".to_string(), |idx| idx.to_string()),
+                ]);
+            {
+                let mut query = url.query_pairs_mut();
+                for tracker in announce {
+                    query.append_pair("tr", tracker);
+                }
+                for text in file_must_include {
+                    query.append_pair("f", text);
+                }
+            }
+            Ok(url.to_string().trim_end_matches('?').to_string())
+        }
+        _ => Err("tipo de fuente no soportado".into()),
+    }
+}
+
+/// "12 peers · 2,4 MB/s · 3 %"
+fn torrent_info(status: &rustream_server::TorrentStatus) -> String {
+    if status.file_length == 0 {
+        return "Buscando el torrent…".into();
+    }
+    let speed = status.download_speed / 1_000_000.0;
+    let peers = match status.peers {
+        1 => "1 peer".to_string(),
+        n => format!("{n} peers"),
+    };
+    format!(
+        "{peers} · {} MB/s · {} %",
+        format!("{speed:.1}").replace('.', ","),
+        (status.file_progress * 100.0).floor()
+    )
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 fn start(item: PlayItem, context: PlayContext) {
-    let url = match &item.stream.source {
-        CoreSource::Url { url } => url.to_string(),
-        CoreSource::YouTube { yt_id } => format!("https://www.youtube.com/watch?v={yt_id}"),
-        // Los torrents se van a poder reproducir con el servidor de la Fase 5.
-        _ => return,
+    let server = with(|p| p.server.as_ref().map(|s| s.url().to_string())).flatten();
+    let url = stream_url(&item.stream, server.as_deref());
+    let torrent = match &item.stream.source {
+        CoreSource::Torrent {
+            info_hash,
+            file_idx,
+            ..
+        } => Some((hex(info_hash), file_idx.map(usize::from))),
+        _ => None,
+    };
+    let hints = FileHints {
+        filename: item.stream.behavior_hints.filename.clone(),
+        size: item.stream.behavior_hints.video_size,
+        hash: item.stream.behavior_hints.video_hash.clone(),
+    };
+    let url = match url {
+        Ok(url) => url,
+        Err(error) => {
+            with(|p| {
+                p.session = None;
+                p.player.set_active(true);
+                p.show(Some(error));
+            });
+            return;
+        }
     };
     let core = item.request.is_some();
     let pending_seek = if core {
@@ -195,6 +296,8 @@ fn start(item: PlayItem, context: PlayContext) {
             next_key: String::new(),
             added_subs: HashSet::new(),
             toast_ticks: 0,
+            torrent,
+            hints,
         });
         p.player.set_active(true);
         let error = p.player.load(&url).err().map(|e| e.to_string());
@@ -227,6 +330,9 @@ fn with_model<R>(f: impl FnOnce(&rustream_env::model::DesktopModel) -> R) -> Opt
 /// Al cerrar la app: si algo se estaba reproduciendo, guarda el progreso.
 pub fn shutdown() {
     stop();
+    if let Some(server) = with(|p| p.server.take()).flatten() {
+        server.stop();
+    }
 }
 
 fn stop() {
@@ -264,12 +370,7 @@ fn next() {
     let Some((video, stream, request)) = next else {
         return;
     };
-    let playable = stream.as_ref().is_some_and(|s| {
-        matches!(
-            s.source,
-            CoreSource::Url { .. } | CoreSource::YouTube { .. }
-        )
-    });
+    let playable = stream.as_ref().is_some_and(|s| is_playable(&s.source));
     match stream {
         Some(stream) if playable => {
             bridge::dispatch(actions::unload_player());
@@ -336,7 +437,9 @@ impl Playback {
         let status = self.player.status();
         let state = app.global::<PlayerState>();
         state.set_playing(!status.paused);
-        state.set_buffering(status.buffering);
+        // Mientras mpv abre la URL (un torrent puede tardar en encontrar peers) también es "cargando".
+        let opening = self.session.is_some() && status.duration <= 0.0 && !status.eof;
+        state.set_buffering(status.buffering || opening);
         state.set_volume((status.volume / 100.0) as f32);
         state.set_muted(status.muted);
         state.set_speed(status.speed as f32);
@@ -357,8 +460,20 @@ impl Playback {
 
         let every_second = self.ticks % 4 == 0;
         let Some(session) = self.session.as_mut() else {
+            state.set_torrent_info("".into());
             return;
         };
+
+        // Estado del torrent, para mostrarlo mientras carga.
+        if every_second || self.ticks == 1 {
+            let info = session
+                .torrent
+                .as_ref()
+                .and_then(|(hash, file)| self.server.as_ref()?.status(hash, *file))
+                .map(|status| torrent_info(&status))
+                .unwrap_or_default();
+            state.set_torrent_info(info.into());
+        }
 
         // Retomar donde quedó, apenas se conoce la duración.
         if status.duration > 0.0 {
@@ -379,11 +494,23 @@ impl Playback {
         if session.core && !session.sent_video_params && status.duration > 0.0 {
             session.sent_video_params = true;
             let info = self.player.media_info();
+            // Para un torrent, mpv solo ve la URL del servidor: el nombre real lo da el servidor.
+            let torrent_name = session.torrent.as_ref().and_then(|(hash, file)| {
+                self.server
+                    .as_ref()
+                    .and_then(|server| server.status(hash, *file))
+                    .and_then(|status| status.file_name)
+            });
             bridge::dispatch(actions::player(ActionPlayer::VideoParamsChanged {
                 video_params: Some(VideoParams {
-                    hash: None,
-                    size: info.size,
-                    filename: info.filename,
+                    hash: session.hints.hash.clone(),
+                    size: session.hints.size.or(info.size),
+                    filename: session
+                        .hints
+                        .filename
+                        .clone()
+                        .or(torrent_name)
+                        .or(info.filename),
                     fps_milli: None,
                     embedded_subtitle_signature: None,
                 }),

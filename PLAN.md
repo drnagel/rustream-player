@@ -67,10 +67,11 @@ El servidor de torrents corre **dentro del mismo proceso** que la app (en un hil
 - **Listo cuando:** se miran de punta a punta streams HTTP y debrid (NoTorrent, Comet).
 - **Estado (2026-12-08):** hecha. Controles con atajos, menús de subtítulos (pistas del archivo y de los addons, como OpenSubtitles), audio y velocidad, volumen, progreso guardado en la biblioteca local, fila "Seguir viendo" con barra de progreso, retomar donde quedó y pasar al siguiente episodio. Probado de punta a punta con streams HTTP (addon de prueba local). Falta probar debrid con una cuenta real: Comet devuelve 403 si no está configurado con una.
 
-### Fase 5: Servidor de torrents (1–2 semanas)
+### Fase 5: Servidor de torrents (1–2 semanas) ✅ completada (falta probarlo con Torrentio de punta a punta)
 - `rustream-server` con `librqbit`: rutas `/{infoHash}/{fileIdx}` (con soporte de rangos), `stats.json` y `settings`, compatibles con lo que espera stremio-core.
 - Límite de caché en disco y cierre de torrents inactivos.
 - **Listo cuando:** Torrentio funciona sin debrid.
+- **Estado (2026-12-08):** hecha. `rustream-server` arranca con la app en `127.0.0.1:11470` (si el puerto está ocupado, por ejemplo por Stremio, usa uno libre) y sirve `/{infoHash}/{fileIdx}` con rangos (`-1` elige el archivo más grande; acepta `tr` y `f`), `stats.json` y `settings`. Baja solo el archivo que se reproduce; cierra el torrent 3 minutos después de la última reproducción y recorta la caché (10 GB, en la carpeta de caché del sistema) borrando lo más viejo. Mientras carga, el reproductor muestra peers, velocidad y avance. Probado de punta a punta en la app con el torrent libre de Sintel, con las mismas URL que arma Torrentio (infoHash, fileIdx y trackers). Pendiente para la Fase 6: tamaño de caché y tiempo de cierre configurables en Ajustes.
 
 ### Fase 6: Pulido y releases (continuo)
 - Biblioteca, ajustes, pantalla de addons y estados de carga y error.

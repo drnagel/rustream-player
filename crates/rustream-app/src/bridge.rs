@@ -602,12 +602,6 @@ impl Bridge {
             "Buscando fuentes…"
         } else if total == 0 {
             "No se encontraron fuentes. Instalá addons de fuentes desde la sección Addons."
-        } else if groups
-            .iter()
-            .flat_map(|(_, streams)| streams.iter())
-            .any(|s| !s.playable && s.url.is_empty())
-        {
-            "Las fuentes atenuadas (torrents) se van a poder reproducir cuando esté el servidor de torrents (Fase 5)."
         } else {
             ""
         };
@@ -988,8 +982,17 @@ fn stream_source(addon: &str, stream: &Stream) -> StreamSource {
     let (url, playable) = match &stream.source {
         CoreSource::Url { url } => (url.to_string(), true),
         CoreSource::YouTube { yt_id } => (format!("https://www.youtube.com/watch?v={yt_id}"), true),
-        // Se van a poder reproducir con el servidor de torrents (Fase 5).
-        CoreSource::Torrent { .. } => (String::new(), false),
+        // Se reproducen a través del servidor local de torrents.
+        CoreSource::Torrent { info_hash, .. } => (
+            format!(
+                "magnet:?xt=urn:btih:{}",
+                info_hash
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            ),
+            true,
+        ),
         _ => {
             info = join_info("Tipo de fuente no soportado todavía", &info);
             (String::new(), false)
@@ -1085,7 +1088,11 @@ mod tests {
         let row = stream_source("Torrentio", &torrent);
         assert_eq!(row.quality, "1080p");
         assert_eq!(row.info, "");
-        assert!(!row.playable);
+        assert!(row.playable);
+        assert_eq!(
+            row.url,
+            "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"
+        );
     }
 
     fn serde_json_like(json: &str) -> Stream {

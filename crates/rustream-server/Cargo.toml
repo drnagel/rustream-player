@@ -8,4 +8,16 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+anyhow = "1.0.105"
+axum = "0.8"
+# rustls (como el resto de la app): evita depender de OpenSSL en Linux.
+librqbit = { version = "9.1", default-features = false, features = ["rust-tls"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "fs"] }
+tokio-util = { version = "0.7.20", features = ["io"] }
+url = "2.5.9"
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros"] }
 

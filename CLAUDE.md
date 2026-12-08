@@ -45,6 +45,7 @@ Idioma de trabajo con el usuario: español.
 - `rustream-app/src/bridge.rs`: corre en el hilo de la interfaz. Cada `NewState` del core (o imagen que llega) agenda un `refresh` que rearma la pantalla desde el modelo; las filas se actualizan en el lugar con claves, para no perder el desplazamiento.
 - stremio-core solo baja el contenido de los catálogos que se piden con `ActionCatalogsWithExtra::LoadRange`.
 - Addons (`rustream-app/src/addons.rs`): el manifest se descarga desde Rust y se instala con `ActionCtx::InstallAddon`. Para ordenar se desinstalan y reinstalan los addons del usuario (el core no tiene acción de ordenar).
+- Servidor de torrents (`rustream-server`): `start(Config)` lo arranca en su propio hilo con su runtime de tokio (axum + librqbit con rustls, sin OpenSSL). Una subcarpeta por infoHash en la caché (`~/Library/Caches/Rustream/torrents`, o `RUSTREAM_DATA_DIR/torrents`). `playback.rs` arma la URL del torrent igual que stremio-core y muestra el estado con `Server::status`. Para probarlo solo: `cargo run -p rustream-server --example serve -- carpeta` (con `RUSTREAM_IDLE_SECS`). Para pruebas usar torrents libres (Sintel: `08ada5a7a6183aae1e09d831df6748d566095a10`, archivo 5), no contenido con derechos.
 - Enlaces e instancia única: `rustream-app/src/links.rs` (puerto local 11471). Ajustes propios en `rustream-settings.json` (`settings.rs`).
 - La fuente de Slint no tiene emojis: los textos de los addons pasan por `clean_text` (bridge.rs).
 - La interfaz está separada en `ui/` (`theme`, `widgets`, `types`, `cards`, `sidebar`, `pages`, `player`, `app`). En un componente que hereda de un layout no usar nombres de propiedad como `row` o `col` (ya existen).
@@ -53,6 +54,7 @@ Idioma de trabajo con el usuario: español.
 
 - `stremio-core`: MIT, uso libre.
 - Slint: licencia Royalty-free, que exige mostrar la atribución (badge en el README y, más adelante, en "Acerca de").
+- `librqbit`: Apache-2.0, compatible con MIT; al distribuir, incluir su aviso de licencia.
 - libmpv: en las compilaciones habituales es GPL; al distribuir binarios que lo incluyen, el código tiene que estar disponible (ya lo está, porque el repo es público y MIT es compatible).
 - `stremio-web`, `stremio-linux-shell`, `stremio-service`, `stremio-shell`: GPL; si se reutiliza código y se distribuye, hay que publicar el código con la misma licencia.
 - `stremio-shell-ng`, `stremio-video`: sin licencia declarada; no copiar código de ahí.
