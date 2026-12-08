@@ -1,0 +1,21 @@
+[package]
+name = "rustream-app"
+description = "Rustream Player: interfaz de escritorio en Slint"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "rustream-player"
+path = "src/main.rs"
+
+[dependencies]
+slint.workspace = true
+rustream-env.workspace = true
+rustream-player.workspace = true
+rustream-server.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true

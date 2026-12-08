@@ -1,0 +1,11 @@
+[package]
+name = "rustream-env"
+description = "Implementación del Env de stremio-core para escritorio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+stremio-core.workspace = true

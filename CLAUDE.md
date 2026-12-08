@@ -1,0 +1,45 @@
+# Rustream Player
+
+Reproductor multimedia de escritorio escrito en Rust, basado en `stremio-core` (MIT) y compatible con el protocolo de addons de Stremio (Torrentio, TorrentsDB, Comet, NoTorrent, WatchHub, OpenSubtitles, etc.).
+
+Idioma de trabajo con el usuario: español.
+
+## Decisiones tomadas
+
+- **Nombre:** Rustream Player (marca "Rustream"). Si más adelante hay versión para TV: "RustreamTV". No usar el nombre ni el logo de Stremio.
+- **Plataformas:** macOS primero; Windows y Linux desde la misma base de código. Releases con GitHub Actions (matriz macOS/Windows/Linux).
+- **Núcleo:** fork de `stremio-core` (MIT, Rust). Quitar:
+  - telemetría (`src/analytics.rs`)
+  - sincronización con `api.strem.io` (cuenta, biblioteca y addons en la nube) → guardar todo en local
+  - funciones que dependen de servidores de Stremio (catálogos premium, calendario, TV en vivo, legacy watchhub)
+- **Reproductor:** mpv vía `libmpv2-rs`. Con mpv no hace falta transcodificar.
+- **Servidor de streaming propio en Rust** con `librqbit`, escuchando solo en `127.0.0.1`, para reemplazar el `server.js` cerrado de Stremio. El MVP solo necesita streaming de torrents por HTTP con soporte de rangos; quedan fuera transcodificación, casting y RAR/ZIP.
+  - Rutas que espera `stremio-core`: `/{infoHash}/{fileIdx}`, `/{infoHash}/{fileIdx}/stats.json`, `/settings` (puerto por defecto 11470).
+- **Interfaz:** nativa con **Slint** (decidido el 2026-12-08, después de comparar prototipos visuales en `prototypes/`). El video de mpv se integra en la ventana con OpenGL (render API de libmpv), igual en macOS, Windows y Linux.
+  - Iconos: usar iconos vectoriales (`Path`), no símbolos de texto: la fuente por defecto de Slint no tiene muchos símbolos Unicode y salen como cuadritos.
+- **CI:** compilar en macOS, Windows y Linux desde el primer día (GitHub Actions); el empaquetado de Windows (instalador, firma) se hace al momento del release.
+- **Rust en esta Mac:** instalado con Homebrew (`rustup`, keg-only); en el PATH hace falta `/opt/homebrew/opt/rustup/bin`.
+- **Instalación de addons:** pegando la URL del manifest, y registrando un esquema de URL propio para los botones "Install" de los sitios de addons.
+
+## Repositorio y estructura
+
+- GitHub (público): https://github.com/drnagel/rustream-player, licencia MIT.
+- Workspace en `crates/`: `rustream-app` (binario `rustream-player`, interfaz Slint), `rustream-env` (Env de stremio-core), `rustream-player` (libmpv), `rustream-server` (librqbit). El plan por fases está en `PLAN.md`.
+- `stremio-core` se usa como dependencia git fijada a un commit (en el `Cargo.toml` raíz), sin fork.
+- La CI (`.github/workflows/ci.yml`) corre fmt, clippy con `-D warnings`, tests y build release en macOS, Windows y Linux. Antes de subir cambios: `cargo fmt --all` y `cargo clippy --workspace --all-targets -- -D warnings`.
+- Los commits de este repo usan el email noreply de GitHub (configurado en el `.git/config` local), no el email personal.
+
+## Licencias a respetar
+
+- `stremio-core`: MIT, uso libre.
+- Slint: licencia Royalty-free, que exige mostrar la atribución (badge en el README y, más adelante, en "Acerca de").
+- libmpv: en las compilaciones habituales es GPL; al distribuir binarios que lo incluyen, el código tiene que estar disponible (ya lo está, porque el repo es público y MIT es compatible).
+- `stremio-web`, `stremio-linux-shell`, `stremio-service`, `stremio-shell`: GPL; si se reutiliza código y se distribuye, hay que publicar el código con la misma licencia.
+- `stremio-shell-ng`, `stremio-video`: sin licencia declarada; no copiar código de ahí.
+
+## Repositorios de referencia
+
+- https://github.com/Stremio/stremio-core
+- https://github.com/Stremio/stremio-linux-shell (shell en Rust: GTK4 + WebKit + mpv)
+- https://github.com/Stremio/libmpv2-rs
+- https://github.com/ikatson/rqbit (librqbit)

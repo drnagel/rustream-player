@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+exclude = ["prototypes"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/drnagel/rustream-player"
+rust-version = "1.85"
+
+[workspace.dependencies]
+rustream-env = { path = "crates/rustream-env" }
+rustream-player = { path = "crates/rustream-player" }
+rustream-server = { path = "crates/rustream-server" }
+slint = "1.19"
+slint-build = "1.19"
+# Fijado a un commit: se actualiza a mano cuando convenga.
+stremio-core = { git = "https://github.com/Stremio/stremio-core", rev = "feff147bc1be9585ecde5a902065704b8d7414d7" }
+
+[profile.release]
+lto = true
+codegen-units = 1

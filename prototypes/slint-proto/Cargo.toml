@@ -1,0 +1,10 @@
+[package]
+name = "rustream-slint-proto"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+slint = "1.19"
+
+[build-dependencies]
+slint-build = "1.19"

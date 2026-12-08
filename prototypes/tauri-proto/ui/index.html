@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Rustream Player — prototipo Tauri</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="logo">▶</div>
+        <div>
+          <div class="brand-name">Rustream</div>
+          <div class="brand-sub">PLAYER</div>
+        </div>
+      </div>
+      <nav id="nav">
+        <a class="nav-item active" data-i="0"><span class="ico">⌂</span>Inicio</a>
+        <a class="nav-item" data-i="1"><span class="ico">✦</span>Descubrir</a>
+        <a class="nav-item" data-i="2"><span class="ico">☰</span>Biblioteca</a>
+        <a class="nav-item" data-i="3"><span class="ico">⊕</span>Addons</a>
+        <div class="spacer"></div>
+        <a class="nav-item" data-i="4"><span class="ico">⚙</span>Ajustes</a>
+      </nav>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <label class="search">
+          <span class="ico">⌕</span>
+          <input type="text" placeholder="Buscar películas y series…">
+        </label>
+        <div class="avatar">D</div>
+      </header>
+      <div class="content" id="content"></div>
+    </main>
+  </div>
+
+  <div class="player hidden" id="player"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

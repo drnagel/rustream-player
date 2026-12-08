@@ -1,0 +1,14 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Rustream Player Tauri Proto",
+  "version": "0.1.0",
+  "identifier": "app.rustream.proto.tauri",
+  "build": { "frontendDist": "../ui" },
+  "app": {
+    "windows": [
+      { "title": "Rustream Player — prototipo Tauri", "width": 1280, "height": 820, "minWidth": 960, "minHeight": 600, "backgroundColor": "#0e0f13" }
+    ],
+    "security": { "csp": null }
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.png"] }
+}

@@ -1,0 +1,11 @@
+[package]
+name = "rustream-player"
+description = "Integración con libmpv para dibujar video dentro de la ventana Slint"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+

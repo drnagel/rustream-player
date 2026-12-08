@@ -1,0 +1,84 @@
+# Plan de Rustream Player
+
+Objetivo del MVP: una app de escritorio en Rust + Slint para macOS y Windows (y Linux) que muestra catálogos de addons, lista las fuentes de cada título y reproduce con mpv: enlaces HTTP, debrid y torrents mediante un servidor propio.
+
+## Simplificación clave: no hace falta hacer un fork de stremio-core al principio
+
+`stremio-core` delega todo lo que depende de la plataforma en un trait `Env` (`src/runtime/env.rs`) con pocas funciones: `fetch`, `get_storage`/`set_storage`, `exec_concurrent`/`exec_sequential`, `now`, `log`, `client_info` y `flush_analytics`. Si lo implementamos nosotros:
+
+- **Telemetría:** `flush_analytics` no hace nada, así que no sale nada hacia Stremio.
+- **Nube:** si nunca se inicia sesión con una cuenta de Stremio, no se sincroniza nada con `api.strem.io`; todo queda en el almacenamiento local que implementamos.
+
+Entonces se usa `stremio-core` como dependencia fijada a un commit, sin modificarla. Solo se hace el fork si más adelante hay que cambiar algo adentro.
+
+## Estructura del repositorio
+
+```
+Rustream/
+├── Cargo.toml              workspace
+├── crates/
+│   ├── rustream-app/       la app: interfaz Slint, ventana, reproductor
+│   ├── rustream-env/       implementación del Env de stremio-core (red, almacenamiento, tareas)
+│   ├── rustream-player/    integración con libmpv (render OpenGL dentro de Slint)
+│   └── rustream-server/    servidor de torrents con librqbit, compatible con las rutas de Stremio
+├── prototypes/             prototipos visuales (referencia)
+└── .github/workflows/      CI: macOS, Windows, Linux
+```
+
+El servidor de torrents corre **dentro del mismo proceso** que la app (en un hilo de tokio, escuchando solo en 127.0.0.1). No hay un segundo programa que instalar ni que mantener vivo.
+
+## Fases
+
+### Fase 0: Base del proyecto (1–2 días)
+- Repositorio git y repositorio en GitHub (privado o público, a decidir).
+- Workspace con los cuatro crates vacíos que compilan.
+- CI con GitHub Actions en macOS, Windows y Linux: compilar, `clippy` y tests.
+- **Listo cuando:** cada cambio subido compila en las tres plataformas.
+
+### Fase 1: Prueba técnica de video (2–4 días), lo más riesgoso primero
+- Ventana Slint mínima que reproduce un archivo o una URL de prueba con libmpv, dibujado con OpenGL dentro de la ventana y con un botón de Slint encima.
+- Probarla en Mac y en Windows (al menos en la CI, e idealmente en una PC o en Parallels).
+- **Listo cuando:** se ve video fluido con controles superpuestos en las dos plataformas. Si falla, se decide un plan B (ventana de mpv aparte) antes de construir todo lo demás.
+
+### Fase 2: Core conectado (1–2 semanas)
+- `rustream-env`: `fetch` con `reqwest`, almacenamiento en archivos JSON en la carpeta de datos de cada sistema y tareas con `tokio`.
+- Puente entre el `Runtime` de stremio-core y Slint: las acciones de la interfaz llegan al core y los cambios de estado vuelven a la pantalla.
+- Carga y caché de pósters (descarga asíncrona y caché en disco).
+- Pantallas reales: inicio con catálogos de Cinemeta, detalle de película o serie (con temporadas y episodios) y búsqueda.
+- **Listo cuando:** el prototipo visual muestra contenido real en lugar de las películas inventadas.
+
+### Fase 3: Addons (1 semana)
+- Instalar un addon pegando la URL del manifest; listar, ordenar y desinstalar.
+- Esquema de URL propio para los botones "Install" de los sitios de addons (macOS: `Info.plist`; Windows: registro).
+- Lista de fuentes en el detalle, agrupadas por addon y calidad.
+- **Listo cuando:** se instalan Torrentio, Comet y OpenSubtitles y sus fuentes aparecen en el detalle.
+
+### Fase 4: Reproductor completo (2–3 semanas)
+- Controles: pausa, salto, volumen, pantalla completa y atajos de teclado.
+- Pistas de audio y subtítulos, incluidos los de OpenSubtitles.
+- Guardar el progreso en la biblioteca para que funcione "Seguir viendo" y siguiente episodio.
+- **Listo cuando:** se miran de punta a punta streams HTTP y debrid (NoTorrent, Comet).
+
+### Fase 5: Servidor de torrents (1–2 semanas)
+- `rustream-server` con `librqbit`: rutas `/{infoHash}/{fileIdx}` (con soporte de rangos), `stats.json` y `settings`, compatibles con lo que espera stremio-core.
+- Límite de caché en disco y cierre de torrents inactivos.
+- **Listo cuando:** Torrentio funciona sin debrid.
+
+### Fase 6: Pulido y releases (continuo)
+- Biblioteca, ajustes, pantalla de addons y estados de carga y error.
+- Empaquetado: `.dmg` para macOS, instalador `.msi` o `.exe` para Windows y AppImage para Linux, generados por la CI al crear un tag.
+- Firma de código y actualización automática, cuando haga falta.
+
+**Estimación total hasta el MVP:** unas 8 a 12 semanas de trabajo, según la dedicación.
+
+## Decisiones pendientes
+
+1. **GitHub:** ¿repositorio privado o público?
+2. **Licencia del código propio:** MIT (libre) o GPL (obliga a compartir los cambios). Con stremio-core (MIT) más código propio, se puede elegir cualquiera.
+3. **Cuenta de Stremio:** el plan asume que no hay inicio de sesión (todo local). Más adelante se podría agregar una sincronización propia opcional.
+
+## Riesgos
+
+- **Video dentro de Slint con OpenGL:** es lo más técnico; por eso es la Fase 1.
+- **Cambios en stremio-core:** la fijamos a un commit y la actualizamos a mano cuando convenga.
+- **Drivers de OpenGL viejos en Windows:** plan B con una ventana de mpv aparte.

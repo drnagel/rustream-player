@@ -1,0 +1,11 @@
+[package]
+name = "rustream-server"
+description = "Servidor de streaming de torrents local, compatible con las rutas de Stremio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+

@@ -1,0 +1,831 @@
+// Rustream Player — prototipo visual en Slint (sin funcionalidad real).
+
+export struct Title {
+    name: string,
+    year: string,
+    genre: string,
+    rating: string,
+    runtime: string,
+    description: string,
+    c1: color,
+    c2: color,
+    progress: float,
+}
+
+export struct StreamSource {
+    addon: string,
+    quality: string,
+    info: string,
+}
+
+global Theme {
+    out property <color> bg: #0e0f13;
+    out property <color> panel: #15161c;
+    out property <color> card: #1e1f27;
+    out property <color> border: #2a2b35;
+    out property <color> accent: #ff6a3d;
+    out property <color> accent-soft: #ff6a3d26;
+    out property <color> text: #f3f3f6;
+    out property <color> muted: #9a9cab;
+}
+
+
+global Icons {
+    out property <string> home: "M3 11 L12 3 L21 11 M5 9.5 L5 21 L19 21 L19 9.5";
+    out property <string> discover: "M12 2 A10 10 0 1 0 12 22 A10 10 0 1 0 12 2 Z M16 8 L14 14 L8 16 L10 10 Z";
+    out property <string> library: "M4 4 L4 20 M9 4 L9 20 M14 4.5 L19 19.5";
+    out property <string> addons: "M12 2 A10 10 0 1 0 12 22 A10 10 0 1 0 12 2 Z M12 7 L12 17 M7 12 L17 12";
+    out property <string> settings: "M12 8 A4 4 0 1 0 12 16 A4 4 0 1 0 12 8 Z M12 1.5 L12 4.5 M12 19.5 L12 22.5 M1.5 12 L4.5 12 M19.5 12 L22.5 12 M4.6 4.6 L6.7 6.7 M17.3 17.3 L19.4 19.4 M4.6 19.4 L6.7 17.3 M17.3 6.7 L19.4 4.6";
+    out property <string> search: "M11 4 A7 7 0 1 0 11 18 A7 7 0 1 0 11 4 Z M16 16 L21 21";
+    out property <string> info: "M12 2 A10 10 0 1 0 12 22 A10 10 0 1 0 12 2 Z M12 11 L12 17 M12 7 L12 8";
+    out property <string> plus: "M12 4 L12 20 M4 12 L20 12";
+    out property <string> pause: "M8 5 L8 19 M16 5 L16 19";
+    out property <string> play: "M7 4 L19 12 L7 20 Z";
+    out property <string> back10: "M3 12 A9 9 0 1 0 6 5.3 M3 3 L3 9 L9 9";
+    out property <string> fwd10: "M21 12 A9 9 0 1 1 18 5.3 M21 3 L21 9 L15 9";
+    out property <string> volume: "M4 9 L8 9 L13 4 L13 20 L8 15 L4 15 Z M17 8.5 A5 5 0 0 1 17 15.5 M19.5 6 A8.5 8.5 0 0 1 19.5 18";
+    out property <string> audio: "M9 18 L9 5 L20 3 L20 16 M9 18 A3 3 0 1 1 3 18 A3 3 0 1 1 9 18 Z M20 16 A3 3 0 1 1 14 16 A3 3 0 1 1 20 16 Z";
+    out property <string> fullscreen: "M4 9 L4 4 L9 4 M15 4 L20 4 L20 9 M20 15 L20 20 L15 20 M9 20 L4 20 L4 15";
+    out property <string> arrow-left: "M19 12 L5 12 M11 6 L5 12 L11 18";
+    out property <string> user: "M12 4 A4 4 0 1 0 12 12 A4 4 0 1 0 12 4 Z M4 21 A8 7 0 0 1 20 21";
+}
+
+component Icon inherits Path {
+    in property <string> d;
+    in property <color> tint: white;
+    in property <length> size: 18px;
+    width: size;
+    height: size;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    commands: d;
+    stroke: tint;
+    stroke-width: 2px;
+    fill: transparent;
+}
+
+component NavItem inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> active;
+    callback clicked;
+    height: 42px;
+    border-radius: 10px;
+    background: active ? Theme.accent-soft : ta.has-hover ? #ffffff0d : transparent;
+    animate background { duration: 120ms; }
+    HorizontalLayout {
+        padding-left: 14px;
+        spacing: 12px;
+        Icon {
+            d: root.icon;
+            tint: root.active ? Theme.accent : Theme.muted;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            text: root.label;
+            font-size: 14px;
+            font-weight: root.active ? 600 : 400;
+            color: root.active ? Theme.text : Theme.muted;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component PillButton inherits Rectangle {
+    in property <string> label;
+    in property <string> icon;
+    in property <bool> primary: true;
+    callback clicked;
+    height: 42px;
+    width: txt.preferred-width + 44px + (icon != "" ? 26px : 0px);
+    border-radius: 21px;
+    background: primary
+        ? (ta.has-hover ? Theme.accent.brighter(0.15) : Theme.accent)
+        : (ta.has-hover ? #ffffff30 : #ffffff1f);
+    animate background { duration: 120ms; }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        if root.icon != "": Icon {
+            d: root.icon;
+            size: 16px;
+            y: (parent.height - self.height) / 2;
+        }
+        txt := Text {
+            text: root.label;
+            color: white;
+            font-size: 14px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component PosterCard inherits Rectangle {
+    in property <Title> item;
+    callback clicked;
+    width: 154px;
+    height: 231px;
+    border-radius: 10px;
+    clip: true;
+    background: @linear-gradient(155deg, item.c1 0%, item.c2 100%);
+
+    // Brillo decorativo
+    Rectangle {
+        x: parent.width * 0.35;
+        y: -parent.height * 0.15;
+        width: parent.width;
+        height: parent.width;
+        border-radius: self.width / 2;
+        background: #ffffff14;
+    }
+    Rectangle {
+        y: parent.height * 0.45;
+        height: parent.height * 0.55;
+        background: @linear-gradient(180deg, #00000000 0%, #000000d0 100%);
+    }
+    Text {
+        x: 10px;
+        y: parent.height - 66px;
+        width: parent.width - 20px;
+        height: 40px;
+        text: root.item.name;
+        wrap: word-wrap;
+        vertical-alignment: bottom;
+        font-size: 14px;
+        font-weight: 700;
+        color: white;
+    }
+    Text {
+        x: 10px;
+        y: parent.height - 22px;
+        text: root.item.year + " · ★ " + root.item.rating;
+        font-size: 11px;
+        color: #ffffffb3;
+    }
+    Rectangle {
+        border-radius: 10px;
+        border-width: ta.has-hover ? 2px : 0px;
+        border-color: Theme.accent;
+        background: ta.has-hover ? #ffffff12 : transparent;
+        animate background { duration: 120ms; }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component ContinueCard inherits Rectangle {
+    in property <Title> item;
+    callback clicked;
+    width: 270px;
+    height: 152px;
+    border-radius: 10px;
+    clip: true;
+    background: @linear-gradient(120deg, item.c1 0%, item.c2 100%);
+    Rectangle {
+        y: parent.height * 0.35;
+        height: parent.height * 0.65;
+        background: @linear-gradient(180deg, #00000000 0%, #000000d8 100%);
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 - 12px;
+        width: 44px;
+        height: 44px;
+        border-radius: 22px;
+        background: ta.has-hover ? Theme.accent : #00000080;
+        animate background { duration: 120ms; }
+        Text {
+            text: "▶";
+            color: white;
+            font-size: 16px;
+        }
+    }
+    Text {
+        x: 12px;
+        y: parent.height - 40px;
+        text: root.item.name;
+        font-size: 14px;
+        font-weight: 700;
+        color: white;
+    }
+    Text {
+        x: 12px;
+        y: parent.height - 21px;
+        text: "Quedan " + Math.round((1 - root.item.progress) * 110) + " min";
+        font-size: 11px;
+        color: #ffffffa8;
+    }
+    Rectangle {
+        y: parent.height - 4px;
+        height: 4px;
+        background: #ffffff30;
+    }
+    Rectangle {
+        x: 0;
+        y: parent.height - 4px;
+        height: 4px;
+        width: parent.width * root.item.progress;
+        background: Theme.accent;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component SectionTitle inherits Text {
+    font-size: 18px;
+    font-weight: 700;
+    color: Theme.text;
+}
+
+component Sidebar inherits Rectangle {
+    in-out property <int> nav;
+    background: Theme.panel;
+    width: 220px;
+    VerticalLayout {
+        padding: 18px;
+        padding-top: 28px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 10px;
+            padding-bottom: 22px;
+            padding-left: 6px;
+            Rectangle {
+                width: 34px;
+                height: 34px;
+                border-radius: 9px;
+                background: @linear-gradient(135deg, #ff8a3d 0%, #e5372a 100%);
+                Text {
+                    text: "▶";
+                    color: white;
+                    font-size: 15px;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Text {
+                    text: "Rustream";
+                    font-size: 18px;
+                    font-weight: 800;
+                    color: Theme.text;
+                }
+                Text {
+                    text: "PLAYER";
+                    font-size: 9px;
+                    letter-spacing: 3px;
+                    color: Theme.accent;
+                }
+            }
+        }
+        NavItem { icon: Icons.home; label: "Inicio"; active: root.nav == 0; clicked => { root.nav = 0; } }
+        NavItem { icon: Icons.discover; label: "Descubrir"; active: root.nav == 1; clicked => { root.nav = 1; } }
+        NavItem { icon: Icons.library; label: "Biblioteca"; active: root.nav == 2; clicked => { root.nav = 2; } }
+        NavItem { icon: Icons.addons; label: "Addons"; active: root.nav == 3; clicked => { root.nav = 3; } }
+        Rectangle { }
+        NavItem { icon: Icons.settings; label: "Ajustes"; active: root.nav == 4; clicked => { root.nav = 4; } }
+    }
+}
+
+component SearchBox inherits Rectangle {
+    height: 40px;
+    width: 380px;
+    border-radius: 20px;
+    background: Theme.card;
+    border-width: input.has-focus ? 1px : 0px;
+    border-color: Theme.accent;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 10px;
+        Icon {
+            d: Icons.search;
+            tint: Theme.muted;
+            size: 16px;
+            y: (parent.height - self.height) / 2;
+        }
+        Rectangle {
+            input := TextInput {
+                color: Theme.text;
+                font-size: 14px;
+                vertical-alignment: center;
+                single-line: true;
+            }
+            Text {
+                visible: input.text == "";
+                x: 0;
+                text: "Buscar películas y series…";
+                color: Theme.muted;
+                font-size: 14px;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+component HomePage inherits Flickable {
+    in property <Title> hero;
+    in property <[Title]> continue-watching;
+    in property <[Title]> movies;
+    in property <[Title]> series;
+    callback open(Title);
+    VerticalLayout {
+        padding: 28px;
+        padding-top: 8px;
+        spacing: 30px;
+
+        // Banner destacado
+        Rectangle {
+            height: 340px;
+            border-radius: 16px;
+            clip: true;
+            background: @linear-gradient(120deg, root.hero.c1 0%, root.hero.c2 100%);
+            Rectangle {
+                x: parent.width * 0.55;
+                y: -parent.height * 0.4;
+                width: parent.height * 1.6;
+                height: parent.height * 1.6;
+                border-radius: self.width / 2;
+                background: #ffffff10;
+            }
+            Rectangle {
+                background: @linear-gradient(90deg, #000000c0 0%, #00000000 70%);
+            }
+            VerticalLayout {
+                padding: 40px;
+                spacing: 14px;
+                alignment: end;
+                Text {
+                    text: "DESTACADO";
+                    color: Theme.accent;
+                    font-size: 11px;
+                    font-weight: 700;
+                    letter-spacing: 2px;
+                }
+                Text {
+                    text: root.hero.name;
+                    color: white;
+                    font-size: 44px;
+                    font-weight: 800;
+                }
+                Text {
+                    text: root.hero.year + "  ·  " + root.hero.genre + "  ·  " + root.hero.runtime + "  ·  ★ " + root.hero.rating;
+                    color: #ffffffc0;
+                    font-size: 13px;
+                }
+                Text {
+                    text: root.hero.description;
+                    color: #ffffffd8;
+                    font-size: 14px;
+                    wrap: word-wrap;
+                    width: 520px;
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    alignment: start;
+                    padding-top: 6px;
+                    PillButton { label: "Reproducir"; icon: Icons.play; clicked => { root.open(root.hero); } }
+                    PillButton { label: "Más info"; icon: Icons.info; primary: false; clicked => { root.open(root.hero); } }
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 12px;
+            SectionTitle { text: "Seguir viendo"; }
+            Flickable {
+                height: 152px;
+                HorizontalLayout {
+                    spacing: 16px;
+                    alignment: start;
+                    for t in root.continue-watching: ContinueCard {
+                        item: t;
+                        clicked => { root.open(t); }
+                    }
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 12px;
+            SectionTitle { text: "Películas populares"; }
+            Flickable {
+                height: 231px;
+                HorizontalLayout {
+                    spacing: 16px;
+                    alignment: start;
+                    for t in root.movies: PosterCard {
+                        item: t;
+                        clicked => { root.open(t); }
+                    }
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 12px;
+            SectionTitle { text: "Series populares"; }
+            Flickable {
+                height: 231px;
+                HorizontalLayout {
+                    spacing: 16px;
+                    alignment: start;
+                    for t in root.series: PosterCard {
+                        item: t;
+                        clicked => { root.open(t); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component StreamRow inherits Rectangle {
+    in property <StreamSource> source;
+    callback clicked;
+    height: 60px;
+    border-radius: 10px;
+    background: ta.has-hover ? #ffffff14 : Theme.card;
+    animate background { duration: 100ms; }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 14px;
+        Rectangle {
+            width: 64px;
+            height: 26px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 6px;
+            background: Theme.accent-soft;
+            Text {
+                text: root.source.quality;
+                color: Theme.accent;
+                font-size: 12px;
+                font-weight: 700;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.source.addon;
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 600;
+            }
+            Text {
+                text: root.source.info;
+                color: Theme.muted;
+                font-size: 12px;
+            }
+        }
+        Text {
+            text: "▶";
+            color: ta.has-hover ? Theme.accent : Theme.muted;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component DetailPage inherits Flickable {
+    in property <Title> item;
+    in property <[StreamSource]> streams;
+    callback back();
+    callback play();
+    VerticalLayout {
+        padding: 28px;
+        padding-top: 8px;
+        spacing: 24px;
+        Rectangle {
+            height: 300px;
+            border-radius: 16px;
+            clip: true;
+            background: @linear-gradient(120deg, root.item.c1 0%, root.item.c2 100%);
+            Rectangle {
+                background: @linear-gradient(0deg, #000000d0 0%, #00000020 100%);
+            }
+            HorizontalLayout {
+                padding: 32px;
+                spacing: 28px;
+                alignment: start;
+                PosterCard {
+                    item: root.item;
+                    y: (parent.height - self.height) / 2;
+                }
+                VerticalLayout {
+                    alignment: end;
+                    spacing: 10px;
+                    Text {
+                        text: "← Volver";
+                        color: #ffffffb0;
+                        font-size: 13px;
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.back(); }
+                        }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    Text {
+                        text: root.item.name;
+                        color: white;
+                        font-size: 38px;
+                        font-weight: 800;
+                    }
+                    Text {
+                        text: root.item.year + "  ·  " + root.item.genre + "  ·  " + root.item.runtime + "  ·  ★ " + root.item.rating;
+                        color: #ffffffc0;
+                        font-size: 13px;
+                    }
+                    Text {
+                        text: root.item.description;
+                        color: #ffffffd8;
+                        font-size: 14px;
+                        wrap: word-wrap;
+                        width: 560px;
+                    }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: start;
+                        padding-top: 4px;
+                        PillButton { label: "Reproducir"; icon: Icons.play; clicked => { root.play(); } }
+                        PillButton { label: "Mi biblioteca"; icon: Icons.plus; primary: false; }
+                    }
+                }
+            }
+        }
+        SectionTitle { text: "Fuentes disponibles (addons)"; }
+        VerticalLayout {
+            spacing: 8px;
+            for s in root.streams: StreamRow {
+                source: s;
+                clicked => { root.play(); }
+            }
+        }
+    }
+}
+
+component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <length> size: 18px;
+    callback clicked;
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    background: ta.has-hover ? #ffffff22 : transparent;
+    if root.icon != "": Icon {
+        d: root.icon;
+        size: root.size;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+    if root.label != "": Text {
+        text: root.label;
+        color: white;
+        font-size: 13px;
+        font-weight: 700;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component PlayerPage inherits Rectangle {
+    in property <Title> item;
+    callback back();
+    property <bool> playing: true;
+    property <float> position: 0.18;
+    property <int> total-min: 112;
+    property <int> current-min: Math.floor(position * total-min);
+    background: black;
+
+    Timer {
+        interval: 250ms;
+        running: root.playing;
+        triggered => { root.position = Math.min(1.0, root.position + 0.0008); }
+    }
+
+    // "Video" simulado
+    Rectangle {
+        background: @radial-gradient(circle, root.item.c1 0%, root.item.c2 60%, #000000 100%);
+        opacity: 0.85;
+    }
+    Text {
+        text: "Aquí se dibuja el video de mpv";
+        color: #ffffff40;
+        font-size: 15px;
+    }
+
+    hover := TouchArea {
+        clicked => { root.playing = !root.playing; }
+    }
+
+    // Barra superior
+    Rectangle {
+        y: 0;
+        height: 90px;
+        background: @linear-gradient(180deg, #000000b0 0%, #00000000 100%);
+        opacity: hover.has-hover ? 1 : 0;
+        animate opacity { duration: 250ms; }
+        HorizontalLayout {
+            padding: 20px;
+            spacing: 12px;
+            alignment: start;
+            IconButton { icon: Icons.arrow-left; y: 0; clicked => { root.back(); } }
+            VerticalLayout {
+                alignment: start;
+                padding-top: 2px;
+                Text { text: root.item.name; color: white; font-size: 18px; font-weight: 700; }
+                Text { text: root.item.year + " · " + root.item.genre; color: #ffffffa0; font-size: 12px; }
+            }
+        }
+    }
+
+    // Controles inferiores
+    Rectangle {
+        y: parent.height - self.height;
+        height: 130px;
+        background: @linear-gradient(0deg, #000000d0 0%, #00000000 100%);
+        opacity: hover.has-hover ? 1 : 0;
+        animate opacity { duration: 250ms; }
+        VerticalLayout {
+            padding: 24px;
+            padding-top: 40px;
+            spacing: 10px;
+            // Barra de progreso
+            seek := Rectangle {
+                height: 18px;
+                Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    height: seek-ta.has-hover ? 6px : 4px;
+                    border-radius: 3px;
+                    background: #ffffff40;
+                }
+                Rectangle {
+                    x: 0;
+                    y: (parent.height - self.height) / 2;
+                    width: parent.width * 0.42;
+                    height: seek-ta.has-hover ? 6px : 4px;
+                    border-radius: 3px;
+                    background: #ffffff50;
+                }
+                Rectangle {
+                    x: 0;
+                    y: (parent.height - self.height) / 2;
+                    width: parent.width * root.position;
+                    height: seek-ta.has-hover ? 6px : 4px;
+                    border-radius: 3px;
+                    background: Theme.accent;
+                }
+                Rectangle {
+                    x: parent.width * root.position - self.width / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: 14px;
+                    height: 14px;
+                    border-radius: 7px;
+                    background: white;
+                }
+                seek-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.position = Math.clamp(self.mouse-x / self.width, 0, 1); }
+                    moved => {
+                        if (self.pressed) {
+                            root.position = Math.clamp(self.mouse-x / self.width, 0, 1);
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                IconButton { icon: root.playing ? Icons.pause : Icons.play; size: 20px; clicked => { root.playing = !root.playing; } }
+                IconButton { icon: Icons.back10; clicked => { root.position = Math.max(0, root.position - 0.01); } }
+                IconButton { icon: Icons.fwd10; clicked => { root.position = Math.min(1, root.position + 0.01); } }
+                IconButton { icon: Icons.volume; }
+                Text {
+                    vertical-alignment: center;
+                    color: white;
+                    font-size: 13px;
+                    text: Math.floor(root.current-min / 60) + ":" + (Math.mod(root.current-min, 60) < 10 ? "0" : "") + Math.mod(root.current-min, 60)
+                        + "  /  " + Math.floor(root.total-min / 60) + ":" + (Math.mod(root.total-min, 60) < 10 ? "0" : "") + Math.mod(root.total-min, 60);
+                }
+                Rectangle { horizontal-stretch: 1; }
+                IconButton { label: "CC"; }
+                IconButton { icon: Icons.audio; }
+                IconButton { icon: Icons.settings; }
+                IconButton { icon: Icons.fullscreen; }
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Rustream Player — prototipo Slint";
+    preferred-width: 1280px;
+    preferred-height: 820px;
+    min-width: 960px;
+    min-height: 600px;
+    background: Theme.bg;
+
+    in-out property <int> nav: 0;
+    in-out property <int> page: 0; // 0 = inicio, 1 = detalle, 2 = reproductor
+    in-out property <Title> selected: movies[0];
+
+    in property <[Title]> continue-watching: [
+        { name: "Marea Alta", year: "2025", genre: "Drama", rating: "7.9", runtime: "1h 58m", c1: #1d4e89, c2: #0b1d3a, progress: 0.62, description: "" },
+        { name: "Código Ferris", year: "2026", genre: "Thriller", rating: "8.3", runtime: "2h 05m", c1: #e8590c, c2: #5c1a03, progress: 0.25, description: "" },
+        { name: "Ecos del Sur", year: "2024", genre: "Documental", rating: "8.0", runtime: "1h 32m", c1: #2b8a3e, c2: #0b2b14, progress: 0.81, description: "" },
+        { name: "Noches de Neón", year: "2025", genre: "Ciencia ficción", rating: "7.4", runtime: "2h 11m", c1: #ae3ec9, c2: #2a0b3a, progress: 0.4, description: "" },
+    ];
+
+    in property <[Title]> movies: [
+        { name: "Horizonte Rojo", year: "2026", genre: "Aventura", rating: "8.1", runtime: "2h 14m", c1: #f03e3e, c2: #3b0a0a, progress: 0, description: "Una expedición a los confines del desierto descubre una señal que nadie debía escuchar. Ahora la carrera es por volver a casa antes de que sea demasiado tarde." },
+        { name: "La Última Frontera", year: "2025", genre: "Ciencia ficción", rating: "7.8", runtime: "2h 02m", c1: #4263eb, c2: #0c1440, progress: 0, description: "La tripulación de una nave colonia despierta siglos antes de lo previsto." },
+        { name: "Código Ferris", year: "2026", genre: "Thriller", rating: "8.3", runtime: "2h 05m", c1: #e8590c, c2: #5c1a03, progress: 0, description: "Una programadora descubre que el sistema que ayudó a crear guarda un secreto capaz de cambiarlo todo." },
+        { name: "El Faro", year: "2024", genre: "Misterio", rating: "7.2", runtime: "1h 47m", c1: #0ca678, c2: #03291d, progress: 0, description: "Dos fareros, una isla aislada y una tormenta que no termina." },
+        { name: "Cielo de Óxido", year: "2025", genre: "Acción", rating: "7.6", runtime: "1h 55m", c1: #d9480f, c2: #2b1205, progress: 0, description: "En una ciudad industrial abandonada, un grupo de rebeldes enfrenta al último imperio." },
+        { name: "Velocidad Crítica", year: "2026", genre: "Acción", rating: "6.9", runtime: "1h 49m", c1: #fab005, c2: #4a3300, progress: 0, description: "Un piloto retirado vuelve a la pista para una última carrera ilegal." },
+        { name: "Ciudad Sumergida", year: "2024", genre: "Fantasía", rating: "7.7", runtime: "2h 08m", c1: #1098ad, c2: #032a31, progress: 0, description: "Bajo el océano existe una ciudad que nunca aparece en los mapas." },
+        { name: "Tormenta Silenciosa", year: "2025", genre: "Drama", rating: "8.0", runtime: "1h 59m", c1: #5f3dc4, c2: #160b33, progress: 0, description: "Una familia separada por la guerra intenta reencontrarse." },
+    ];
+
+    in property <[Title]> series: [
+        { name: "Los Cartógrafos", year: "2025", genre: "Aventura", rating: "8.6", runtime: "3 temporadas", c1: #c2255c, c2: #3a0a1c, progress: 0, description: "Un grupo de exploradores dibuja el mapa de un continente que cambia cada noche." },
+        { name: "Noches de Neón", year: "2025", genre: "Ciencia ficción", rating: "7.4", runtime: "2 temporadas", c1: #ae3ec9, c2: #2a0b3a, progress: 0, description: "Detectives en una metrópolis donde los recuerdos se compran y se venden." },
+        { name: "Marea Alta", year: "2025", genre: "Drama", rating: "7.9", runtime: "1 temporada", c1: #1d4e89, c2: #0b1d3a, progress: 0, description: "Un pueblo costero guarda un secreto que la marea está por revelar." },
+        { name: "Ecos del Sur", year: "2024", genre: "Documental", rating: "8.0", runtime: "Miniserie", c1: #2b8a3e, c2: #0b2b14, progress: 0, description: "Un viaje por la Patagonia y las historias de quienes la habitan." },
+        { name: "Paralelo 42", year: "2026", genre: "Thriller", rating: "8.2", runtime: "2 temporadas", c1: #495057, c2: #121416, progress: 0, description: "Una frontera, dos países y un crimen que nadie quiere investigar." },
+        { name: "Jardín de Vidrio", year: "2024", genre: "Comedia", rating: "7.1", runtime: "4 temporadas", c1: #74b816, c2: #1d2e05, progress: 0, description: "Cuatro amigos heredan un invernadero en ruinas y un montón de problemas." },
+        { name: "Señal Perdida", year: "2025", genre: "Terror", rating: "7.5", runtime: "1 temporada", c1: #343a40, c2: #050506, progress: 0, description: "Una radio que capta transmisiones de hace cincuenta años." },
+    ];
+
+    in property <[StreamSource]> streams: [
+        { addon: "Torrentio", quality: "4K", info: "HDR · HEVC · 18.4 GB · seeds 412" },
+        { addon: "Torrentio", quality: "1080p", info: "BluRay · x264 · 2.9 GB · seeds 1.2k" },
+        { addon: "Comet", quality: "1080p", info: "Debrid · WEB-DL · 3.1 GB" },
+        { addon: "TorrentsDB", quality: "720p", info: "WEB-DL · 1.4 GB · seeds 380" },
+        { addon: "NoTorrent", quality: "1080p", info: "HTTP directo" },
+    ];
+
+    HorizontalLayout {
+        Sidebar { nav <=> root.nav; }
+        VerticalLayout {
+            // Barra superior
+            HorizontalLayout {
+                padding: 20px;
+                padding-left: 28px;
+                padding-right: 28px;
+                spacing: 16px;
+                SearchBox { }
+                Rectangle { horizontal-stretch: 1; }
+                Rectangle {
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: @linear-gradient(135deg, #4263eb 0%, #ae3ec9 100%);
+                    Text { text: "D"; color: white; font-weight: 700; font-size: 15px; }
+                }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                if root.page == 0: HomePage {
+                    hero: root.movies[0];
+                    continue-watching: root.continue-watching;
+                    movies: root.movies;
+                    series: root.series;
+                    open(t) => {
+                        root.selected = t;
+                        root.page = 1;
+                    }
+                }
+                if root.page == 1: DetailPage {
+                    item: root.selected;
+                    streams: root.streams;
+                    back => { root.page = 0; }
+                    play => { root.page = 2; }
+                }
+            }
+        }
+    }
+
+    if root.page == 2: PlayerPage {
+        item: root.selected;
+        back => { root.page = 1; }
+    }
+}
