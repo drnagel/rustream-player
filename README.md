@@ -43,7 +43,7 @@ Variables útiles para desarrollo:
 | `RUSTREAM_INSTALL=url` | Instala uno o más addons (separados por espacios) y abre la pantalla de addons |
 | `RUSTREAM_DATA_DIR=carpeta` | Usa otra carpeta de datos (perfil y addons), útil para pruebas |
 | `RUSTREAM_SEARCH=texto` | Abre directamente una búsqueda |
-| `RUSTREAM_PAGE=2` | Abre directamente el reproductor con un video de prueba |
+| `RUSTREAM_PAGE=2` | Abre directamente el reproductor con un video de prueba (`7`: Descubrir) |
 | `RUSTREAM_VIDEO` | URL o archivo para `RUSTREAM_PAGE=2` (por defecto, el tráiler de Sintel) |
 | `RUSTREAM_AUTOPLAY=1` | Con `RUSTREAM_OPEN`, reproduce la primera fuente (sin contar tráilers) |
 | `RUSTREAM_QUIT_AFTER=segundos` | Cierra la app después de esos segundos (para pruebas automáticas) |

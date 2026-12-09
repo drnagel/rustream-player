@@ -167,12 +167,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.invoke_search(query.into());
     }
 
-    // Solo para desarrollo: RUSTREAM_PAGE=2 abre el reproductor con el video de prueba.
+    // Solo para desarrollo: RUSTREAM_PAGE=2 abre el reproductor con el video de prueba y
+    // RUSTREAM_PAGE=7, Descubrir.
     if let Ok(page) = std::env::var("RUSTREAM_PAGE") {
         let page: i32 = page.parse().unwrap_or(0);
         app.set_page(page);
         if page == 2 {
             state.invoke_start();
+        } else if page == 7 {
+            app.set_nav(1);
+            app.invoke_open_discover();
         }
     }
 

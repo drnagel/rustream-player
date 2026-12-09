@@ -120,6 +120,110 @@ export component SearchPage inherits Flickable {
     }
 }
 
+/// Pósters en una grilla que se acomoda al ancho.
+component PosterGrid inherits VerticalLayout {
+    in property <[Title]> items;
+    // Ancho disponible: lo pasa la pantalla (no se puede usar el ancho del propio layout).
+    in property <length> available-width;
+    callback open(Title);
+    // Columnas que entran a lo ancho (póster de 154px más 16px de separación).
+    property <int> cols: max(1, floor((root.available-width + 16px) / 170px));
+    spacing: 20px;
+    for r in Math.ceil(root.items.length / root.cols): HorizontalLayout {
+        spacing: 16px;
+        alignment: start;
+        for c in root.cols: PosterCard {
+            // En la última fila sobran lugares: quedan ocultos.
+            visible: r * root.cols + c < root.items.length;
+            item: root.items[r * root.cols + c];
+            clicked => { root.open(root.items[r * root.cols + c]); }
+        }
+    }
+}
+
+/// Una fila de chips para elegir una opción; se desplaza si no entra.
+component ChipRow inherits Flickable {
+    in property <[string]> labels;
+    in property <int> selected;
+    callback select(int);
+    height: 32px;
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        for label[i] in root.labels: Chip {
+            label: label;
+            active: i == root.selected;
+            clicked => { root.select(i); }
+        }
+    }
+}
+
+/// Descubrir: un catálogo con filtros de tipo, catálogo y género.
+export component DiscoverPage inherits Flickable {
+    in property <[string]> types;
+    in property <int> selected-type;
+    in property <[string]> catalogs;
+    in property <int> selected-catalog;
+    in property <[string]> genres;
+    in property <int> selected-genre;
+    in property <[Title]> items;
+    in property <string> status;
+    in property <bool> can-load-more;
+    in property <bool> loading-more;
+    callback select-type(int);
+    callback select-catalog(int);
+    callback select-genre(int);
+    callback load-more();
+    callback open(Title);
+    VerticalLayout {
+        padding: 28px;
+        padding-top: 8px;
+        spacing: 16px;
+        alignment: start;
+        Text {
+            text: "Descubrir";
+            color: Theme.text;
+            font-size: 26px;
+            font-weight: 800;
+        }
+        if root.types.length > 0: ChipRow {
+            labels: root.types;
+            selected: root.selected-type;
+            select(i) => { root.select-type(i); }
+        }
+        if root.catalogs.length > 1: ChipRow {
+            labels: root.catalogs;
+            selected: root.selected-catalog;
+            select(i) => { root.select-catalog(i); }
+        }
+        if root.genres.length > 0: ChipRow {
+            labels: root.genres;
+            selected: root.selected-genre;
+            select(i) => { root.select-genre(i); }
+        }
+        if root.status != "": StatusText { text: root.status; }
+        PosterGrid {
+            available-width: root.width - 56px;
+            padding-top: 8px;
+            items: root.items;
+            open(t) => { root.open(t); }
+        }
+        if root.can-load-more: HorizontalLayout {
+            alignment: center;
+            padding-top: 8px;
+            PillButton {
+                label: root.loading-more ? "Cargando…" : "Cargar más";
+                primary: false;
+                clicked => {
+                    if (!root.loading-more) {
+                        root.load-more();
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Biblioteca: los títulos agregados, en una grilla, con filtro por tipo.
 export component LibraryPage inherits Flickable {
     in property <[Title]> items;
@@ -127,8 +231,6 @@ export component LibraryPage inherits Flickable {
     in property <string> status;
     callback select-filter(int);
     callback open(Title);
-    // Columnas que entran a lo ancho (póster de 154px más 16px de separación).
-    property <int> cols: max(1, floor((root.width - 56px + 16px) / 170px));
     VerticalLayout {
         padding: 28px;
         padding-top: 8px;
@@ -140,28 +242,16 @@ export component LibraryPage inherits Flickable {
             font-size: 26px;
             font-weight: 800;
         }
-        HorizontalLayout {
-            spacing: 8px;
-            alignment: start;
-            for label[i] in ["Todo", "Películas", "Series"]: Chip {
-                label: label;
-                active: i == root.filter;
-                clicked => { root.select-filter(i); }
-            }
+        ChipRow {
+            labels: ["Todo", "Películas", "Series"];
+            selected: root.filter;
+            select(i) => { root.select-filter(i); }
         }
         if root.status != "": StatusText { text: root.status; }
-        VerticalLayout {
-            spacing: 20px;
-            for r in Math.ceil(root.items.length / root.cols): HorizontalLayout {
-                spacing: 16px;
-                alignment: start;
-                for c in root.cols: PosterCard {
-                    // En la última fila sobran lugares: quedan ocultos.
-                    visible: r * root.cols + c < root.items.length;
-                    item: root.items[r * root.cols + c];
-                    clicked => { root.open(root.items[r * root.cols + c]); }
-                }
-            }
+        PosterGrid {
+            available-width: root.width - 56px;
+            items: root.items;
+            open(t) => { root.open(t); }
         }
     }
 }

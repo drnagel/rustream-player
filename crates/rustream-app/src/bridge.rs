@@ -84,6 +84,12 @@ pub(crate) struct Bridge {
     /// Filtro de la biblioteca: 0 = todo, 1 = películas, 2 = series.
     library_filter: i32,
     library_key: String,
+
+    /// Descubrir: los pedidos de cada chip (tipo, catálogo y género), para elegirlos.
+    discover_types: Vec<ResourceRequest>,
+    discover_catalogs: Vec<ResourceRequest>,
+    discover_genres: Vec<ResourceRequest>,
+    discover_key: String,
 }
 
 /// Arranca el puente: conecta los callbacks, pide los catálogos de inicio y escucha los cambios
@@ -121,6 +127,10 @@ pub fn start(app: &AppWindow, runtime: CoreRuntime, rx: Receiver<CoreEvent>, cac
             addons_key: String::new(),
             library_filter: 0,
             library_key: String::new(),
+            discover_types: vec![],
+            discover_catalogs: vec![],
+            discover_genres: vec![],
+            discover_key: String::new(),
         })
     });
 
@@ -132,6 +142,29 @@ pub fn start(app: &AppWindow, runtime: CoreRuntime, rx: Receiver<CoreEvent>, cac
     });
     app.on_select_episode(select_episode);
     app.on_toggle_library(toggle_library);
+    app.on_open_discover(|| {
+        let loaded = with(|b| {
+            b.runtime
+                .model()
+                .is_ok_and(|model| model.discover.selected.is_some())
+        })
+        .unwrap_or(false);
+        if !loaded {
+            dispatch(actions::load_discover(None));
+        }
+    });
+    let select = |pick: fn(&Bridge) -> &Vec<ResourceRequest>| {
+        move |index: i32| {
+            let request = with(|b| pick(b).get(usize::try_from(index).ok()?).cloned()).flatten();
+            if let Some(request) = request {
+                dispatch(actions::load_discover(Some(request)));
+            }
+        }
+    };
+    app.on_select_discover_type(select(|b| &b.discover_types));
+    app.on_select_discover_catalog(select(|b| &b.discover_catalogs));
+    app.on_select_discover_genre(select(|b| &b.discover_genres));
+    app.on_discover_load_more(|| dispatch(actions::discover_next_page()));
     app.on_select_library_filter(|filter| {
         with(|b| {
             b.library_filter = filter;
@@ -404,14 +437,128 @@ impl Bridge {
             app.set_addons(ModelRc::new(VecModel::from(crate::addons::rows(addons))));
         }
 
-        // Biblioteca
+        // Biblioteca y Descubrir
         self.refresh_library(&app, &model);
+        self.refresh_discover(&app, &model, addons);
 
         // Detalle
         if let Some((_, id)) = &self.open {
             app.set_in_library(in_library(&model, id));
         }
         self.refresh_detail(&app, &model, addons);
+    }
+
+    fn refresh_discover(&mut self, app: &AppWindow, model: &DesktopModel, addons: &[Descriptor]) {
+        let discover = &model.discover;
+        if discover.selected.is_none() && discover.catalog.is_empty() {
+            app.set_discover_status(if discover.selectable.catalogs.is_empty() {
+                "No hay catálogos. Instalá addons de catálogos desde la sección Addons.".into()
+            } else {
+                "Cargando…".into()
+            });
+            return;
+        }
+        let selectable = &discover.selectable;
+
+        // Tipos: la interfaz solo abre películas y series.
+        let types: Vec<_> = selectable
+            .types
+            .iter()
+            .filter(|t| matches!(t.r#type.as_str(), "movie" | "series"))
+            .collect();
+        let type_labels: Vec<String> = types
+            .iter()
+            .map(|t| type_label(&t.r#type).to_string())
+            .collect();
+        let selected_type = types.iter().position(|t| t.selected);
+
+        // Catálogos del tipo elegido. Si dos se llaman igual, se agrega el nombre del addon.
+        let catalogs: Vec<_> = selectable
+            .catalogs
+            .iter()
+            .filter(|c| !c.is_epg_guide)
+            .collect();
+        let catalog_labels: Vec<String> = catalogs
+            .iter()
+            .map(|c| {
+                let repeated = catalogs.iter().filter(|o| o.catalog == c.catalog).count() > 1;
+                let addon = addons
+                    .iter()
+                    .find(|a| a.transport_url == c.request.base)
+                    .map(|a| a.manifest.name.as_str());
+                match addon {
+                    Some(addon) if repeated => format!("{} · {}", clean_text(&c.catalog), addon),
+                    _ => clean_text(&c.catalog),
+                }
+            })
+            .collect();
+        let selected_catalog = catalogs.iter().position(|c| c.selected);
+
+        // Géneros (opcional): "Todos" es la opción sin valor.
+        let genres: Vec<_> = selectable
+            .extra
+            .iter()
+            .find(|e| e.name == "genre")
+            .map(|e| e.options.iter().collect())
+            .unwrap_or_default();
+        let genre_labels: Vec<String> = genres
+            .iter()
+            .map(|o| o.value.as_deref().map_or("Todos".into(), clean_text))
+            .collect();
+        let selected_genre = genres.iter().position(|o| o.selected);
+
+        // Títulos de todas las páginas cargadas.
+        let previews: Vec<_> = discover
+            .catalog
+            .iter()
+            .filter_map(|page| match &page.content {
+                Some(Loadable::Ready(items)) => Some(items.iter()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        let titles: Vec<Title> = previews.iter().map(|i| self.title(i)).collect();
+        let last = discover.catalog.last().and_then(|p| p.content.as_ref());
+        let loading = matches!(last, None | Some(Loadable::Loading));
+        let status = match last {
+            _ if !titles.is_empty() => "",
+            Some(Loadable::Err(_)) => "No se pudo cargar este catálogo.",
+            Some(Loadable::Ready(_)) => "No hay títulos en este catálogo.",
+            _ => "Cargando…",
+        };
+        app.set_discover_status(status.into());
+        app.set_discover_loading_more(loading && !titles.is_empty());
+        app.set_discover_can_load_more(selectable.next_page.is_some() && !titles.is_empty());
+
+        let key = format!(
+            "{type_labels:?}{selected_type:?}{catalog_labels:?}{selected_catalog:?}\
+             {genre_labels:?}{selected_genre:?}|{}|{}",
+            titles.len(),
+            titles.iter().filter(|t| t.has_poster).count()
+        );
+        if key == self.discover_key {
+            return;
+        }
+        self.discover_key = key;
+        let strings = |labels: Vec<String>| {
+            ModelRc::new(VecModel::from(
+                labels
+                    .into_iter()
+                    .map(SharedString::from)
+                    .collect::<Vec<_>>(),
+            ))
+        };
+        let index = |i: Option<usize>| i.map_or(-1, |i| i as i32);
+        app.set_discover_types(strings(type_labels));
+        app.set_discover_type(index(selected_type));
+        app.set_discover_catalogs(strings(catalog_labels));
+        app.set_discover_catalog(index(selected_catalog));
+        app.set_discover_genres(strings(genre_labels));
+        app.set_discover_genre(index(selected_genre));
+        app.set_discover_items(ModelRc::new(VecModel::from(titles)));
+        self.discover_types = types.iter().map(|t| t.request.clone()).collect();
+        self.discover_catalogs = catalogs.iter().map(|c| c.request.clone()).collect();
+        self.discover_genres = genres.iter().map(|o| o.request.clone()).collect();
     }
 
     fn refresh_library(&mut self, app: &AppWindow, model: &DesktopModel) {
@@ -933,6 +1080,14 @@ fn sync_rows(
         model.remove(model.row_count() - 1);
     }
     keys.truncate(count);
+}
+
+fn type_label(kind: &str) -> &str {
+    match kind {
+        "movie" => "Películas",
+        "series" => "Series",
+        other => other,
+    }
 }
 
 fn catalog_title(addon: Option<&Descriptor>, id: &str, kind: &str, search: bool) -> String {

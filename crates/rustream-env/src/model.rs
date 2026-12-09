@@ -7,12 +7,15 @@ use stremio_core::constants::{
     SEARCH_HISTORY_STORAGE_KEY, STREAMING_SERVER_URLS_STORAGE_KEY, STREAMS_STORAGE_KEY,
     STREAM_PRESETS_STORAGE_KEY,
 };
+use stremio_core::models::catalog_with_filters::{self, CatalogWithFilters};
 use stremio_core::models::catalogs_with_extra::{self, CatalogsWithExtra};
 use stremio_core::models::continue_watching_preview::ContinueWatchingPreview;
 use stremio_core::models::ctx::Ctx;
 use stremio_core::models::meta_details::{self, MetaDetails};
 use stremio_core::models::player::{self, Player};
-use stremio_core::runtime::msg::{Action, ActionCatalogsWithExtra, ActionLoad, ActionPlayer};
+use stremio_core::runtime::msg::{
+    Action, ActionCatalogWithFilters, ActionCatalogsWithExtra, ActionLoad, ActionPlayer,
+};
 use stremio_core::runtime::{Env, EnvError, Runtime, RuntimeAction, RuntimeEvent};
 use stremio_core::types::addon::{ExtraValue, ResourcePath};
 use stremio_core::types::content_settings::ContentSettingsBucket;
@@ -20,6 +23,7 @@ use stremio_core::types::events::DismissedEventsBucket;
 use stremio_core::types::library::LibraryBucket;
 use stremio_core::types::notifications::NotificationsBucket;
 use stremio_core::types::profile::Profile;
+use stremio_core::types::resource::MetaItemPreview;
 use stremio_core::types::search_history::SearchHistoryBucket;
 use stremio_core::types::server_urls::ServerUrlsBucket;
 use stremio_core::types::stream_presets::StreamPresetsBucket;
@@ -31,7 +35,8 @@ use crate::{DesktopEnv, InitError};
 /// Estado completo de la app que maneja stremio-core.
 ///
 /// Contexto (perfil, addons, biblioteca), "Seguir viendo", catálogos de inicio, búsqueda,
-/// detalle y reproductor (progreso, subtítulos de addons, siguiente episodio).
+/// Descubrir (un catálogo con filtros), detalle y reproductor (progreso, subtítulos de addons,
+/// siguiente episodio).
 #[derive(Model, Clone)]
 #[model(DesktopEnv)]
 pub struct DesktopModel {
@@ -39,6 +44,7 @@ pub struct DesktopModel {
     pub continue_watching_preview: ContinueWatchingPreview,
     pub board: CatalogsWithExtra,
     pub search: CatalogsWithExtra,
+    pub discover: CatalogWithFilters<MetaItemPreview>,
     pub meta_details: MetaDetails,
     pub player: Player,
 }
@@ -47,6 +53,26 @@ pub struct DesktopModel {
 pub type CoreRuntime = Runtime<DesktopEnv, DesktopModel>;
 /// Eventos que emite el runtime (cambios de estado y eventos del core).
 pub type CoreEvent = RuntimeEvent<DesktopEnv, DesktopModel>;
+
+/// Addons oficiales de stremio-core que no se instalan por defecto en Rustream:
+/// - WatchHub (legacy): servicio de Stremio para ver dónde se puede mirar algo.
+/// - YouTube: canales de `v3-channels.strem.io`; la interfaz no muestra canales.
+/// - Archivos locales: lo responde el servidor cerrado de Stremio (`127.0.0.1:11470`), no el
+///   nuestro.
+const STREMIO_SERVER_ADDONS: [&str; 3] = [
+    "https://watchhub.strem.io/manifest.json",
+    "https://v3-channels.strem.io/manifest.json",
+    "http://127.0.0.1:11470/local-addon/manifest.json",
+];
+/// Clave de almacenamiento que recuerda que los addons de arriba ya se quitaron.
+const ADDONS_CLEANUP_STORAGE_KEY: &str = "rustream_addons_cleanup";
+const ADDONS_CLEANUP_VERSION: u32 = 1;
+
+fn remove_stremio_server_addons(profile: &mut Profile) {
+    profile
+        .addons
+        .retain(|addon| !STREMIO_SERVER_ADDONS.contains(&addon.transport_url.as_str()));
+}
 
 /// Carga los datos guardados, arma el modelo y crea el runtime.
 ///
@@ -88,8 +114,15 @@ async fn load_model() -> Result<DesktopModel, EnvError> {
         DesktopEnv::get_storage::<DismissedEventsBucket>(DISMISSED_EVENTS_STORAGE_KEY),
     )?;
 
-    // Sin cuenta: el perfil por defecto trae los addons oficiales (Cinemeta, etc.).
-    let profile = profile.unwrap_or_default();
+    // Sin cuenta: el perfil por defecto trae los addons oficiales (Cinemeta, etc.), menos los
+    // que dependen de servidores de Stremio. En los perfiles ya guardados se quitan una vez.
+    let cleaned = DesktopEnv::get_storage::<u32>(ADDONS_CLEANUP_STORAGE_KEY).await?;
+    let mut profile = profile.unwrap_or_default();
+    if cleaned.is_none_or(|version| version < ADDONS_CLEANUP_VERSION) {
+        remove_stremio_server_addons(&mut profile);
+        DesktopEnv::set_storage(PROFILE_STORAGE_KEY, Some(&profile)).await?;
+        DesktopEnv::set_storage(ADDONS_CLEANUP_STORAGE_KEY, Some(&ADDONS_CLEANUP_VERSION)).await?;
+    }
     let uid = profile.uid();
     let mut library = LibraryBucket::new(uid.clone(), vec![]);
     if let Some(bucket) = recent_bucket {
@@ -115,11 +148,13 @@ async fn load_model() -> Result<DesktopModel, EnvError> {
 
     let (continue_watching_preview, _) =
         ContinueWatchingPreview::new(&ctx.library, &ctx.notifications);
+    let (discover, _) = CatalogWithFilters::new(&ctx.profile);
     Ok(DesktopModel {
         ctx,
         continue_watching_preview,
         board: Default::default(),
         search: Default::default(),
+        discover,
         meta_details: Default::default(),
         player: Default::default(),
     })
@@ -176,6 +211,27 @@ pub mod actions {
         )
     }
 
+    /// Descubrir: carga el catálogo elegido (tipo, catálogo y género vienen en el pedido). Con
+    /// `None` elige el primero.
+    pub fn load_discover(
+        request: Option<stremio_core::types::addon::ResourceRequest>,
+    ) -> RuntimeAction<DesktopEnv, DesktopModel> {
+        load(
+            DesktopModelField::Discover,
+            ActionLoad::CatalogWithFilters(
+                request.map(|request| catalog_with_filters::Selected { request }),
+            ),
+        )
+    }
+
+    /// Descubrir: pide la página siguiente del catálogo.
+    pub fn discover_next_page() -> RuntimeAction<DesktopEnv, DesktopModel> {
+        RuntimeAction {
+            field: Some(DesktopModelField::Discover),
+            action: Action::CatalogWithFilters(ActionCatalogWithFilters::LoadNextPage),
+        }
+    }
+
     /// Carga la ficha de un título y, si es una película, sus fuentes.
     pub fn load_meta_details(r#type: &str, id: &str) -> RuntimeAction<DesktopEnv, DesktopModel> {
         load(
@@ -226,5 +282,26 @@ pub mod actions {
                 guess_stream: false,
             }),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn removes_stremio_server_addons() {
+        let mut profile = Profile::default();
+        let before = profile.addons.len();
+        remove_stremio_server_addons(&mut profile);
+        let urls: Vec<&str> = profile
+            .addons
+            .iter()
+            .map(|a| a.transport_url.as_str())
+            .collect();
+        assert_eq!(urls.len(), before - STREMIO_SERVER_ADDONS.len());
+        assert!(urls.contains(&"https://v3-cinemeta.strem.io/manifest.json"));
+        assert!(urls.contains(&"https://opensubtitles-v3.strem.io/manifest.json"));
+        assert!(!urls.iter().any(|u| STREMIO_SERVER_ADDONS.contains(u)));
     }
 }

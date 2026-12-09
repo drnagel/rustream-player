@@ -37,7 +37,7 @@ Idioma de trabajo con el usuario: español.
 - `playback.rs`: cada reproducción es una `Session`. Si el stream vino de un addon, carga el modelo `Player` del core (progreso en la biblioteca, subtítulos de addons, siguiente episodio) y le manda `TimeChanged`, `PausedChanged`, `VideoParamsChanged` y `Ended`. Los tráilers no pasan por el core (flag `core`), para no pisar el progreso. Retoma si hay más de 30 s guardados y menos del 95 %.
 - Pruebas del reproductor sin debrid: un addon local servido con `python3 -m http.server` que devuelve una URL directa (por ejemplo el tráiler de Sintel), instalado con `RUSTREAM_INSTALL` en un `RUSTREAM_DATA_DIR` de prueba, más `RUSTREAM_OPEN`, `RUSTREAM_AUTOPLAY` y `RUSTREAM_QUIT_AFTER`.
 - Enlace con libmpv: `crates/rustream-player/build.rs` (`MPV_LIB_DIR`, o Homebrew en macOS). En Windows la CI usa el paquete LGPL de zhongfly/mpv-winbuild y genera `mpv.lib` con `dumpbin` + `lib`.
-- Depuración: `RUSTREAM_VIDEO`, `RUSTREAM_PAGE=2`, `RUSTREAM_MPV_LOG=v`, `RUSTREAM_OPEN=series/tt0903747[/tt0903747:1:1]`, `RUSTREAM_SEARCH=matrix`, `RUSTREAM_INSTALL=url`, `RUSTREAM_DATA_DIR=carpeta` (perfil de prueba, para no tocar el del usuario), `RUSTREAM_AUTOPLAY=1`, `RUSTREAM_QUIT_AFTER=segundos`, `RUSTREAM_LOG_FETCH=1`, `RUSTREAM_LOG_CORE=1`.
+- Depuración: `RUSTREAM_VIDEO`, `RUSTREAM_PAGE=2` (o `7` para Descubrir), `RUSTREAM_MPV_LOG=v`, `RUSTREAM_OPEN=series/tt0903747[/tt0903747:1:1]`, `RUSTREAM_SEARCH=matrix`, `RUSTREAM_INSTALL=url`, `RUSTREAM_DATA_DIR=carpeta` (perfil de prueba, para no tocar el del usuario), `RUSTREAM_AUTOPLAY=1`, `RUSTREAM_QUIT_AFTER=segundos`, `RUSTREAM_LOG_FETCH=1`, `RUSTREAM_LOG_CORE=1`.
 
 ## Core e interfaz (rustream-env, rustream-app)
 
@@ -51,11 +51,14 @@ Idioma de trabajo con el usuario: español.
 - Enlaces e instancia única: `rustream-app/src/links.rs` (puerto local 11471). Ajustes propios en `rustream-settings.json` (`settings.rs`: enlaces `stremio://`, caché y cierre de torrents, que se aplican al reiniciar).
 - macOS (`rustream-app/src/macos.rs`, objc2): los enlaces llegan con el evento de Apple "abrir URL" (no como argumento), `stremio://` se elige con Launch Services (solo con el `.app`) y se agrega Homebrew al `PATH` (yt-dlp).
 - Biblioteca: se muestran los ítems con `!removed && !temp`; el botón del detalle usa `AddToLibrary` / `RemoveFromLibrary`.
+- Descubrir: modelo `discover` (`CatalogWithFilters<MetaItemPreview>`); cada chip guarda el `ResourceRequest` que se manda con `load_discover`. Solo tipos `movie` y `series`.
+- Addons por defecto: `rustream-env/src/model.rs` quita WatchHub, YouTube y Archivos locales (una vez por perfil, clave `rustream_addons_cleanup`).
+- Grillas en Slint: la cantidad de columnas sale de un ancho que pasa la pantalla (`available-width`); usar el ancho del propio layout da un bucle de bindings.
 
 ## Empaquetado (`packaging/`, `.github/workflows/release.yml`)
 
 - macOS: `python3 packaging/macos/bundle.py` (después de `cargo build --release -p rustream-app`) arma `dist/Rustream Player.app` y el `.dmg`; `--no-dmg` para solo el `.app`. Bundle id `io.github.drnagel.rustream-player`. Para probar con un perfil de prueba: `open --env RUSTREAM_DATA_DIR=… -a "dist/Rustream Player.app" "rustream://…"`. Ojo: abrir el `.app` lo registra en Launch Services para `rustream://`.
-- Windows: Inno Setup (`packaging/windows/rustream.iss`). Linux: AppImage con linuxdeploy. Ícono en `packaging/icons` (provisorio).
+- Windows: Inno Setup (`packaging/windows/rustream.iss`); el ícono del `.exe` lo agrega `build.rs` con `winresource`. Linux: AppImage con linuxdeploy. Ícono en `packaging/icons` (verde azulado a azul, se regenera con `make_icon.py`); no usar naranja/rojo con ▶ (parece YouTube).
 - El release se dispara con un tag `v*` y queda en borrador.
 - Los clics en segundo plano (accesibilidad) no le llegan a Slint: para probar la interfaz hace falta control de pantalla o variables de entorno.
 - La fuente de Slint no tiene emojis: los textos de los addons pasan por `clean_text` (bridge.rs).

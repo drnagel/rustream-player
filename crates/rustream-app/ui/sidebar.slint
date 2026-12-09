@@ -16,16 +16,10 @@ export component Sidebar inherits Rectangle {
             spacing: 10px;
             padding-bottom: 22px;
             padding-left: 6px;
-            Rectangle {
-                width: 34px;
-                height: 34px;
-                border-radius: 9px;
-                background: @linear-gradient(135deg, #ff8a3d 0%, #e5372a 100%);
-                Text {
-                    text: "▶";
-                    color: white;
-                    font-size: 15px;
-                }
+            Image {
+                width: 38px;
+                height: 38px;
+                source: @image-url("../../../packaging/icons/icon-256.png");
             }
             VerticalLayout {
                 alignment: center;

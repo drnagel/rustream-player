@@ -5,7 +5,7 @@ import { Title, CatalogRow, StreamSource, StreamGroup, Episode, AddonInfo, Track
 import { AddonsPage } from "addons.slint";
 import { SettingsPage } from "settings.slint";
 import { Sidebar } from "sidebar.slint";
-import { HomePage, SearchPage, DetailPage, LibraryPage } from "pages.slint";
+import { HomePage, SearchPage, DetailPage, LibraryPage, DiscoverPage } from "pages.slint";
 import { PlayerState, PlayerPage } from "player.slint";
 
 export { Title, CatalogRow, StreamSource, StreamGroup, Episode, AddonInfo, TrackItem, SubItem, PlayerState }
@@ -59,7 +59,7 @@ export component AppWindow inherits Window {
 
     in-out property <int> nav: 0;
     // 0 = inicio, 1 = detalle, 2 = reproductor, 3 = búsqueda, 4 = addons, 5 = ajustes,
-    // 6 = biblioteca
+    // 6 = biblioteca, 7 = descubrir
     in-out property <int> page: 0;
     // A qué pantalla vuelve el detalle.
     in-out property <int> return-page: 0;
@@ -90,6 +90,23 @@ export component AppWindow inherits Window {
     in property <bool> can-play;
     in property <bool> in-library;
     callback toggle-library();
+
+    // Descubrir
+    in property <[string]> discover-types;
+    in property <int> discover-type;
+    in property <[string]> discover-catalogs;
+    in property <int> discover-catalog;
+    in property <[string]> discover-genres;
+    in property <int> discover-genre;
+    in property <[Title]> discover-items;
+    in property <string> discover-status;
+    in property <bool> discover-can-load-more;
+    in property <bool> discover-loading-more;
+    callback open-discover();
+    callback select-discover-type(int);
+    callback select-discover-catalog(int);
+    callback select-discover-genre(int);
+    callback discover-load-more();
 
     // Biblioteca
     in property <[Title]> library-items;
@@ -137,6 +154,9 @@ export component AppWindow inherits Window {
                 navigate(i) => {
                     if (i == 0) {
                         root.page = 0;
+                    } else if (i == 1) {
+                        root.page = 7;
+                        root.open-discover();
                     } else if (i == 2) {
                         root.page = 6;
                     } else if (i == 3) {
@@ -189,6 +209,27 @@ export component AppWindow inherits Window {
                         status: root.search-status;
                         open(t) => {
                             root.return-page = 3;
+                            root.page = 1;
+                            root.open-title(t);
+                        }
+                    }
+                    if root.page == 7: DiscoverPage {
+                        types: root.discover-types;
+                        selected-type: root.discover-type;
+                        catalogs: root.discover-catalogs;
+                        selected-catalog: root.discover-catalog;
+                        genres: root.discover-genres;
+                        selected-genre: root.discover-genre;
+                        items: root.discover-items;
+                        status: root.discover-status;
+                        can-load-more: root.discover-can-load-more;
+                        loading-more: root.discover-loading-more;
+                        select-type(i) => { root.select-discover-type(i); }
+                        select-catalog(i) => { root.select-discover-catalog(i); }
+                        select-genre(i) => { root.select-discover-genre(i); }
+                        load-more => { root.discover-load-more(); }
+                        open(t) => {
+                            root.return-page = 7;
                             root.page = 1;
                             root.open-title(t);
                         }
