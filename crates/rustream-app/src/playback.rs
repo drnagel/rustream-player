@@ -178,7 +178,7 @@ pub fn init(
     });
     state.on_add_addon_subtitle(|url, label, language| {
         with(|p| {
-            p.add_addon_subtitle(&url, &label);
+            p.add_addon_subtitle(&url, &label, &language);
             p.remember_subtitle_language(&language);
         });
     });
@@ -380,7 +380,7 @@ fn start(item: PlayItem, context: PlayContext) {
             failed: false,
         });
         p.player.set_active(true);
-        p.apply_subtitle_language();
+        p.apply_subtitle_language(true);
         let _ = p.player.set_subtitle_delay(0.0);
         let error = p.player.load(&url).err().map(|e| e.to_string());
         p.show(error);
@@ -760,7 +760,8 @@ impl Playback {
                 {
                     session.auto_sub_done = true;
                     session.added_subs.insert(sub.url.clone());
-                    let _ = self.player.add_subtitle(&sub.url, &sub.label, "");
+                    let code = language_codes(&sub.language).first().copied().unwrap_or("");
+                    let _ = self.player.add_subtitle(&sub.url, &sub.label, code);
                 }
             }
         }
@@ -847,11 +848,13 @@ impl Playback {
             settings.subtitle_language = Some(language.to_string());
             let _ = settings.save();
         }
-        self.apply_subtitle_language();
+        self.apply_subtitle_language(false);
     }
 
-    /// Le dice a mpv qué subtítulos del archivo elegir solo, según el idioma preferido.
-    fn apply_subtitle_language(&self) {
+    /// Le dice a mpv qué subtítulos del archivo elegir solo, según el idioma preferido. Con
+    /// `starting` (antes de abrir un video) también prende o apaga la elección automática; durante
+    /// la reproducción no se toca `sid`, porque mpv volvería a elegir y pisaría lo que se eligió.
+    fn apply_subtitle_language(&self, starting: bool) {
         let preferred = self.settings.borrow().subtitle_language.clone();
         let off = preferred.as_deref() == Some(SUBTITLES_OFF);
         let names: Vec<&str> = match preferred.as_deref() {
@@ -860,7 +863,9 @@ impl Playback {
         };
         let codes: Vec<&str> = names.iter().flat_map(|n| language_codes(n)).collect();
         let _ = self.player.set_preferred_languages("", &codes.join(","));
-        let _ = self.player.set_auto_subtitles(!off);
+        if starting {
+            let _ = self.player.set_auto_subtitles(!off);
+        }
     }
 
     /// Cambia el retraso de los subtítulos: a `value` o sumándole `step`.
@@ -881,12 +886,13 @@ impl Playback {
         }
     }
 
-    fn add_addon_subtitle(&mut self, url: &str, label: &SharedString) {
+    fn add_addon_subtitle(&mut self, url: &str, label: &SharedString, language: &str) {
         let Some(session) = self.session.as_mut() else {
             return;
         };
         if session.added_subs.insert(url.to_string()) {
-            let _ = self.player.add_subtitle(url, label, "");
+            let code = language_codes(language).first().copied().unwrap_or("");
+            let _ = self.player.add_subtitle(url, label, code);
         } else if let Some(track) = self
             .player
             .tracks()

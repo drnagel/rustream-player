@@ -119,14 +119,14 @@ component MenuTitle inherits Text {
 component StepButton inherits Rectangle {
     in property <string> text;
     callback clicked;
-    width: 28px;
-    height: 28px;
-    border-radius: 14px;
-    background: ta.has-hover ? #ffffff30 : #ffffff1a;
+    width: 38px;
+    height: 38px;
+    border-radius: 19px;
+    background: ta.pressed ? #ffffff45 : ta.has-hover ? #ffffff2e : #ffffff1a;
     Text {
         text: root.text;
         color: white;
-        font-size: 16px;
+        font-size: 20px;
         font-weight: 600;
     }
     ta := TouchArea {
@@ -135,144 +135,200 @@ component StepButton inherits Rectangle {
     }
 }
 
-/// Un ajuste con botones − y + ("Retraso  −  0,3 s  +").
+/// Un ajuste con botones − y + ("Retraso   −  +0,3 s  +").
 component Stepper inherits HorizontalLayout {
     in property <string> label;
     in property <string> value;
     callback minus();
     callback plus();
-    spacing: 6px;
+    spacing: 10px;
     Text {
         text: root.label;
-        color: #ffffffb0;
-        font-size: 12px;
+        color: #ffffffc8;
+        font-size: 14px;
         vertical-alignment: center;
-        width: 62px;
+        horizontal-stretch: 1;
     }
     StepButton { text: "−"; clicked => { root.minus(); } }
     Text {
         text: root.value;
         color: white;
-        font-size: 13px;
+        font-size: 15px;
         font-weight: 600;
         horizontal-alignment: center;
         vertical-alignment: center;
-        width: 58px;
+        width: 76px;
     }
     StepButton { text: "+"; clicked => { root.plus(); } }
 }
 
-
-/// Menú de subtítulos: idiomas a la izquierda, variantes del idioma a la derecha y, abajo,
+/// Menú de subtítulos: un desplegable con los idiomas, las variantes del idioma elegido y, abajo,
 /// retraso, tamaño y altura.
 component SubtitlesPanel inherits Rectangle {
     in-out property <string> view;
-    width: 560px;
-    border-radius: 12px;
-    background: #16171dee;
+    width: 400px;
+    border-radius: 14px;
+    background: #16181fef;
     border-width: 1px;
     border-color: #ffffff1a;
     TouchArea { }
     VerticalLayout {
-        padding: 10px;
-        spacing: 8px;
+        padding: 16px;
+        spacing: 12px;
         HorizontalLayout {
             spacing: 10px;
-            vertical-stretch: 1;
-            // Idiomas
-            Flickable {
-                width: 190px;
-                min-height: 120px;
-                preferred-height: languages.preferred-height;
-                languages := VerticalLayout {
-                    alignment: start;
-                    MenuTitle { text: "IDIOMA"; }
-                    MenuItem {
-                        label: "Desactivados";
-                        selected: PlayerState.subs-off;
-                        clicked => { PlayerState.select-subtitle(-1, ""); }
-                    }
-                    for l in PlayerState.sub-languages: MenuItem {
-                        label: l.name + "  (" + l.count + ")";
-                        selected: l.selected;
-                        highlighted: l.name == root.view;
-                        clicked => { root.view = l.name; }
-                    }
+            Text {
+                text: "Subtítulos";
+                color: white;
+                font-size: 16px;
+                font-weight: 700;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            // Apagar los subtítulos
+            Rectangle {
+                height: 30px;
+                width: off-text.preferred-width + 24px;
+                border-radius: 15px;
+                background: PlayerState.subs-off ? Theme.accent-soft : off-ta.has-hover ? #ffffff26 : #ffffff14;
+                border-width: PlayerState.subs-off ? 1px : 0px;
+                border-color: Theme.accent;
+                off-text := Text {
+                    text: "Desactivados";
+                    color: PlayerState.subs-off ? Theme.accent : white;
+                    font-size: 13px;
+                }
+                off-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { PlayerState.select-subtitle(-1, ""); }
                 }
             }
-            Rectangle {
-                width: 1px;
-                background: #ffffff14;
+        }
+
+        if PlayerState.sub-languages.length == 0: Text {
+            text: "No hay subtítulos para este video.";
+            color: #ffffff80;
+            font-size: 13px;
+        }
+
+        // Desplegable de idiomas
+        if PlayerState.sub-languages.length > 0: dropdown := Rectangle {
+            height: 46px;
+            border-radius: 10px;
+            background: drop-ta.has-hover ? #ffffff1f : #ffffff12;
+            border-width: 1px;
+            border-color: #ffffff1f;
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 12px;
+                spacing: 10px;
+                Text {
+                    text: "Idioma";
+                    color: #ffffff90;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.view;
+                    color: white;
+                    font-size: 15px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Icon {
+                    d: Icons.chevron-down;
+                    size: 16px;
+                    tint: #ffffffb0;
+                    y: (parent.height - self.height) / 2;
+                }
             }
-            // Variantes del idioma elegido
-            Flickable {
-                min-height: 120px;
-                preferred-height: options.preferred-height;
-                options := VerticalLayout {
-                    alignment: start;
-                    MenuTitle { text: root.view == "" ? "SUBTÍTULOS" : root.view.to-uppercase(); }
-                    if PlayerState.sub-languages.length == 0: Text {
-                        text: "No hay subtítulos para este video.";
-                        color: #ffffff80;
-                        font-size: 13px;
-                        height: 30px;
-                    }
-                    for o in PlayerState.sub-options: VerticalLayout {
-                        if o.language == root.view: MenuItem {
-                            label: o.label;
-                            detail: o.detail;
-                            selected: o.selected;
-                            clicked => {
-                                if (o.track-id >= 0) {
-                                    PlayerState.select-subtitle(o.track-id, o.language);
-                                } else {
-                                    PlayerState.add-addon-subtitle(o.url, o.label, o.language);
-                                }
+            drop-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { languages-popup.show(); }
+            }
+            languages-popup := PopupWindow {
+                x: 0;
+                y: parent.height + 4px;
+                width: parent.width;
+                height: min(language-list.preferred-height + 12px, 320px);
+                Rectangle {
+                    border-radius: 10px;
+                    background: #1f212a;
+                    border-width: 1px;
+                    border-color: #ffffff26;
+                    Flickable {
+                        x: 6px;
+                        y: 6px;
+                        width: parent.width - 12px;
+                        height: parent.height - 12px;
+                        language-list := VerticalLayout {
+                            alignment: start;
+                            for l in PlayerState.sub-languages: MenuItem {
+                                label: l.name + "  ·  " + l.count;
+                                selected: l.selected;
+                                highlighted: l.name == root.view;
+                                clicked => { root.view = l.name; }
                             }
                         }
                     }
                 }
             }
         }
+
+        // Variantes del idioma elegido
+        if PlayerState.sub-languages.length > 0: Flickable {
+            height: min(options.preferred-height, 230px);
+            options := VerticalLayout {
+                alignment: start;
+                for o in PlayerState.sub-options: VerticalLayout {
+                    if o.language == root.view: MenuItem {
+                        label: o.label;
+                        detail: o.detail;
+                        selected: o.selected;
+                        clicked => {
+                            if (o.track-id >= 0) {
+                                PlayerState.select-subtitle(o.track-id, o.language);
+                            } else {
+                                PlayerState.add-addon-subtitle(o.url, o.label, o.language);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         Rectangle {
             height: 1px;
             background: #ffffff14;
         }
-        HorizontalLayout {
-            padding-top: 2px;
-            spacing: 18px;
-            alignment: start;
-            Stepper {
-                label: "Retraso";
-                value: PlayerState.sub-delay-label;
-                minus => { PlayerState.change-sub-delay(-0.1); }
-                plus => { PlayerState.change-sub-delay(0.1); }
-            }
-            Stepper {
-                label: "Tamaño";
-                value: Math.round(PlayerState.sub-scale * 100) + " %";
-                minus => { PlayerState.change-sub-scale(-0.1); }
-                plus => { PlayerState.change-sub-scale(0.1); }
-            }
+        Stepper {
+            label: "Retraso";
+            value: PlayerState.sub-delay-label;
+            minus => { PlayerState.change-sub-delay(-0.1); }
+            plus => { PlayerState.change-sub-delay(0.1); }
         }
-        HorizontalLayout {
-            spacing: 18px;
-            alignment: start;
-            Stepper {
-                label: "Altura";
-                value: (100 - PlayerState.sub-pos) + "";
-                minus => { PlayerState.change-sub-pos(5); }
-                plus => { PlayerState.change-sub-pos(-5); }
-            }
-            if Math.abs(PlayerState.sub-delay) > 0.001: Text {
-                text: "Quitar retraso";
-                color: Theme.accent;
-                font-size: 12px;
-                vertical-alignment: center;
-                TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { PlayerState.reset-sub-delay(); }
-                }
+        Stepper {
+            label: "Tamaño";
+            value: Math.round(PlayerState.sub-scale * 100) + " %";
+            minus => { PlayerState.change-sub-scale(-0.1); }
+            plus => { PlayerState.change-sub-scale(0.1); }
+        }
+        Stepper {
+            label: "Altura";
+            value: (100 - PlayerState.sub-pos) + "";
+            minus => { PlayerState.change-sub-pos(5); }
+            plus => { PlayerState.change-sub-pos(-5); }
+        }
+        if Math.abs(PlayerState.sub-delay) > 0.001: Text {
+            text: "Quitar retraso (z / x lo ajustan)";
+            color: Theme.accent;
+            font-size: 13px;
+            horizontal-alignment: right;
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { PlayerState.reset-sub-delay(); }
             }
         }
     }
