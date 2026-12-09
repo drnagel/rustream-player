@@ -21,6 +21,25 @@ Idioma de trabajo con el usuario: español.
 - **Rust en esta Mac:** instalado con Homebrew (`rustup`, keg-only); en el PATH hace falta `/opt/homebrew/opt/rustup/bin`.
 - **Instalación de addons:** pegando la URL del manifest. Para los botones "Install" (enlaces `stremio://`), opción en Ajustes, desactivada por defecto, porque choca con Stremio si está instalado; al desactivarla se restaura el programa anterior. Un enlace nunca instala sin confirmación. `rustream://` se acepta siempre (decidido el 2026-12-08).
 
+## Estado actual (2026-12-09)
+
+- **Versión publicada: 0.1.2** (release "Latest" en GitHub, con `.dmg` para macOS arm64, instalador y zip portable para Windows y AppImage para Linux). También están publicadas 0.1.0 y 0.1.1. El código en `main` coincide con 0.1.2; no hay cambios sin commit.
+- **Fases** (detalle en `PLAN.md`): 0, 2, 3, 4 y 5 completas; 1 funciona en macOS (falta confirmar en Windows); 6 (pulido y releases) y 7 (pulido visual) en curso; 8 (RustreamTV) en pausa.
+- **Cómo se trabaja:** el usuario prueba la app, manda capturas con lo que quiere cambiar y se pule de a una cosa. Se prueba en la app real (control de pantalla, perfil de prueba con `RUSTREAM_DATA_DIR`) antes de dar algo por hecho. Commit y push solo cuando el usuario lo pide; publicar un release también.
+- **Cómo sacar una versión:** subir `version` en el `Cargo.toml` raíz, commit, `git tag -a vX.Y.Z` y `git push origin vX.Y.Z`. El workflow arma los paquetes y deja el release en borrador; se publica con `gh release edit vX.Y.Z --draft=false --latest`. Si un job de macOS se cancela por falta de máquinas en GitHub, `gh run rerun <id> --failed`. El `.dmg` de GitHub pide macOS 26 o más nuevo.
+
+## Próximos pasos
+
+En orden aproximado de prioridad (nada de esto está pedido todavía; preguntar antes de arrancar):
+
+1. **Probar en Windows y Linux reales:** el instalador, el zip portable y la AppImage; con eso queda confirmada también la Fase 1 en Windows.
+2. **Probar debrid con una cuenta real** (Real-Debrid con Comet o Torrentio) y Torrentio sin debrid de punta a punta con contenido libre.
+3. **Pantalla "Acerca de":** versión, atribución de Slint (la licencia la exige) y avisos de licencias (librqbit Apache-2.0, libmpv, stremio-core).
+4. **Subtítulos:** subirlos cuando aparecen los controles; color y fondo configurables.
+5. **Releases:** notas de "Cómo instalar" en cada release (en macOS, clic derecho > Abrir la primera vez); pasar las acciones de GitHub a versiones con Node 24.
+6. **Más adelante:** firma de desarrollador y notarización en macOS, firma en Windows (por ejemplo SignPath), `.dmg` para Mac Intel, actualización automática.
+7. **RustreamTV (Fase 8), en pausa:** un amigo compró el equipo de referencia (Onn Full HD con Google TV, 1,5 GB de RAM, 8 GB). Enfoque propuesto: Kotlin + Compose for TV, ExoPlayer y el núcleo en Rust por JNI; caché de torrents chica que se borre sola. Plan completo en `PLAN.md`.
+
 ## Repositorio y estructura
 
 - GitHub (público): https://github.com/drnagel/rustream-player, licencia MIT.

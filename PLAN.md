@@ -71,7 +71,7 @@ El servidor de torrents corre **dentro del mismo proceso** que la app (en un hil
 - `rustream-server` con `librqbit`: rutas `/{infoHash}/{fileIdx}` (con soporte de rangos), `stats.json` y `settings`, compatibles con lo que espera stremio-core.
 - Límite de caché en disco y cierre de torrents inactivos.
 - **Listo cuando:** Torrentio funciona sin debrid.
-- **Estado (2026-12-08):** hecha. `rustream-server` arranca con la app en `127.0.0.1:11470` (si el puerto está ocupado, por ejemplo por Stremio, usa uno libre) y sirve `/{infoHash}/{fileIdx}` con rangos (`-1` elige el archivo más grande; acepta `tr` y `f`), `stats.json` y `settings`. Baja solo el archivo que se reproduce; cierra el torrent 3 minutos después de la última reproducción y recorta la caché (10 GB, en la carpeta de caché del sistema) borrando lo más viejo. Mientras carga, el reproductor muestra peers, velocidad y avance. Probado de punta a punta en la app con el torrent libre de Sintel, con las mismas URL que arma Torrentio (infoHash, fileIdx y trackers). Pendiente para la Fase 6: tamaño de caché y tiempo de cierre configurables en Ajustes.
+- **Estado (2026-12-08):** hecha. `rustream-server` arranca con la app en `127.0.0.1:11470` (desde la Fase 7, en el 11570; si el puerto está ocupado usa uno libre) y sirve `/{infoHash}/{fileIdx}` con rangos (`-1` elige el archivo más grande; acepta `tr` y `f`), `stats.json` y `settings`. Baja solo el archivo que se reproduce; cierra el torrent 3 minutos después de la última reproducción y recorta la caché (10 GB, en la carpeta de caché del sistema) borrando lo más viejo. Mientras carga, el reproductor muestra peers, velocidad y avance. Probado de punta a punta en la app con el torrent libre de Sintel, con las mismas URL que arma Torrentio (infoHash, fileIdx y trackers). Pendiente para la Fase 6: tamaño de caché y tiempo de cierre configurables en Ajustes.
 - **Arreglos después de probar con Torrentio (2026-12-08):** Torrentio no manda trackers y la DHT de librqbit se caía en macOS, así que no arrancaba ningún torrent. Se parcheó `librqbit-dht` (`vendor/`), se agregaron trackers públicos por defecto, se cortan las conexiones viejas de mpv (que retenían permisos de disco y trababan el torrent) y el reproductor muestra un error si no puede abrir la fuente.
 
 ### Fase 6: Pulido y releases (continuo) 🟡 en curso
@@ -105,6 +105,8 @@ El servidor de torrents corre **dentro del mismo proceso** que la app (en un hil
 **Estimación total hasta el MVP:** unas 8 a 12 semanas de trabajo, según la dedicación.
 
 ### Fase 8: RustreamTV (Android TV / Google TV) ⏸️ pendiente, no arrancada
+
+**Estado (2026-12-09):** en pausa. Un amigo del usuario compró el equipo de referencia; se va a probar con él más adelante. No arrancar sin que el usuario lo pida.
 
 Versión para tele, manejada con el control remoto. Equipo de referencia (2026-12-09): **Onn Full HD Streaming Stick (3ª generación), con Google TV**. Procesador de 4 núcleos Cortex-A35 con GPU Mali-G31 MP2 (lo que suele corresponder a un Amlogic S805X2), 1,5 GB de RAM, 8 GB de almacenamiento, salida Full HD (1080p), Wi-Fi de 2,4 y 5 GHz, Bluetooth, control remoto por voz y Chromecast integrado. La publicación dice "versión del sistema: 10"; a confirmar en el equipo (estos sticks suelen venir con Android TV 12). Confirmar también qué decodifica por hardware (HEVC, 10 bits, AV1). Apuntar a Android 7 (API 24) o más nuevo. La caja dice "US Compatible Only": afecta a funciones regionales de Google TV, no a instalar un APK a mano.
 
