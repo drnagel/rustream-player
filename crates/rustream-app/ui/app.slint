@@ -83,6 +83,7 @@ export component AppWindow inherits Window {
     in property <int> selected-season;
     in property <[Episode]> episodes;
     in property <string> selected-episode;
+    in-out property <bool> show-sources;
     in property <[StreamGroup]> stream-groups;
     in property <[string]> qualities;
     in property <int> selected-quality;
@@ -276,6 +277,7 @@ export component AppWindow inherits Window {
                         selected-season: root.selected-season;
                         episodes: root.episodes;
                         selected-episode: root.selected-episode;
+                        show-sources <=> root.show-sources;
                         stream-groups: root.stream-groups;
                         qualities: root.qualities;
                         selected-quality: root.selected-quality;

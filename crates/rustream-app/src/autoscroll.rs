@@ -1,0 +1,140 @@
+//! Desplazamiento con el botón del medio: mientras se mantiene apretado, la página se mueve
+//! hacia donde se aleja el mouse, más rápido cuanto más lejos (como en los navegadores). Un clic
+//! corto con el botón del medio deja el modo prendido hasta el próximo clic.
+//!
+//! Slint no tiene esto, así que se miran los eventos de winit y se le mandan a Slint eventos de
+//! rueda en el punto donde se apretó el botón: así se mueve la lista que está debajo.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use slint::platform::WindowEvent;
+use slint::winit_030::winit::event::{ElementState, MouseButton, WindowEvent as WinitEvent};
+use slint::winit_030::winit::window::CursorIcon;
+use slint::winit_030::{EventResult, WinitWindowAccessor};
+use slint::{ComponentHandle, LogicalPosition};
+
+use crate::AppWindow;
+
+/// Distancia (en píxeles) que hay que alejarse antes de que empiece a moverse.
+const DEAD_ZONE: f32 = 10.0;
+/// Píxeles que se mueve por cada cuadro, por cada píxel de distancia.
+const SPEED: f32 = 0.12;
+/// Página del reproductor: ahí no se usa.
+const PLAYER_PAGE: i32 = 2;
+
+#[derive(Default)]
+struct State {
+    cursor: LogicalPosition,
+    /// Dónde se apretó el botón; `None` si el modo está apagado.
+    origin: Option<LogicalPosition>,
+    /// Cuándo se apretó el botón del medio (para distinguir un clic corto).
+    pressed_at: Option<Instant>,
+}
+
+/// Un clic más corto que esto, sin mover el mouse, deja el modo prendido.
+const CLICK: Duration = Duration::from_millis(300);
+
+/// Activa el desplazamiento con el botón del medio en la ventana principal.
+pub fn install(app: &AppWindow) -> slint::Timer {
+    let state = Rc::new(RefCell::new(State::default()));
+    let timer = slint::Timer::default();
+
+    let weak = app.as_weak();
+    let events = state.clone();
+    app.window().on_winit_window_event(move |window, event| {
+        let mut state = events.borrow_mut();
+        match event {
+            WinitEvent::CursorMoved { position, .. } => {
+                let position = position.to_logical::<f32>(f64::from(window.scale_factor()));
+                state.cursor = LogicalPosition::new(position.x, position.y);
+                EventResult::Propagate
+            }
+            WinitEvent::MouseInput {
+                button,
+                state: pressed,
+                ..
+            } => {
+                let pressed = *pressed == ElementState::Pressed;
+                // Con el modo prendido, cualquier clic lo apaga (y no hace nada más).
+                if pressed && state.origin.is_some() && state.pressed_at.is_none() {
+                    state.origin = None;
+                    set_cursor(window, None);
+                    return EventResult::PreventDefault;
+                }
+                if *button != MouseButton::Middle {
+                    return EventResult::Propagate;
+                }
+                let on_player = weak
+                    .upgrade()
+                    .is_some_and(|app| app.get_page() == PLAYER_PAGE);
+                if pressed && !on_player {
+                    state.origin = Some(state.cursor);
+                    state.pressed_at = Some(Instant::now());
+                    set_cursor(window, Some(CursorIcon::AllScroll));
+                } else if let Some(at) = state.pressed_at.take() {
+                    let still = state.origin.is_some_and(|o| {
+                        (state.cursor.x - o.x).abs() < DEAD_ZONE
+                            && (state.cursor.y - o.y).abs() < DEAD_ZONE
+                    });
+                    if !(still && at.elapsed() < CLICK) {
+                        state.origin = None;
+                        set_cursor(window, None);
+                    }
+                }
+                EventResult::PreventDefault
+            }
+            WinitEvent::Focused(false) | WinitEvent::CursorLeft { .. } => {
+                state.pressed_at = None;
+                if state.origin.take().is_some() {
+                    set_cursor(window, None);
+                }
+                EventResult::Propagate
+            }
+            _ => EventResult::Propagate,
+        }
+    });
+
+    let weak = app.as_weak();
+    timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(16),
+        move || {
+            let state = state.borrow();
+            let Some(origin) = state.origin else {
+                return;
+            };
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            let speed = |distance: f32| {
+                let away = distance.abs() - DEAD_ZONE;
+                if away <= 0.0 {
+                    0.0
+                } else {
+                    // Alejarse hacia abajo baja la página: la rueda lo hace con valores negativos.
+                    -distance.signum() * away * SPEED
+                }
+            };
+            let delta_x = speed(state.cursor.x - origin.x);
+            let delta_y = speed(state.cursor.y - origin.y);
+            if delta_x != 0.0 || delta_y != 0.0 {
+                let _ = app
+                    .window()
+                    .dispatch_event_with_result(WindowEvent::PointerScrolled {
+                        position: origin,
+                        delta_x,
+                        delta_y,
+                    });
+            }
+        },
+    );
+    timer
+}
+
+fn set_cursor(window: &slint::Window, icon: Option<CursorIcon>) {
+    window.with_winit_window(|w| {
+        w.set_cursor(icon.unwrap_or_default());
+    });
+}

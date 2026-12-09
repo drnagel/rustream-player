@@ -285,6 +285,7 @@ fn open_title(title: Title) {
             app.set_seasons(ModelRc::default());
             app.set_episodes(ModelRc::default());
             app.set_selected_episode(SharedString::new());
+            app.set_show_sources(false);
             app.set_stream_groups(ModelRc::default());
             app.set_streams_status("Buscando fuentes…".into());
             app.set_can_play(false);
@@ -323,6 +324,7 @@ fn select_episode(episode: Episode) {
         b.streams.clear();
         if let Some(app) = b.app.upgrade() {
             app.set_selected_episode(episode.id.clone());
+            app.set_show_sources(true);
             app.set_stream_groups(ModelRc::default());
             app.set_streams_status("Buscando fuentes…".into());
             app.set_can_play(false);

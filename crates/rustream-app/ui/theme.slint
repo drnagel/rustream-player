@@ -1,14 +1,19 @@
 // Colores, iconos vectoriales y el componente Icon.
 
 export global Theme {
-    out property <color> bg: #0e0f13;
-    out property <color> panel: #15161c;
-    out property <color> card: #1e1f27;
-    out property <color> border: #2a2b35;
-    out property <color> accent: #ff6a3d;
-    out property <color> accent-soft: #ff6a3d26;
-    out property <color> text: #f3f3f6;
-    out property <color> muted: #9a9cab;
+    // Fondos oscuros con un toque azulado, para que combinen con el ícono.
+    out property <color> bg: #0a0c11;
+    out property <color> panel: #10131a;
+    out property <color> card: #171b24;
+    out property <color> border: #262b37;
+    // Acento verde azulado (el del ícono): para textos, íconos y marcas sobre fondo oscuro.
+    out property <color> accent: #3ad8c0;
+    out property <color> accent-soft: #3ad8c01f;
+    // Relleno de los botones principales: el degradado del ícono, con texto blanco.
+    out property <brush> accent-fill: @linear-gradient(90deg, #0e9f8f 0%, #2563eb 100%);
+    out property <brush> accent-fill-hover: @linear-gradient(90deg, #12b5a3 0%, #3b76f0 100%);
+    out property <color> text: #eef1f6;
+    out property <color> muted: #8b93a7;
 }
 
 

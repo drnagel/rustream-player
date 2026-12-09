@@ -42,7 +42,7 @@ export component PillButton inherits Rectangle {
     width: txt.preferred-width + 44px + (icon != "" ? 26px : 0px);
     border-radius: 21px;
     background: primary
-        ? (ta.has-hover ? Theme.accent.brighter(0.15) : Theme.accent)
+        ? (ta.has-hover ? Theme.accent-fill-hover : Theme.accent-fill)
         : (ta.has-hover ? #ffffff30 : #ffffff1f);
     animate background { duration: 120ms; }
     HorizontalLayout {
@@ -110,11 +110,13 @@ export component Chip inherits Rectangle {
     height: 32px;
     width: txt.preferred-width + 28px;
     border-radius: 16px;
-    background: active ? Theme.accent : ta.has-hover ? #ffffff26 : #ffffff14;
+    background: active ? Theme.accent-soft : ta.has-hover ? #ffffff26 : #ffffff14;
+    border-width: active ? 1px : 0px;
+    border-color: Theme.accent;
     animate background { duration: 100ms; }
     txt := Text {
         text: root.label;
-        color: root.active ? white : Theme.text;
+        color: root.active ? Theme.accent : Theme.text;
         font-size: 13px;
         font-weight: root.active ? 600 : 400;
     }

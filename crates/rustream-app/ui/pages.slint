@@ -264,6 +264,8 @@ export component DetailPage inherits Flickable {
     in property <int> selected-season;
     in property <[Episode]> episodes;
     in property <string> selected-episode;
+    /// En una serie: true muestra las fuentes del episodio en lugar de la lista de episodios.
+    in-out property <bool> show-sources;
     in property <[StreamGroup]> stream-groups;
     in property <[string]> qualities;
     in property <int> selected-quality;
@@ -358,7 +360,7 @@ export component DetailPage inherits Flickable {
         }
         if root.status != "": StatusText { text: root.status; }
 
-        if root.is-series && root.seasons.length > 0: VerticalLayout {
+        if root.is-series && root.seasons.length > 0 && !root.show-sources: VerticalLayout {
             spacing: 12px;
             SectionTitle { text: "Episodios"; }
             Flickable {
@@ -378,14 +380,56 @@ export component DetailPage inherits Flickable {
                 for ep in root.episodes: EpisodeRow {
                     episode: ep;
                     active: ep.id == root.selected-episode;
-                    clicked => { root.select-episode(ep); }
+                    clicked => {
+                        root.select-episode(ep);
+                        root.show-sources = true;
+                    }
                 }
             }
         }
 
-        SectionTitle {
-            text: root.is-series ? "Fuentes del episodio" : "Fuentes disponibles (addons)";
+        // Fuentes: en una serie, solo con un episodio elegido y en lugar de la lista.
+        if root.is-series && root.show-sources: HorizontalLayout {
+            spacing: 14px;
+            alignment: start;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 18px;
+                background: back-ta.has-hover ? Theme.border : Theme.card;
+                Icon {
+                    d: Icons.arrow-left;
+                    size: 18px;
+                    tint: Theme.text;
+                }
+                back-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.show-sources = false; }
+                }
+            }
+            for ep in root.episodes: VerticalLayout {
+                if ep.id == root.selected-episode: VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: (root.selected-season < root.seasons.length ? root.seasons[root.selected-season] + "  ·  " : "")
+                            + "Episodio " + ep.number;
+                        color: Theme.muted;
+                        font-size: 12px;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: ep.name;
+                        color: Theme.text;
+                        font-size: 20px;
+                        font-weight: 700;
+                    }
+                }
+            }
         }
+        if !root.is-series: SectionTitle { text: "Fuentes disponibles"; }
+        if !root.is-series || root.show-sources: VerticalLayout {
+        spacing: 24px;
         if root.qualities.length > 1: Flickable {
             height: 32px;
             HorizontalLayout {
@@ -411,6 +455,7 @@ export component DetailPage inherits Flickable {
                 source: s;
                 clicked => { root.play(s); }
             }
+        }
         }
     }
 }

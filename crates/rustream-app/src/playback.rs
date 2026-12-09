@@ -522,6 +522,8 @@ impl Playback {
         self.ticks += 1;
         let status = self.player.status();
         let state = app.global::<PlayerState>();
+        // También cambia con el botón verde de la ventana, así que se lee de la ventana.
+        state.set_fullscreen(app.window().is_fullscreen());
         state.set_playing(!status.paused);
         // Mientras mpv abre la URL (un torrent puede tardar en encontrar peers) también es "cargando".
         let opening = self.session.is_some() && status.duration <= 0.0 && !status.eof;

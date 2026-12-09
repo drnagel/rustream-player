@@ -43,6 +43,8 @@ export global PlayerState {
     /// Salta N segundos (negativo = atrás).
     callback skip(float);
     callback toggle-fullscreen();
+    /// Si la ventana está en pantalla completa (lo actualiza Rust).
+    in property <bool> fullscreen;
     callback set-volume(float);
     callback toggle-mute();
     callback set-speed(float);
@@ -358,6 +360,8 @@ export component PlayerPage inherits Rectangle {
             if (event.text == Key.Escape) {
                 if (root.menu != 0) {
                     root.menu = 0;
+                } else if (PlayerState.fullscreen) {
+                    PlayerState.toggle-fullscreen();
                 } else {
                     root.back();
                 }
@@ -532,7 +536,7 @@ export component PlayerPage inherits Rectangle {
                     width: parent.width * PlayerState.position;
                     height: seek-ta.has-hover ? 6px : 4px;
                     border-radius: 3px;
-                    background: Theme.accent;
+                    background: Theme.accent-fill;
                 }
                 Rectangle {
                     x: parent.width * PlayerState.position - self.width / 2;

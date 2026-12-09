@@ -51,7 +51,7 @@ Variables útiles para desarrollo:
 | `RUSTREAM_LOG_CORE=1` | Muestra los eventos y el registro de stremio-core |
 | `RUSTREAM_MPV_LOG=v` | Muestra el registro de mpv en la terminal |
 
-Atajos del reproductor: espacio (pausa), ← / → (10 segundos), ↑ / ↓ (volumen), `m` (silencio), `z` / `x` (retraso de subtítulos), `n` (siguiente episodio), `f` o doble clic (pantalla completa), Esc (cierra el menú abierto o vuelve). Los botones CC, nota musical y engranaje abren los menús de subtítulos, audio y velocidad. En el menú de subtítulos se elige el idioma y la variante, y se ajustan el retraso, el tamaño y la altura.
+Atajos del reproductor: espacio (pausa), ← / → (10 segundos), ↑ / ↓ (volumen), `m` (silencio), `z` / `x` (retraso de subtítulos), `n` (siguiente episodio), `f` o doble clic (pantalla completa), Esc (cierra el menú abierto, sale de pantalla completa o vuelve). En las listas, el botón del medio del mouse desplaza la página: apretado, o con un clic corto hasta el próximo clic. Los botones CC, nota musical y engranaje abren los menús de subtítulos, audio y velocidad. En el menú de subtítulos se elige el idioma y la variante, y se ajustan el retraso, el tamaño y la altura.
 
 ## Paquetes
 

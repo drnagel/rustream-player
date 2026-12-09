@@ -94,7 +94,8 @@ El servidor de torrents corre **dentro del mismo proceso** que la app (en un hil
 ### Fase 7: Pulido visual y funcional (en curso)
 - **Fuentes del detalle (2026-12-09):** cada fila muestra la calidad grande, el archivo, etiquetas (HDR, Dolby Vision, HEVC, REMUX, BluRay, WEB, CAM), tamaño, seeders, origen e idiomas (de las banderas), y "Instantáneo" si está en la caché de un servicio debrid. Dentro de cada addon se ordenan por calidad, instantáneas, seeders y tamaño.
 - **Subtítulos (2026-12-09):** menú con idiomas a la izquierda (el preferido, español e inglés primero, con la cantidad) y variantes a la derecha (del archivo y de los addons, en un solo lugar); abajo, retraso (pasos de 0,1 s, también con `z` / `x`), tamaño y altura. Se recuerdan el idioma (se carga solo en el próximo video), el tamaño y la altura. Probado con *Night of the Living Dead* (dominio público) y OpenSubtitles.
-- Ideas pendientes: color de acento que combine con el ícono nuevo; subir los subtítulos cuando aparecen los controles; color y fondo de los subtítulos.
+- **Navegación y colores (2026-12-09):** en una serie, al elegir un episodio las fuentes reemplazan a la lista (con flecha para volver); desplazamiento con el botón del medio (apretado o clic corto); Escape primero sale de pantalla completa; paleta nueva con el verde azulado y azul del ícono.
+- Ideas pendientes: subir los subtítulos cuando aparecen los controles; color y fondo de los subtítulos.
 
 **Estimación total hasta el MVP:** unas 8 a 12 semanas de trabajo, según la dedicación.
 

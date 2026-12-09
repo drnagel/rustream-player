@@ -12,7 +12,7 @@ name = "rustream-player"
 path = "src/main.rs"
 
 [dependencies]
-slint.workspace = true
+slint = { workspace = true, features = ["unstable-winit-030"] }
 rustream-env.workspace = true
 rustream-player.workspace = true
 rustream-server.workspace = true

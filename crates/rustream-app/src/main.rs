@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod addons;
+mod autoscroll;
 mod bridge;
 mod images;
 mod links;
@@ -107,6 +108,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             None
         }
     };
+    let _autoscroll_timer = autoscroll::install(&app);
     let _playback_timer = playback::init(&app, player.clone(), server, settings.clone());
     app.on_play_stream(|source| {
         if source.playable {
@@ -130,7 +132,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         move || {
             if let Some(app) = weak.upgrade() {
                 let window = app.window();
-                window.set_fullscreen(!window.is_fullscreen());
+                let fullscreen = !window.is_fullscreen();
+                window.set_fullscreen(fullscreen);
+                app.global::<PlayerState>().set_fullscreen(fullscreen);
             }
         }
     });
