@@ -259,105 +259,91 @@ export component CatalogRowView inherits VerticalLayout {
 /// Etiqueta chica (HDR, HEVC, Instantáneo…).
 component Tag inherits Rectangle {
     in property <string> text;
-    in property <color> tint: Theme.muted;
-    height: 18px;
-    width: label.preferred-width + 12px;
-    border-radius: 4px;
+    in property <color> tint: #c9cdd8;
+    height: 20px;
+    width: label.preferred-width + 14px;
+    border-radius: 5px;
+    background: root.tint.with-alpha(0.10);
     border-width: 1px;
-    border-color: root.tint.with-alpha(0.5);
+    border-color: root.tint.with-alpha(0.35);
     label := Text {
         text: root.text;
         color: root.tint;
-        font-size: 10px;
+        font-size: 11px;
         font-weight: 600;
     }
 }
 
+// Anchos de las columnas de las fuentes (filas y encabezado).
+global StreamColumns {
+    out property <length> quality: 66px;
+    out property <length> size: 92px;
+    out property <length> seeds: 92px;
+    out property <length> origin: 112px;
+    out property <length> play: 36px;
+}
+
+/// Color de la calidad: 4K violeta, 1080p verde azulado, 720p celeste, SD gris.
+export global QualityColors {
+    pure public function of(quality: string) -> color {
+        if (quality == "4K") {
+            return #b197fc;
+        }
+        if (quality == "1080p") {
+            return Theme.accent;
+        }
+        if (quality == "720p") {
+            return #74c0fc;
+        }
+        if (quality == "SD") {
+            return #adb5bd;
+        }
+        return Theme.muted;
+    }
+}
+
+component HeaderText inherits Text {
+    color: #7d8496;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.8px;
+    vertical-alignment: center;
+}
+
+/// Encabezado de las columnas de las fuentes.
+export component StreamHeader inherits HorizontalLayout {
+    padding-left: 14px;
+    padding-right: 16px;
+    spacing: 14px;
+    height: 20px;
+    HeaderText { text: "CALIDAD"; width: StreamColumns.quality; horizontal-alignment: center; }
+    HeaderText { text: "ARCHIVO"; horizontal-stretch: 1; }
+    HeaderText { text: "TAMAÑO"; width: StreamColumns.size; horizontal-alignment: right; }
+    HeaderText { text: "SEMILLAS"; width: StreamColumns.seeds; horizontal-alignment: right; }
+    HeaderText { text: "ORIGEN"; width: StreamColumns.origin; }
+    Rectangle { width: StreamColumns.play; }
+}
+
+
+/// Una fuente: calidad, archivo con etiquetas e idiomas, y columnas de tamaño, semillas y
+/// origen, alineadas para comparar de un vistazo.
 export component StreamRow inherits Rectangle {
     in property <StreamSource> source;
     callback clicked;
-    height: 68px;
+    property <color> quality-color: QualityColors.of(root.source.quality);
+    // Más de 25 GB: se marca el tamaño en naranja.
+    property <bool> huge: root.source.size-mb > 25 * 1024;
+    property <color> seeds-color: !root.source.has-seeders ? Theme.muted
+        : root.source.seeders >= 50 ? #51cf66
+        : root.source.seeders >= 10 ? #fcc419
+        : #ff6b6b;
+    height: 74px;
     border-radius: 10px;
-    background: ta.has-hover && root.source.playable ? #ffffff14 : Theme.card;
+    background: ta.has-hover && root.source.playable ? #232836 : Theme.card;
+    border-width: 1px;
+    border-color: ta.has-hover && root.source.playable ? #ffffff1f : transparent;
     opacity: root.source.playable ? 1 : 0.55;
     animate background { duration: 100ms; }
-    HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 16px;
-        spacing: 14px;
-        // Calidad
-        Rectangle {
-            width: 58px;
-            height: 40px;
-            y: (parent.height - self.height) / 2;
-            border-radius: 8px;
-            background: Theme.accent-soft;
-            Text {
-                text: root.source.quality;
-                color: Theme.accent;
-                font-size: root.source.quality.character-count > 5 ? 11px : 15px;
-                font-weight: 800;
-                overflow: elide;
-                width: parent.width - 8px;
-                horizontal-alignment: center;
-            }
-        }
-        VerticalLayout {
-            alignment: center;
-            spacing: 5px;
-            horizontal-stretch: 1;
-            Text {
-                text: root.source.title;
-                color: Theme.text;
-                font-size: 13px;
-                font-weight: 600;
-                overflow: elide;
-            }
-            HorizontalLayout {
-                spacing: 6px;
-                alignment: start;
-                if root.source.instant: Tag { text: "Instantáneo"; tint: #51cf66; }
-                if root.source.tags != "": Text {
-                    text: root.source.tags;
-                    color: #c9cbd6;
-                    font-size: 11px;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                }
-                if root.source.tags != "" && root.source.info != "": Text {
-                    text: "·";
-                    color: Theme.muted;
-                    font-size: 11px;
-                    vertical-alignment: center;
-                }
-                Text {
-                    text: root.source.info;
-                    color: Theme.muted;
-                    font-size: 11px;
-                    overflow: elide;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                }
-            }
-        }
-        // Idiomas
-        if root.source.languages != "": Text {
-            text: root.source.languages;
-            color: Theme.muted;
-            font-size: 11px;
-            horizontal-alignment: right;
-            vertical-alignment: center;
-            overflow: elide;
-            max-width: 180px;
-            horizontal-stretch: 0;
-        }
-        Icon {
-            d: Icons.play;
-            size: 14px;
-            tint: ta.has-hover && root.source.playable ? Theme.accent : Theme.muted;
-            y: (parent.height - self.height) / 2;
-        }
-    }
     ta := TouchArea {
         mouse-cursor: root.source.playable ? pointer : default;
         clicked => {
@@ -366,55 +352,189 @@ export component StreamRow inherits Rectangle {
             }
         }
     }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 16px;
+        spacing: 14px;
+        // Calidad
+        Rectangle {
+            width: StreamColumns.quality;
+            height: 44px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 8px;
+            background: root.quality-color.with-alpha(0.14);
+            border-width: 1px;
+            border-color: root.quality-color.with-alpha(0.35);
+            Text {
+                text: root.source.quality;
+                color: root.quality-color;
+                font-size: root.source.quality.character-count > 5 ? 11px : 16px;
+                font-weight: 800;
+                overflow: elide;
+                width: parent.width - 8px;
+                horizontal-alignment: center;
+            }
+        }
+        // Archivo, etiquetas e idiomas
+        VerticalLayout {
+            alignment: center;
+            spacing: 7px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.source.title;
+                color: Theme.text;
+                font-size: 15px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                height: 20px;
+                if root.source.instant: Tag { text: "Instantáneo"; tint: #51cf66; }
+                for t in root.source.tags: Tag { text: t; }
+                if root.source.languages != "": Text {
+                    text: root.source.languages;
+                    color: #a3a9b8;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                if root.source.info != "": Text {
+                    text: root.source.info;
+                    color: Theme.muted;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+        // Tamaño
+        Text {
+            width: StreamColumns.size;
+            text: root.source.size != "" ? root.source.size : "—";
+            color: root.source.size == "" ? Theme.muted : root.huge ? #ffa94d : Theme.text;
+            font-size: 15px;
+            font-weight: 700;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        // Semillas
+        HorizontalLayout {
+            width: StreamColumns.seeds;
+            alignment: end;
+            spacing: 6px;
+            if root.source.has-seeders: Icon {
+                d: Icons.user;
+                size: 14px;
+                tint: root.seeds-color;
+                y: (parent.height - self.height) / 2;
+            }
+            Text {
+                text: root.source.has-seeders ? root.source.seeders : "—";
+                color: root.seeds-color;
+                font-size: 15px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+        }
+        // Origen
+        Text {
+            width: StreamColumns.origin;
+            text: root.source.origin;
+            color: #a3a9b8;
+            font-size: 12px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        // Reproducir
+        Rectangle {
+            width: StreamColumns.play;
+            height: 36px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 18px;
+            background: ta.has-hover && root.source.playable ? Theme.accent-fill : #ffffff12;
+            Icon {
+                d: Icons.play;
+                size: 14px;
+                tint: white;
+                x: (parent.width - self.width) / 2 + 1px;
+            }
+        }
+    }
 }
 
+/// Un episodio: miniatura, número y nombre, resumen en dos líneas y fecha.
 export component EpisodeRow inherits Rectangle {
     in property <Episode> episode;
     in property <bool> active;
     callback clicked;
-    height: 64px;
+    height: 96px;
     border-radius: 10px;
-    background: root.active ? Theme.accent-soft : ta.has-hover ? #ffffff10 : transparent;
+    background: root.active ? Theme.accent-soft : ta.has-hover ? #ffffff0d : transparent;
     animate background { duration: 100ms; }
-    HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
-        spacing: 14px;
-        Text {
-            width: 36px;
-            text: root.episode.number;
-            color: root.active ? Theme.accent : Theme.muted;
-            font-size: 18px;
-            font-weight: 700;
-            vertical-alignment: center;
-        }
-        VerticalLayout {
-            alignment: center;
-            spacing: 3px;
-            Text {
-                text: root.episode.name;
-                color: Theme.text;
-                font-size: 14px;
-                font-weight: 600;
-                overflow: elide;
-            }
-            Text {
-                text: root.episode.overview;
-                color: Theme.muted;
-                font-size: 12px;
-                overflow: elide;
-            }
-        }
-        Text {
-            text: root.episode.released;
-            color: Theme.muted;
-            font-size: 12px;
-            vertical-alignment: center;
-            horizontal-alignment: right;
-        }
-    }
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding: 10px;
+        padding-right: 16px;
+        spacing: 16px;
+        // Miniatura (o el número, si no hay)
+        Rectangle {
+            width: 136px;
+            border-radius: 8px;
+            clip: true;
+            background: Theme.card;
+            if !root.episode.has-thumbnail: Text {
+                text: root.episode.number;
+                color: Theme.muted;
+                font-size: 26px;
+                font-weight: 800;
+            }
+            if root.episode.has-thumbnail: Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.episode.thumbnail;
+                image-fit: cover;
+            }
+            if ta.has-hover: Rectangle {
+                background: #00000070;
+                Icon { d: Icons.play; size: 22px; tint: white; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 6px;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: 10px;
+                Text {
+                    text: root.episode.number + ".  " + root.episode.name;
+                    color: root.active ? Theme.accent : Theme.text;
+                    font-size: 16px;
+                    font-weight: 600;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: root.episode.released;
+                    color: #8b93a7;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                text: root.episode.overview;
+                color: #a3a9b8;
+                font-size: 13px;
+                wrap: word-wrap;
+                overflow: elide;
+                height: min(self.preferred-height, 36px);
+            }
+        }
     }
 }

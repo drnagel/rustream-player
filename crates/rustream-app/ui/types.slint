@@ -37,12 +37,16 @@ export struct StreamSource {
     quality: string,
     // Archivo o título de la fuente.
     title: string,
-    // Tamaño, seeders y origen ("2.1 GB · 523 seeds · ThePirateBay"); si no se entiende el
-    // formato del addon, su descripción tal cual.
+    // Si no se entiende el formato del addon, su descripción tal cual (si no, vacío).
     info: string,
+    // "2,1 GB" (vacío si no se sabe).
+    size: string,
+    // Sitio de donde viene el torrent ("ThePirateBay").
+    origin: string,
+    has-seeders: bool,
     languages: string,
-    // HDR, HEVC, REMUX… separados por " · ".
-    tags: string,
+    // HDR, HEVC, REMUX…
+    tags: [string],
     // Ya está en la caché de un servicio debrid.
     instant: bool,
     seeders: int,
@@ -60,6 +64,8 @@ export struct Episode {
     name: string,
     overview: string,
     released: string,
+    thumbnail: image,
+    has-thumbnail: bool,
 }
 
 /// Las fuentes de un addon, ya ordenadas por calidad.

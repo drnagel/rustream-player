@@ -26,10 +26,16 @@ export global PlayerState {
     in property <string> torrent-info;
     in property <[TrackItem]> audio-tracks;
     in property <[SubLanguage]> sub-languages;
-    in property <[SubOption]> sub-options;
     in property <bool> subs-off: true;
-    /// Idioma del subtítulo activo ("" si no hay).
+    /// Idioma que muestra el menú: el del subtítulo activo o, apagados, el preferido.
     in property <string> sub-language;
+    in property <int> sub-language-count;
+    /// Subtítulo que muestra el menú ("Subtítulo 3"), de dónde viene y su posición ("3 / 19").
+    in property <string> sub-variant;
+    in property <string> sub-variant-detail;
+    in property <string> sub-variant-position;
+    /// Se está descargando el subtítulo elegido.
+    in property <bool> sub-loading;
     /// Retraso en segundos, tamaño (1 = normal) y altura (100 = abajo de todo).
     in property <float> sub-delay;
     in property <string> sub-delay-label: "0 s";
@@ -49,10 +55,15 @@ export global PlayerState {
     callback toggle-mute();
     callback set-speed(float);
     callback select-audio(int);
-    /// Elige una pista (con su idioma, para recordarlo); -1 desactiva los subtítulos.
-    callback select-subtitle(int, string);
-    /// Carga un subtítulo de un addon: URL, nombre e idioma.
-    callback add-addon-subtitle(string, string, string);
+    /// Flechas del menú de subtítulos: subtítulo anterior/siguiente del idioma y otro idioma.
+    callback step-subtitle(int);
+    callback step-sub-language(int);
+    callback choose-sub-language(string);
+    callback toggle-subtitles();
+    /// Atajos de teclado (con aviso en pantalla): j siguiente subtítulo, v prender/apagar.
+    callback cycle-subtitle();
+    callback toggle-subtitles-key();
+    callback reset-sub-style();
     callback change-sub-delay(float);
     callback reset-sub-delay();
     callback change-sub-scale(float);
@@ -117,56 +128,130 @@ component MenuTitle inherits Text {
 }
 
 component StepButton inherits Rectangle {
-    in property <string> text;
+    in property <string> icon;
+    in property <bool> enabled: true;
     callback clicked;
-    width: 38px;
-    height: 38px;
-    border-radius: 19px;
-    background: ta.pressed ? #ffffff45 : ta.has-hover ? #ffffff2e : #ffffff1a;
-    Text {
-        text: root.text;
-        color: white;
-        font-size: 20px;
-        font-weight: 600;
+    width: 36px;
+    height: 36px;
+    border-radius: 18px;
+    background: !root.enabled ? #ffffff0a : ta.pressed ? #ffffff45 : ta.has-hover ? #ffffff2e : #ffffff1a;
+    Icon {
+        d: root.icon;
+        size: 16px;
+        tint: root.enabled ? white : #ffffff40;
     }
     ta := TouchArea {
+        enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
 }
 
-/// Un ajuste con botones − y + ("Retraso   −  +0,3 s  +").
-component Stepper inherits HorizontalLayout {
+/// Una fila del menú: nombre a la izquierda y un valor entre dos botones. Todas las filas tienen
+/// el mismo ancho, así los botones quedan alineados.
+component SettingRow inherits HorizontalLayout {
     in property <string> label;
     in property <string> value;
+    in property <string> detail;
+    in property <bool> dim;
+    in property <bool> arrows;
+    in property <bool> enabled: true;
+    // El valor se puede tocar (abre una lista).
+    in property <bool> value-clickable;
     callback minus();
     callback plus();
-    spacing: 10px;
+    callback value-clicked();
+    spacing: 8px;
+    height: root.detail != "" ? 50px : 40px;
     Text {
-        text: root.label;
-        color: #ffffffc8;
-        font-size: 14px;
-        vertical-alignment: center;
-        horizontal-stretch: 1;
-    }
-    StepButton { text: "−"; clicked => { root.minus(); } }
-    Text {
-        text: root.value;
-        color: white;
-        font-size: 15px;
-        font-weight: 600;
-        horizontal-alignment: center;
-        vertical-alignment: center;
         width: 76px;
+        text: root.label;
+        color: #ffffffa8;
+        font-size: 13px;
+        vertical-alignment: center;
     }
-    StepButton { text: "+"; clicked => { root.plus(); } }
+    StepButton {
+        y: (parent.height - self.height) / 2;
+        icon: root.arrows ? Icons.chevron-left : Icons.minus;
+        enabled: root.enabled;
+        clicked => { root.minus(); }
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+        border-radius: 8px;
+        background: root.value-clickable && value-ta.has-hover ? #ffffff14 : transparent;
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            padding-left: 6px;
+            padding-right: 6px;
+            HorizontalLayout {
+                alignment: center;
+                spacing: 6px;
+                Text {
+                    text: root.value;
+                    color: root.dim ? #ffffff70 : white;
+                    font-size: 15px;
+                    font-weight: 600;
+                    overflow: elide;
+                    horizontal-alignment: center;
+                }
+                if root.value-clickable: Icon {
+                    d: Icons.chevron-down;
+                    size: 12px;
+                    tint: #ffffff90;
+                    y: (parent.height - self.height) / 2;
+                }
+            }
+            if root.detail != "": Text {
+                text: root.detail;
+                color: #ffffff80;
+                font-size: 11px;
+                overflow: elide;
+                horizontal-alignment: center;
+            }
+        }
+        value-ta := TouchArea {
+            enabled: root.value-clickable;
+            mouse-cursor: root.value-clickable ? pointer : default;
+            clicked => { root.value-clicked(); }
+        }
+    }
+    StepButton {
+        y: (parent.height - self.height) / 2;
+        icon: root.arrows ? Icons.chevron-right : Icons.plus;
+        enabled: root.enabled;
+        clicked => { root.plus(); }
+    }
 }
 
-/// Menú de subtítulos: un desplegable con los idiomas, las variantes del idioma elegido y, abajo,
-/// retraso, tamaño y altura.
+/// Interruptor de prendido/apagado.
+component Switch inherits Rectangle {
+    in property <bool> on;
+    callback toggled;
+    width: 42px;
+    height: 24px;
+    border-radius: 12px;
+    background: root.on ? Theme.accent-fill : #ffffff2a;
+    Rectangle {
+        x: root.on ? parent.width - self.width - 3px : 3px;
+        y: 3px;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: white;
+        animate x { duration: 120ms; easing: ease-out; }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(); }
+    }
+}
+
+/// Menú de subtítulos: interruptor, idioma y subtítulo con flechas (sin listas para recorrer) y,
+/// abajo, retraso, tamaño y altura.
 component SubtitlesPanel inherits Rectangle {
-    in-out property <string> view;
-    width: 400px;
+    width: 380px;
     border-radius: 14px;
     background: #16181fef;
     border-width: 1px;
@@ -174,7 +259,7 @@ component SubtitlesPanel inherits Rectangle {
     TouchArea { }
     VerticalLayout {
         padding: 16px;
-        spacing: 12px;
+        spacing: 10px;
         HorizontalLayout {
             spacing: 10px;
             Text {
@@ -185,23 +270,10 @@ component SubtitlesPanel inherits Rectangle {
                 vertical-alignment: center;
                 horizontal-stretch: 1;
             }
-            // Apagar los subtítulos
-            Rectangle {
-                height: 30px;
-                width: off-text.preferred-width + 24px;
-                border-radius: 15px;
-                background: PlayerState.subs-off ? Theme.accent-soft : off-ta.has-hover ? #ffffff26 : #ffffff14;
-                border-width: PlayerState.subs-off ? 1px : 0px;
-                border-color: Theme.accent;
-                off-text := Text {
-                    text: "Desactivados";
-                    color: PlayerState.subs-off ? Theme.accent : white;
-                    font-size: 13px;
-                }
-                off-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { PlayerState.select-subtitle(-1, ""); }
-                }
+            if PlayerState.sub-languages.length > 0: Switch {
+                y: (parent.height - self.height) / 2;
+                on: !PlayerState.subs-off;
+                toggled => { PlayerState.toggle-subtitles(); }
             }
         }
 
@@ -211,48 +283,25 @@ component SubtitlesPanel inherits Rectangle {
             font-size: 13px;
         }
 
-        // Desplegable de idiomas
-        if PlayerState.sub-languages.length > 0: dropdown := Rectangle {
-            height: 46px;
-            border-radius: 10px;
-            background: drop-ta.has-hover ? #ffffff1f : #ffffff12;
-            border-width: 1px;
-            border-color: #ffffff1f;
-            HorizontalLayout {
-                padding-left: 14px;
-                padding-right: 12px;
-                spacing: 10px;
-                Text {
-                    text: "Idioma";
-                    color: #ffffff90;
-                    font-size: 12px;
-                    vertical-alignment: center;
-                }
-                Text {
-                    text: root.view;
-                    color: white;
-                    font-size: 15px;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                    overflow: elide;
-                }
-                Icon {
-                    d: Icons.chevron-down;
-                    size: 16px;
-                    tint: #ffffffb0;
-                    y: (parent.height - self.height) / 2;
-                }
-            }
-            drop-ta := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { languages-popup.show(); }
+        if PlayerState.sub-languages.length > 0: Rectangle {
+            height: language-row.preferred-height;
+            language-row := SettingRow {
+                width: parent.width;
+                label: "Idioma";
+                value: PlayerState.sub-language;
+                dim: PlayerState.subs-off;
+                arrows: true;
+                enabled: PlayerState.sub-languages.length > 1;
+                value-clickable: PlayerState.sub-languages.length > 1;
+                minus => { PlayerState.step-sub-language(-1); }
+                plus => { PlayerState.step-sub-language(1); }
+                value-clicked => { languages-popup.show(); }
             }
             languages-popup := PopupWindow {
-                x: 0;
+                x: 84px;
                 y: parent.height + 4px;
-                width: parent.width;
-                height: min(language-list.preferred-height + 12px, 320px);
+                width: parent.width - 84px;
+                height: min(language-list.preferred-height + 12px, 300px);
                 Rectangle {
                     border-radius: 10px;
                     background: #1f212a;
@@ -268,67 +317,67 @@ component SubtitlesPanel inherits Rectangle {
                             for l in PlayerState.sub-languages: MenuItem {
                                 label: l.name + "  ·  " + l.count;
                                 selected: l.selected;
-                                highlighted: l.name == root.view;
-                                clicked => { root.view = l.name; }
+                                highlighted: l.name == PlayerState.sub-language;
+                                clicked => { PlayerState.choose-sub-language(l.name); }
                             }
                         }
                     }
                 }
             }
         }
-
-        // Variantes del idioma elegido
-        if PlayerState.sub-languages.length > 0: Flickable {
-            height: min(options.preferred-height, 230px);
-            options := VerticalLayout {
-                alignment: start;
-                for o in PlayerState.sub-options: VerticalLayout {
-                    if o.language == root.view: MenuItem {
-                        label: o.label;
-                        detail: o.detail;
-                        selected: o.selected;
-                        clicked => {
-                            if (o.track-id >= 0) {
-                                PlayerState.select-subtitle(o.track-id, o.language);
-                            } else {
-                                PlayerState.add-addon-subtitle(o.url, o.label, o.language);
-                            }
-                        }
-                    }
-                }
-            }
+        if PlayerState.sub-languages.length > 0: SettingRow {
+            label: "Subtítulo";
+            value: PlayerState.sub-loading ? "Cargando…" : PlayerState.sub-variant;
+            detail: PlayerState.subs-off ? PlayerState.sub-language-count + " disponibles"
+                : PlayerState.sub-variant-position + (PlayerState.sub-variant-detail != "" ? "  ·  " + PlayerState.sub-variant-detail : "");
+            dim: PlayerState.subs-off || PlayerState.sub-loading;
+            arrows: true;
+            minus => { PlayerState.step-subtitle(-1); }
+            plus => { PlayerState.step-subtitle(1); }
         }
 
         Rectangle {
             height: 1px;
             background: #ffffff14;
         }
-        Stepper {
+        SettingRow {
             label: "Retraso";
             value: PlayerState.sub-delay-label;
             minus => { PlayerState.change-sub-delay(-0.1); }
             plus => { PlayerState.change-sub-delay(0.1); }
         }
-        Stepper {
+        SettingRow {
             label: "Tamaño";
             value: Math.round(PlayerState.sub-scale * 100) + " %";
             minus => { PlayerState.change-sub-scale(-0.1); }
             plus => { PlayerState.change-sub-scale(0.1); }
         }
-        Stepper {
+        SettingRow {
             label: "Altura";
             value: (100 - PlayerState.sub-pos) + "";
             minus => { PlayerState.change-sub-pos(5); }
             plus => { PlayerState.change-sub-pos(-5); }
         }
-        if Math.abs(PlayerState.sub-delay) > 0.001: Text {
-            text: "Quitar retraso (z / x lo ajustan)";
-            color: Theme.accent;
-            font-size: 13px;
-            horizontal-alignment: right;
-            TouchArea {
-                mouse-cursor: pointer;
-                clicked => { PlayerState.reset-sub-delay(); }
+        HorizontalLayout {
+            spacing: 10px;
+            Text {
+                text: "j cambia · v prende/apaga · z / x retraso";
+                color: #ffffff60;
+                font-size: 11px;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if Math.abs(PlayerState.sub-delay) > 0.001 || Math.abs(PlayerState.sub-scale - 1) > 0.001 || PlayerState.sub-pos != 100: Text {
+                text: "Restablecer";
+                color: Theme.accent;
+                font-size: 13px;
+                font-weight: 600;
+                vertical-alignment: center;
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { PlayerState.reset-sub-style(); }
+                }
             }
         }
     }
@@ -339,8 +388,6 @@ export component PlayerPage inherits Rectangle {
     callback back();
     // 0 = ninguno, 1 = subtítulos, 2 = audio, 3 = velocidad
     property <int> menu: 0;
-    // Idioma que muestra la columna de variantes del menú de subtítulos.
-    property <string> sub-view;
     property <bool> show-controls: hover.has-hover || !PlayerState.playing || root.menu != 0 || PlayerState.ended || PlayerState.error != "";
     // Fondo transparente: el video de mpv se dibuja debajo de la interfaz.
     background: transparent;
@@ -407,6 +454,14 @@ export component PlayerPage inherits Rectangle {
             }
             if (event.text == "x") {
                 PlayerState.change-sub-delay(0.1);
+                return accept;
+            }
+            if (event.text == "j") {
+                PlayerState.cycle-subtitle();
+                return accept;
+            }
+            if (event.text == "v") {
+                PlayerState.toggle-subtitles-key();
                 return accept;
             }
             if (event.text == "n" && PlayerState.has-next) {
@@ -521,7 +576,6 @@ export component PlayerPage inherits Rectangle {
         x: parent.width - self.width - 24px;
         y: parent.height - 130px - self.height;
         height: min(self.preferred-height, parent.height - 200px);
-        view <=> root.sub-view;
     }
     if root.menu > 1: Rectangle {
         x: parent.width - self.width - 24px;
@@ -659,8 +713,6 @@ export component PlayerPage inherits Rectangle {
                 IconButton {
                     label: "CC";
                     clicked => {
-                        root.sub-view = PlayerState.sub-language != "" ? PlayerState.sub-language
-                            : PlayerState.sub-languages.length > 0 ? PlayerState.sub-languages[0].name : "";
                         root.menu = root.menu == 1 ? 0 : 1;
                     }
                 }

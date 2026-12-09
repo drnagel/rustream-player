@@ -3,9 +3,16 @@
 import { Theme, Icons, Icon } from "theme.slint";
 import { PillButton, SectionTitle, Chip } from "widgets.slint";
 import { Title, CatalogRow, StreamSource, StreamGroup, Episode } from "types.slint";
-import { PosterCard, PosterArt, CatalogRowView, StreamRow, EpisodeRow } from "cards.slint";
+import { PosterCard, PosterArt, CatalogRowView, StreamRow, StreamHeader, EpisodeRow } from "cards.slint";
 
 /// Texto de estado ("Cargando…", "Sin resultados", errores).
+component FilterLabel inherits Text {
+    color: #7d8496;
+    font-size: 12px;
+    font-weight: 600;
+    vertical-alignment: center;
+}
+
 component StatusText inherits Text {
     color: Theme.muted;
     font-size: 14px;
@@ -260,6 +267,7 @@ export component LibraryPage inherits Flickable {
     }
 }
 
+
 export component DetailPage inherits Flickable {
     in property <Title> item;
     in property <string> status;
@@ -273,6 +281,8 @@ export component DetailPage inherits Flickable {
     in property <[StreamGroup]> stream-groups;
     in property <[string]> qualities;
     in property <int> selected-quality;
+    in property <int> stream-sort;
+    callback select-sort(int);
     in property <string> streams-status;
     in property <bool> can-play;
     in property <bool> in-library;
@@ -434,27 +444,44 @@ export component DetailPage inherits Flickable {
         if !root.is-series: SectionTitle { text: "Fuentes disponibles"; }
         if !root.is-series || root.show-sources: VerticalLayout {
         spacing: 24px;
-        if root.qualities.length > 1: Flickable {
-            height: 32px;
-            HorizontalLayout {
+        // Filtro por calidad y orden
+        if root.stream-groups.length > 0 || root.qualities.length > 1: HorizontalLayout {
+            spacing: 24px;
+            alignment: start;
+            if root.qualities.length > 1: HorizontalLayout {
                 spacing: 8px;
                 alignment: start;
+                FilterLabel { text: "Calidad"; }
                 for q[i] in root.qualities: Chip {
                     label: q;
                     active: i == root.selected-quality;
                     clicked => { root.select-quality(i); }
                 }
             }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                FilterLabel { text: "Ordenar"; }
+                for o[i] in ["Recomendado", "Más semillas", "Menor tamaño", "Mayor tamaño"]: Chip {
+                    label: o;
+                    active: i == root.stream-sort;
+                    clicked => { root.select-sort(i); }
+                }
+            }
         }
         if root.streams-status != "": StatusText { text: root.streams-status; }
         for g in root.stream-groups: VerticalLayout {
             spacing: 8px;
-            Text {
-                text: g.addon + "  ·  " + g.streams.length;
-                color: Theme.muted;
-                font-size: 13px;
-                font-weight: 700;
+            HorizontalLayout {
+                Text {
+                    text: g.addon + "  ·  " + g.streams.length + " fuentes";
+                    color: Theme.text;
+                    font-size: 14px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
             }
+            StreamHeader { }
             for s in g.streams: StreamRow {
                 source: s;
                 clicked => { root.play(s); }

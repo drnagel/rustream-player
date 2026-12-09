@@ -90,6 +90,8 @@ export component AppWindow inherits Window {
     in property <[StreamGroup]> stream-groups;
     in property <[string]> qualities;
     in property <int> selected-quality;
+    in-out property <int> stream-sort;
+    callback select-sort(int);
     in property <string> streams-status;
     in property <bool> can-play;
     in property <bool> in-library;
@@ -290,6 +292,8 @@ export component AppWindow inherits Window {
                         qualities: root.qualities;
                         selected-quality: root.selected-quality;
                         select-quality(i) => { root.select-quality(i); }
+                        stream-sort: root.stream-sort;
+                        select-sort(i) => { root.select-sort(i); }
                         streams-status: root.streams-status;
                         can-play: root.can-play;
                         in-library: root.in-library;

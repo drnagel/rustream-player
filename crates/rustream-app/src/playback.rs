@@ -10,6 +10,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use rustream_env::model::actions;
 use rustream_env::stremio_core::models::common::Loadable;
@@ -81,6 +82,14 @@ struct Session {
     auto_sub_done: bool,
     /// Retraso de los subtítulos en segundos (vale solo para este video).
     sub_delay: f64,
+    /// Opciones de subtítulos en el orden del menú (idioma preferido primero).
+    sub_options: Vec<SubOption>,
+    /// Idiomas de subtítulos en el orden del menú.
+    sub_languages: Vec<String>,
+    /// Subtítulo de un addon que se está descargando, y desde cuándo.
+    sub_loading: Option<(String, Instant)>,
+    /// Último idioma elegido en esta reproducción (se sigue mostrando al apagar los subtítulos).
+    last_sub_language: Option<String>,
     /// Cuántos ciclos (de 250 ms) le quedan al aviso en pantalla.
     toast_ticks: u32,
     /// Si es un torrent: infoHash y archivo.
@@ -169,18 +178,26 @@ pub fn init(
             p.force_tracks_refresh();
         });
     });
-    state.on_select_subtitle(|id, language| {
-        with(|p| {
-            let _ = p.player.select_subtitle((id >= 0).then_some(i64::from(id)));
-            p.remember_subtitle_language(if id >= 0 { &language } else { SUBTITLES_OFF });
-            p.force_tracks_refresh();
-        });
+    state.on_step_subtitle(|step| {
+        with(|p| p.step_subtitle(step, false));
     });
-    state.on_add_addon_subtitle(|url, label, language| {
-        with(|p| {
-            p.add_addon_subtitle(&url, &label, &language);
-            p.remember_subtitle_language(&language);
-        });
+    state.on_step_sub_language(|step| {
+        with(|p| p.step_sub_language(step));
+    });
+    state.on_choose_sub_language(|language| {
+        with(|p| p.choose_sub_language(&language));
+    });
+    state.on_toggle_subtitles(|| {
+        with(|p| p.toggle_subtitles(false));
+    });
+    state.on_cycle_subtitle(|| {
+        with(|p| p.step_subtitle(1, true));
+    });
+    state.on_toggle_subtitles_key(|| {
+        with(|p| p.toggle_subtitles(true));
+    });
+    state.on_reset_sub_style(|| {
+        with(|p| p.reset_subtitle_style());
     });
     state.on_change_sub_delay(|step| {
         with(|p| p.set_sub_delay(None, f64::from(step)));
@@ -378,6 +395,10 @@ fn start(item: PlayItem, context: PlayContext) {
             subtitles_chosen: false,
             auto_sub_done: false,
             sub_delay: 0.0,
+            sub_options: vec![],
+            sub_languages: vec![],
+            sub_loading: None,
+            last_sub_language: None,
             toast_ticks: 0,
             torrent,
             hints,
@@ -503,7 +524,9 @@ impl Playback {
         state.set_toast("".into());
         state.set_audio_tracks(ModelRc::default());
         state.set_sub_languages(ModelRc::default());
-        state.set_sub_options(ModelRc::default());
+        state.set_sub_variant("".into());
+        state.set_sub_variant_position("".into());
+        state.set_sub_loading(false);
         state.set_sub_language("".into());
         state.set_subs_off(true);
         state.set_sub_delay(0.0);
@@ -692,6 +715,21 @@ impl Playback {
         let Some(session) = self.session.as_mut() else {
             return;
         };
+        // El subtítulo que se estaba descargando ya está (o no llegó en 20 s).
+        if let Some((url, since)) = &session.sub_loading {
+            let arrived = tracks
+                .iter()
+                .any(|t| t.external.as_deref() == Some(url.as_str()));
+            if arrived || since.elapsed() > SUB_LOADING_TIMEOUT {
+                if !arrived {
+                    let state = app.global::<PlayerState>();
+                    state.set_toast("No se pudo cargar el subtítulo".into());
+                    session.toast_ticks = 12;
+                }
+                session.sub_loading = None;
+                session.tracks_key.clear();
+            }
+        }
         let key = format!(
             "{tracks:?}{}",
             session
@@ -741,13 +779,13 @@ impl Playback {
             .iter()
             .find(|o| o.selected)
             .map(|o| o.language.clone());
+        session.sub_languages = languages.iter().map(|l| l.name.to_string()).collect();
+        session.sub_options = options;
 
         let state = app.global::<PlayerState>();
-        state.set_subs_off(active.is_none());
-        state.set_sub_language(active.clone().unwrap_or_default());
         state.set_audio_tracks(ModelRc::new(VecModel::from(audio)));
         state.set_sub_languages(ModelRc::new(VecModel::from(languages)));
-        state.set_sub_options(ModelRc::new(VecModel::from(options.clone())));
+        show_subtitle_choice(&state, session, preferred.as_deref());
 
         // Si antes se eligió un idioma y el archivo no trae subtítulos en ese idioma, se
         // carga solo el primero de los addons (una vez, apenas el archivo está abierto).
@@ -765,6 +803,8 @@ impl Playback {
                 {
                     session.auto_sub_done = true;
                     session.added_subs.insert(sub.url.clone());
+                    session.sub_loading = Some((sub.url.clone(), Instant::now()));
+                    show_subtitle_choice(&state, session, Some(wanted.as_str()));
                     let code = language_codes(&sub.language).first().copied().unwrap_or("");
                     let _ = self.player.add_subtitle(&sub.url, &sub.label, code);
                 }
@@ -891,6 +931,162 @@ impl Playback {
         }
     }
 
+    /// Elige la opción `index` del menú de subtítulos (en el orden de `sub_options`).
+    fn choose_subtitle(&mut self, index: usize, toast: bool) {
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        let Some(option) = session.sub_options.get(index).cloned() else {
+            return;
+        };
+        session.last_sub_language = Some(option.language.to_string());
+        if option.track_id >= 0 {
+            session.sub_loading = None;
+            let _ = self
+                .player
+                .select_subtitle(Some(i64::from(option.track_id)));
+        } else {
+            session.sub_loading = Some((option.url.to_string(), Instant::now()));
+            self.add_addon_subtitle(&option.url, &option.label, &option.language);
+        }
+        self.remember_subtitle_language(&option.language);
+        self.force_tracks_refresh();
+        if toast {
+            self.toast_subtitle();
+        }
+    }
+
+    /// Pasa al subtítulo anterior o siguiente del mismo idioma (da la vuelta).
+    fn step_subtitle(&mut self, step: i32, toast: bool) {
+        let preferred = self.settings.borrow().subtitle_language.clone();
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let Some(language) = shown_language(session, preferred.as_deref()) else {
+            return;
+        };
+        let indices: Vec<usize> = session
+            .sub_options
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| o.language == language.as_str())
+            .map(|(i, _)| i)
+            .collect();
+        let position = current_subtitle(session).and_then(|c| indices.iter().position(|i| *i == c));
+        let next = match position {
+            Some(p) => (p as i32 + step).rem_euclid(indices.len() as i32) as usize,
+            None => 0,
+        };
+        if let Some(index) = indices.get(next).copied() {
+            self.choose_subtitle(index, toast);
+        }
+    }
+
+    /// Pasa al idioma anterior o siguiente y elige su primer subtítulo.
+    fn step_sub_language(&mut self, step: i32) {
+        let preferred = self.settings.borrow().subtitle_language.clone();
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let count = session.sub_languages.len() as i32;
+        if count == 0 {
+            return;
+        }
+        let shown = shown_language(session, preferred.as_deref());
+        let position = shown.and_then(|l| session.sub_languages.iter().position(|n| *n == l));
+        let next = match position {
+            Some(p) => (p as i32 + step).rem_euclid(count) as usize,
+            None => 0,
+        };
+        let language = session.sub_languages[next].clone();
+        self.choose_sub_language(&language);
+    }
+
+    /// Elige el primer subtítulo de un idioma (si no es ya el idioma activo).
+    fn choose_sub_language(&mut self, language: &str) {
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let current = current_subtitle(session).map(|i| session.sub_options[i].language.clone());
+        if current.as_deref() == Some(language) {
+            return;
+        }
+        if let Some(index) = session
+            .sub_options
+            .iter()
+            .position(|o| o.language == language)
+        {
+            self.choose_subtitle(index, false);
+        }
+    }
+
+    /// Prende (con el idioma que se muestra) o apaga los subtítulos.
+    fn toggle_subtitles(&mut self, toast: bool) {
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        if current_subtitle(session).is_some() {
+            session.sub_loading = None;
+            let _ = self.player.select_subtitle(None);
+            self.remember_subtitle_language(SUBTITLES_OFF);
+            self.force_tracks_refresh();
+            if toast {
+                self.toast_subtitle();
+            }
+        } else {
+            self.step_subtitle(0, toast);
+        }
+    }
+
+    /// Aviso en pantalla con el subtítulo elegido (para los atajos de teclado).
+    fn toast_subtitle(&mut self) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        let state = app.global::<PlayerState>();
+        let text = if state.get_subs_off() {
+            "Subtítulos desactivados".to_string()
+        } else {
+            format!(
+                "Subtítulos: {} · {} ({})",
+                state.get_sub_language(),
+                state.get_sub_variant(),
+                state.get_sub_variant_position()
+            )
+        };
+        state.set_toast(text.into());
+        session.toast_ticks = 10;
+    }
+
+    /// Vuelve tamaño, altura y retraso de los subtítulos a los valores normales.
+    fn reset_subtitle_style(&mut self) {
+        {
+            let mut settings = self.settings.borrow_mut();
+            settings.subtitle_scale = 1.0;
+            settings.subtitle_position = 100;
+            let _ = settings.save();
+        }
+        let _ = self.player.set_subtitle_scale(1.0);
+        let _ = self.player.set_subtitle_position(100);
+        if let Some(app) = self.app.upgrade() {
+            let state = app.global::<PlayerState>();
+            state.set_sub_scale(1.0);
+            state.set_sub_pos(100);
+        }
+        if let Some(session) = self.session.as_mut() {
+            session.sub_delay = 0.0;
+            let _ = self.player.set_subtitle_delay(0.0);
+            if let Some(app) = self.app.upgrade() {
+                let state = app.global::<PlayerState>();
+                state.set_sub_delay(0.0);
+                state.set_sub_delay_label(delay_label(0.0).as_str().into());
+            }
+        }
+    }
+
     fn add_addon_subtitle(&mut self, url: &str, label: &SharedString, language: &str) {
         let Some(session) = self.session.as_mut() else {
             return;
@@ -939,6 +1135,69 @@ fn track_label(track: &rustream_player::Track, n: usize) -> String {
 
 /// Las opciones de subtítulos: pistas del archivo y subtítulos de los addons (uno cargado en
 /// mpv aparece una sola vez, con su pista).
+/// Cuánto se espera a que se descargue un subtítulo de un addon.
+const SUB_LOADING_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// El subtítulo que muestra el menú: el que se está descargando o, si no, el activo.
+fn current_subtitle(session: &Session) -> Option<usize> {
+    if let Some((url, _)) = &session.sub_loading {
+        if let Some(i) = session
+            .sub_options
+            .iter()
+            .position(|o| o.url == url.as_str())
+        {
+            return Some(i);
+        }
+    }
+    session.sub_options.iter().position(|o| o.selected)
+}
+
+/// El idioma que muestra el menú: el del subtítulo actual o, con los subtítulos apagados, el
+/// último elegido, el preferido (si este video los tiene) o el primero.
+fn shown_language(session: &Session, preferred: Option<&str>) -> Option<String> {
+    if let Some(i) = current_subtitle(session) {
+        return Some(session.sub_options[i].language.to_string());
+    }
+    let find = |name: &str| session.sub_languages.iter().find(|l| *l == name);
+    session
+        .last_sub_language
+        .as_deref()
+        .and_then(find)
+        .or_else(|| preferred.and_then(find))
+        .or_else(|| session.sub_languages.first())
+        .cloned()
+}
+
+/// Pasa al menú el idioma y el subtítulo que se muestran ("Subtítulo 3", "3 / 19").
+fn show_subtitle_choice(state: &PlayerState, session: &Session, preferred: Option<&str>) {
+    let current = current_subtitle(session);
+    let language = shown_language(session, preferred).unwrap_or_default();
+    let same: Vec<usize> = session
+        .sub_options
+        .iter()
+        .enumerate()
+        .filter(|(_, o)| o.language == language.as_str())
+        .map(|(i, _)| i)
+        .collect();
+    state.set_subs_off(current.is_none());
+    state.set_sub_loading(session.sub_loading.is_some());
+    state.set_sub_language(language.as_str().into());
+    state.set_sub_language_count(same.len() as i32);
+    match current.and_then(|c| session.sub_options.get(c).map(|o| (c, o))) {
+        Some((index, option)) => {
+            let position = same.iter().position(|i| *i == index).map_or(0, |p| p + 1);
+            state.set_sub_variant(option.label.clone());
+            state.set_sub_variant_detail(option.detail.clone());
+            state.set_sub_variant_position(format!("{position} / {}", same.len()).into());
+        }
+        None => {
+            state.set_sub_variant("Desactivados".into());
+            state.set_sub_variant_detail(SharedString::new());
+            state.set_sub_variant_position(SharedString::new());
+        }
+    }
+}
+
 fn subtitle_options(tracks: &[rustream_player::Track], addon_subs: &[AddonSub]) -> Vec<SubOption> {
     let mut options = vec![];
     let subs = tracks.iter().filter(|t| t.kind == TrackKind::Subtitle);

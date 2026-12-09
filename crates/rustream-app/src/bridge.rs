@@ -81,6 +81,8 @@ pub(crate) struct Bridge {
     play_context: Option<PlayContext>,
     /// Calidad elegida en el filtro (`None` = todas).
     selected_quality: Option<String>,
+    /// Orden de las fuentes: 0 recomendado, 1 más semillas, 2 menor tamaño, 3 mayor tamaño.
+    stream_sort: i32,
     addons_key: String,
 
     /// Filtro de la biblioteca: 0 = todo, 1 = películas, 2 = series.
@@ -126,6 +128,7 @@ pub fn start(app: &AppWindow, runtime: CoreRuntime, rx: Receiver<CoreEvent>, cac
             play_context: None,
             streams_key: String::new(),
             selected_quality: None,
+            stream_sort: 0,
             addons_key: String::new(),
             library_filter: 0,
             library_key: String::new(),
@@ -173,6 +176,16 @@ pub fn start(app: &AppWindow, runtime: CoreRuntime, rx: Receiver<CoreEvent>, cac
         with(|b| {
             b.library_filter = filter;
             b.library_key.clear();
+        });
+        schedule_refresh();
+    });
+    app.on_select_sort(|index| {
+        with(|b| {
+            b.stream_sort = index;
+            b.streams_key.clear();
+            if let Some(app) = b.app() {
+                app.set_stream_sort(index);
+            }
         });
         schedule_refresh();
     });
@@ -856,9 +869,18 @@ impl Bridge {
             let episodes: Vec<Episode> = videos
                 .iter()
                 .filter(|v| v.series_info.as_ref().map(|s| s.season) == Some(season))
-                .map(episode)
+                .map(|video| {
+                    let mut episode = episode(video);
+                    if let Some(image) = self.image_opt(video.thumbnail.as_ref(), Kind::Thumbnail) {
+                        episode.thumbnail = image;
+                        episode.has_thumbnail = true;
+                    }
+                    episode
+                })
                 .collect();
-            let key = format!("{id}|{season}|{}", episodes.len());
+            // Las miniaturas llegan de a poco: la clave cuenta las que ya están.
+            let thumbnails = episodes.iter().filter(|e| e.has_thumbnail).count();
+            let key = format!("{id}|{season}|{}|{thumbnails}", episodes.len());
             if key != self.episodes_key {
                 self.episodes_key = key;
                 app.set_selected_season(self.selected_season as i32);
@@ -917,17 +939,23 @@ impl Bridge {
                 push_group(&mut groups, "Tráiler", trailers);
             }
         }
-        // Dentro de cada addon: calidad, después las instantáneas (debrid), los seeders y el
-        // tamaño.
+        // Dentro de cada addon. Recomendado: calidad, después las instantáneas (debrid), los
+        // seeders y el tamaño. Las que no dicen su tamaño van al final al ordenar por tamaño.
+        let sort = self.stream_sort;
         for (_, streams) in &mut groups {
-            streams.sort_by_key(|s| {
-                (
-                    quality_of(s),
-                    !s.instant,
-                    std::cmp::Reverse(s.seeders),
-                    std::cmp::Reverse(s.size_mb),
-                )
-            });
+            match sort {
+                1 => streams.sort_by_key(|s| (std::cmp::Reverse(s.seeders), quality_of(s))),
+                2 => streams.sort_by_key(|s| (s.size_mb == 0, s.size_mb, quality_of(s))),
+                3 => streams.sort_by_key(|s| (std::cmp::Reverse(s.size_mb), quality_of(s))),
+                _ => streams.sort_by_key(|s| {
+                    (
+                        quality_of(s),
+                        !s.instant,
+                        std::cmp::Reverse(s.seeders),
+                        std::cmp::Reverse(s.size_mb),
+                    )
+                }),
+            }
         }
 
         // Filtro por calidad: "Todas" más las calidades que aparecen.
@@ -975,7 +1003,7 @@ impl Bridge {
         };
         app.set_streams_status(status.into());
         let key = format!(
-            "{}|{selected_quality}|{}",
+            "{}|{selected_quality}|{sort}|{}",
             stream_video.unwrap_or_default(),
             visible
                 .iter()
@@ -1232,6 +1260,7 @@ fn episode(video: &Video) -> Episode {
             .map(|d| d.format("%d/%m/%Y").to_string())
             .unwrap_or_default()
             .into(),
+        ..Default::default()
     }
 }
 
@@ -1301,15 +1330,16 @@ fn stream_source(addon: &str, stream: &Stream) -> StreamSource {
         q => q.label().to_string(),
     };
 
-    // Detalle: tamaño, seeders y origen. Si no se entendió nada, la descripción tal cual.
-    let mut parts: Vec<String> = vec![];
-    parts.extend(details.size.clone());
-    if let Some(seeders) = details.seeders {
-        parts.push(format!("{seeders} seeds"));
-    }
-    parts.extend(details.origin.as_deref().map(clean_text));
+    // Tamaño, seeders y origen van en columnas; si no se entendió nada, la descripción tal cual
+    // en `info`.
+    let origin = details
+        .origin
+        .as_deref()
+        .map(clean_text)
+        .unwrap_or_default();
+    let understood = details.size.is_some() || details.seeders.is_some() || !origin.is_empty();
     let title = clean_text(&details.title);
-    let mut info = if parts.is_empty() {
+    let mut info = if !understood {
         description
             .lines()
             .map(clean_text)
@@ -1317,7 +1347,7 @@ fn stream_source(addon: &str, stream: &Stream) -> StreamSource {
             .collect::<Vec<_>>()
             .join(" · ")
     } else {
-        parts.join(" · ")
+        String::new()
     };
 
     let (url, playable) = match &stream.source {
@@ -1352,8 +1382,22 @@ fn stream_source(addon: &str, stream: &Stream) -> StreamSource {
             title.into()
         },
         info: info.into(),
+        size: details
+            .size
+            .clone()
+            .unwrap_or_default()
+            .replace('.', ",")
+            .into(),
+        origin: origin.into(),
+        has_seeders: details.seeders.is_some(),
         languages: details.languages.join(", ").into(),
-        tags: details.tags.join(" · ").into(),
+        tags: ModelRc::new(VecModel::from(
+            details
+                .tags
+                .iter()
+                .map(SharedString::from)
+                .collect::<Vec<_>>(),
+        )),
         instant: details.instant,
         seeders: details.seeders.map_or(0, |s| s.min(i32::MAX as u32) as i32),
         size_mb: (details.size_bytes / (1024 * 1024)).min(i32::MAX as u64) as i32,
@@ -1431,9 +1475,10 @@ mod tests {
         let row = stream_source("Torrentio", &stream);
         assert_eq!(row.quality, "4K");
         assert_eq!(row.title, "Movie.2024");
-        assert_eq!(row.tags, "HDR");
-        assert_eq!(row.info, "10 seeds");
+        assert_eq!(row.tags.row_data(0).as_deref(), Some("HDR"));
+        assert_eq!(row.info, "");
         assert_eq!(row.seeders, 10);
+        assert!(row.has_seeders);
         assert!(row.playable);
 
         let torrent: Stream = serde_json_like(

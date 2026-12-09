@@ -19,6 +19,8 @@ const MAX_DOWNLOADS: usize = 8;
 pub enum Kind {
     Poster,
     Background,
+    /// Miniatura de un episodio.
+    Thumbnail,
 }
 
 impl Kind {
@@ -27,6 +29,7 @@ impl Kind {
             // El doble del tamaño de la tarjeta, para pantallas Retina.
             Kind::Poster => (308, 462),
             Kind::Background => (1600, 900),
+            Kind::Thumbnail => (320, 180),
         }
     }
 }
