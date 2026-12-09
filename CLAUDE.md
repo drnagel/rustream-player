@@ -24,21 +24,27 @@ Idioma de trabajo con el usuario: español.
 ## Estado actual (2026-12-09)
 
 - **Versión publicada: 0.1.2** (release "Latest" en GitHub, con `.dmg` para macOS arm64, instalador y zip portable para Windows y AppImage para Linux). También están publicadas 0.1.0 y 0.1.1.
-- **En desarrollo: 0.2.0** (el `Cargo.toml` todavía dice 0.1.2): "Acerca de", subtítulos que suben con los controles y con color y fondo, actualizaciones desde la app, enviar a Chromecast, `.dmg` para Intel, notas de instalación, acciones con Node 24 y firma de Windows con SignPath (preparada, sin activar).
+- **0.2.0 terminada en `main`, sin publicar** (el `Cargo.toml` todavía dice 0.1.2): "Acerca de", subtítulos que suben con los controles y con color y fondo, actualizaciones desde la app, enviar a Chromecast, `.dmg` para Intel, notas de instalación, acciones con Node 24 y firma de Windows con SignPath (preparada, sin activar). La CI pasó en macOS, Windows y Linux con estos cambios.
 - **Fases** (detalle en `PLAN.md`): 0, 2, 3, 4 y 5 completas; 1 funciona en macOS (falta confirmar en Windows); 6 (pulido y releases) y 7 (pulido visual) en curso; 8 (RustreamTV) en pausa.
 - **Cómo se trabaja:** el usuario prueba la app, manda capturas con lo que quiere cambiar y se pule de a una cosa. Se prueba en la app real (control de pantalla, perfil de prueba con `RUSTREAM_DATA_DIR`) antes de dar algo por hecho. Commit y push solo cuando el usuario lo pide; publicar un release también.
 - **Cómo sacar una versión:** subir `version` en el `Cargo.toml` raíz, commit, `git tag -a vX.Y.Z` y `git push origin vX.Y.Z`. El workflow arma los paquetes y deja el release en borrador; se publica con `gh release edit vX.Y.Z --draft=false --latest`. Si un job de macOS se cancela por falta de máquinas en GitHub, `gh run rerun <id> --failed`. Hasta 0.1.2 el `.dmg` pedía macOS 26; desde 0.2.0 se arma en macOS 15.
 
-## Próximos pasos
+## Próximos pasos (para arrancar 0.3.0)
 
-En orden aproximado de prioridad (nada de esto está pedido todavía; preguntar antes de arrancar):
+Nada de esto está pedido todavía: al empezar una conversación nueva, mostrarle al usuario esta lista y que elija (así se trabajó la 0.2.0).
 
-1. **Probar en Windows y Linux reales** (el usuario consigue a alguien con Windows y prueba Linux en una VM): instalador, zip portable, AppImage, actualización desde la app y Chromecast (en Windows, el firewall pregunta al abrir el puerto de la red local).
-2. **Probar Chromecast con un equipo real** (solo se probó con un receptor simulado) y Torrentio sin debrid de punta a punta con contenido libre. Debrid no le interesa al usuario por ahora.
-3. **SignPath:** el usuario tiene que pedir el alta (`packaging/windows/SIGNING.md`) y cargar la variable y el secreto en GitHub.
-4. **Sacar 0.2.0** cuando el usuario lo pida.
-5. **Descartado por ahora:** firma y notarización de Apple (cuesta 99 USD por año).
-6. **RustreamTV (Fase 8), en pausa:** el equipo (Onn Full HD con Google TV, 1,5 GB de RAM, 8 GB) ya está comprado y llega en estos días. Caché de torrents de 4 a 5 GB que borre lo más viejo y se vacíe al salir. Enfoque propuesto: Kotlin + Compose for TV, ExoPlayer y el núcleo en Rust por JNI. Plan completo en `PLAN.md`.
+**Antes de 0.3.0:**
+1. **Publicar 0.2.0** cuando el usuario lo pida: `version = "0.2.0"` en el `Cargo.toml` raíz, commit, tag `v0.2.0` (ver "Cómo sacar una versión"). Es el primer release con `.dmg` para Intel, notas de instalación y actualizaciones desde la app: revisar que el release en borrador tenga los cinco archivos y las notas antes de publicarlo. Las copias 0.1.x no tienen el aviso de actualización: hay que bajar 0.2.0 a mano una vez.
+2. **Resultados de las pruebas del usuario:** Windows (lo prueba un conocido: instalador, zip portable, video dentro de la ventana, que cierra la Fase 1) y Linux en una VM (AppImage). Arreglar lo que aparezca.
+
+**Candidatos para 0.3.0:**
+3. **Chromecast:** probar con un equipo real (solo se probó con un receptor simulado); enviar también los subtítulos que vienen dentro del archivo (habría que extraerlos, por ejemplo con mpv o ffmpeg); enviar archivos locales; avisar antes si el formato probablemente no anda (HEVC, DTS, MKV en modelos viejos).
+4. **Abrir un torrent o magnet pegándolo** (en la búsqueda o con `rustream://`), para probar torrents sin un addon. Hoy solo se puede con `RUSTREAM_VIDEO={server}/infoHash/archivo` o con el addon Public Domain Movies.
+5. **SignPath:** cuando el usuario tenga el alta (`packaging/windows/SIGNING.md`), cargar la variable y el secreto y probar la firma en un release.
+6. **Detalles vistos en 0.2.0:** con `RUSTREAM_VIDEO` (sin sesión del core) el menú CC dice "No hay subtítulos" aunque mpv cargó un `.srt` al lado del video; un clic en el fondo de "Transmitiendo a…" pausa o reanuda el Chromecast; `hdiutil create` avisa que está obsoleto (pasar a `diskutil image create` en `bundle.py`).
+7. **RustreamTV (Fase 8), en pausa:** el equipo (Onn Full HD con Google TV, 1,5 GB de RAM, 8 GB) ya está comprado y llega en estos días. Caché de torrents de 4 a 5 GB que borre lo más viejo y se vacíe al salir (y al abrir). Enfoque propuesto: Kotlin + Compose for TV, ExoPlayer y el núcleo en Rust por JNI. Plan completo en `PLAN.md`. No arrancar sin que el usuario lo pida.
+
+**Descartado por ahora:** firma y notarización de Apple (99 USD por año; el usuario no quiere pagarlo) y probar debrid (no le interesa por ahora).
 
 ## Repositorio y estructura
 
