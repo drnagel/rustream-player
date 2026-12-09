@@ -6,7 +6,7 @@ Idioma de trabajo con el usuario: español.
 
 ## Decisiones tomadas
 
-- **Nombre:** Rustream Player (marca "Rustream"). Si más adelante hay versión para TV: "RustreamTV". No usar el nombre ni el logo de Stremio.
+- **Nombre:** Rustream Player (marca "Rustream"). Si más adelante hay versión para TV: "RustreamTV" (plan en `PLAN.md`, Fase 8, pendiente hasta tener los datos del equipo). No usar el nombre ni el logo de Stremio.
 - **Plataformas:** macOS primero; Windows y Linux desde la misma base de código. Releases con GitHub Actions (matriz macOS/Windows/Linux).
 - **Núcleo:** fork de `stremio-core` (MIT, Rust). Quitar:
   - telemetría (`src/analytics.rs`)

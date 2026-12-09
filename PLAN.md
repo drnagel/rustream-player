@@ -104,6 +104,36 @@ El servidor de torrents corre **dentro del mismo proceso** que la app (en un hil
 
 **Estimación total hasta el MVP:** unas 8 a 12 semanas de trabajo, según la dedicación.
 
+### Fase 8: RustreamTV (Android TV / Google TV) ⏸️ pendiente, no arrancada
+
+Versión para tele, manejada con el control remoto. Equipo de referencia (2026-12-09): **Onn Full HD Streaming Stick (3ª generación), con Google TV**. Procesador de 4 núcleos Cortex-A35 con GPU Mali-G31 MP2 (lo que suele corresponder a un Amlogic S805X2), 1,5 GB de RAM, 8 GB de almacenamiento, salida Full HD (1080p), Wi-Fi de 2,4 y 5 GHz, Bluetooth, control remoto por voz y Chromecast integrado. La publicación dice "versión del sistema: 10"; a confirmar en el equipo (estos sticks suelen venir con Android TV 12). Confirmar también qué decodifica por hardware (HEVC, 10 bits, AV1). Apuntar a Android 7 (API 24) o más nuevo. La caja dice "US Compatible Only": afecta a funciones regionales de Google TV, no a instalar un APK a mano.
+
+**Qué se reutiliza (Rust, compila para Android):**
+- `stremio-core` y `rustream-env`: addons, catálogos, biblioteca, progreso, Seguir viendo y subtítulos de addons. Stremio usa el mismo núcleo en Android, así que funciona en esa plataforma.
+- `rustream-server` (librqbit): torrents por HTTP en `127.0.0.1`.
+- `streams.rs` (fuentes), ajustes, tabla de idiomas y lógica de subtítulos.
+
+**Qué es nuevo:**
+- Interfaz para tele, de lejos y con el control remoto: foco visible que se mueve con las flechas, botones grandes, sin hover ni mouse. Propuesta: Kotlin + Compose for TV, que trae la navegación con el control resuelta.
+- Reproductor: ExoPlayer/Media3, que usa el decodificador de hardware del equipo (mejor en sticks modestos). Alternativa: libmpv para Android, que da más formatos de subtítulos pero cuesta más integrarlo.
+- Puente entre Kotlin y Rust por JNI (con `uniffi` o a mano): el modelo del core manda el estado y la interfaz manda acciones, igual que hoy `bridge.rs`.
+- Opción a evaluar: Slint en Android, para no salir de Rust. Tiene menos rodaje en tele y habría que programar la navegación con flechas y la integración del video.
+
+**Restricciones del equipo (a confirmar):**
+- 1,5 GB de RAM: la app tiene que ser liviana (pocas imágenes en memoria, pósters chicos, sin animaciones pesadas).
+- Poca RAM y poco almacenamiento: la caché de torrents tiene que ser chica y borrarse sola (mientras se ve, ir descartando lo ya reproducido). Los archivos enormes y los 4K no tienen sentido en un equipo Full HD: filtrar o avisar.
+- Debrid y enlaces directos andan sin esas limitaciones.
+
+**Distribución:** APK instalado a mano (con la app Downloader o por `adb`). La Play Store queda para más adelante: las apps con torrents tienen más trabas en la revisión. Agregar el APK al release de GitHub (job de Android en `release.yml`).
+
+**Pasos propuestos:**
+1. Prueba mínima en el emulador de Android TV: el núcleo en Rust por JNI, listar un catálogo, abrir un título y reproducir una fuente directa con el control remoto.
+2. Probar en el stick real: rendimiento, memoria y decodificación.
+3. Pantallas: Inicio con filas, detalle con episodios y fuentes, búsqueda (teclado en pantalla o voz), biblioteca, addons y ajustes.
+4. Reproductor completo: subtítulos (con el menú de flechas, que se lleva bien con el control), audio, progreso y siguiente episodio.
+5. Torrents con caché limitada.
+6. Ícono y banner de Android TV, empaquetado y CI.
+
 ## Decisiones pendientes
 
 1. **GitHub:** ¿repositorio privado o público?
