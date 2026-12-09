@@ -17,11 +17,12 @@ use rustream_env::stremio_core::models::catalogs_with_extra::CatalogsWithExtra;
 use rustream_env::stremio_core::models::common::{Loadable, ResourceLoadable};
 use rustream_env::stremio_core::runtime::msg::{Action, ActionCtx};
 use rustream_env::stremio_core::runtime::RuntimeAction;
-use rustream_env::stremio_core::types::addon::{Descriptor, ResourceRequest};
+use rustream_env::stremio_core::types::addon::{Descriptor, ResourcePath, ResourceRequest};
 use rustream_env::stremio_core::types::library::LibraryItem;
 use rustream_env::stremio_core::types::resource::{
     MetaItemPreview, Stream, StreamSource as CoreSource, Video,
 };
+use rustream_env::stremio_core::types::streams::StreamsItemKey;
 use rustream_env::DesktopEnv;
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
 
@@ -143,6 +144,8 @@ pub fn start(app: &AppWindow, runtime: CoreRuntime, rx: Receiver<CoreEvent>, cac
     });
     app.on_select_episode(select_episode);
     app.on_toggle_library(toggle_library);
+    app.on_resume_title(resume_title);
+    app.on_dismiss_title(dismiss_title);
     app.on_open_discover(|| {
         let loaded = with(|b| {
             b.runtime
@@ -315,6 +318,79 @@ fn search(query: SharedString) {
         DesktopModelField::Search,
         0..BOARD_CATALOGS,
     ));
+}
+
+/// "Reproducir" en Seguir viendo: retoma el último video con la última fuente que se usó. Si
+/// no hay una fuente guardada, abre el detalle en ese episodio para elegir una.
+fn resume_title(title: Title) {
+    let found = with(|b| {
+        let model = b.runtime.model().ok()?;
+        let item = model.ctx.library.items.get(title.id.as_str())?;
+        let video_id = item
+            .state
+            .video_id
+            .clone()
+            .unwrap_or_else(|| item.id.clone());
+        let saved = model
+            .ctx
+            .streams
+            .items
+            .get(&StreamsItemKey {
+                meta_id: item.id.clone(),
+                video_id: video_id.clone(),
+            })
+            .cloned();
+        Some((item.r#type.clone(), video_id, saved))
+    })
+    .flatten();
+    if let Some(app) = with(|b| b.app.upgrade()).flatten() {
+        app.set_return_page(app.get_page());
+        app.set_page(1);
+    }
+    open_title(title.clone());
+    let Some((kind, video_id, saved)) = found else {
+        return;
+    };
+    if kind == "series" && video_id != title.id.as_str() {
+        select_episode(Episode {
+            id: video_id.as_str().into(),
+            ..Default::default()
+        });
+    }
+    if let Some(saved) = saved {
+        let item = PlayItem {
+            stream: saved.stream,
+            request: Some(ResourceRequest::new(
+                saved.stream_transport_url,
+                ResourcePath::without_extra("stream", &kind, &video_id),
+            )),
+        };
+        let context = PlayContext {
+            kind: kind.clone(),
+            meta_id: title.id.to_string(),
+            video_id,
+            meta_request: Some(ResourceRequest::new(
+                saved.meta_transport_url,
+                ResourcePath::without_extra("meta", &kind, title.id.as_str()),
+            )),
+        };
+        crate::playback::play_saved(item, context);
+    }
+}
+
+/// "Quitar" en Seguir viendo: vuelve el progreso a cero (como Stremio); el título sigue en la
+/// biblioteca si estaba.
+fn dismiss_title(title: Title) {
+    let id = title.id.to_string();
+    for action in [
+        ActionCtx::RewindLibraryItem(id.clone()),
+        ActionCtx::DismissNotificationItem(id),
+    ] {
+        dispatch(RuntimeAction {
+            field: None,
+            action: Action::Ctx(action),
+        });
+    }
 }
 
 fn select_episode(episode: Episode) {
@@ -669,6 +745,7 @@ impl Bridge {
                 CatalogRow {
                     title: title.into(),
                     items: ModelRc::new(VecModel::from(titles)),
+                    resumable: false,
                 },
             ));
         }
@@ -968,6 +1045,7 @@ impl Bridge {
             CatalogRow {
                 title: "Seguir viendo".into(),
                 items: ModelRc::new(VecModel::from(titles)),
+                resumable: true,
             },
         ))
     }

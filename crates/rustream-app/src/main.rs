@@ -1,12 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod addons;
-mod autoscroll;
 mod bridge;
+mod history;
 mod images;
 mod links;
 #[cfg(target_os = "macos")]
 mod macos;
+mod mouse;
 mod playback;
 mod settings;
 mod streams;
@@ -108,7 +109,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             None
         }
     };
-    let _autoscroll_timer = autoscroll::install(&app);
+    history::install(&app);
+    let _mouse_timer = mouse::install(&app);
     let _playback_timer = playback::init(&app, player.clone(), server, settings.clone());
     app.on_play_stream(|source| {
         if source.playable {

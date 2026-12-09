@@ -1,3 +1,6 @@
+//! Botones del mouse que Slint no maneja: atrás y adelante (los de los costados) navegan por el
+//! historial, y el del medio desplaza la página.
+//!
 //! Desplazamiento con el botón del medio: mientras se mantiene apretado, la página se mueve
 //! hacia donde se aleja el mouse, más rápido cuanto más lejos (como en los navegadores). Un clic
 //! corto con el botón del medio deja el modo prendido hasta el próximo clic.
@@ -15,7 +18,7 @@ use slint::winit_030::winit::window::CursorIcon;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 use slint::{ComponentHandle, LogicalPosition};
 
-use crate::AppWindow;
+use crate::{history, AppWindow};
 
 /// Distancia (en píxeles) que hay que alejarse antes de que empiece a moverse.
 const DEAD_ZONE: f32 = 10.0;
@@ -61,6 +64,23 @@ pub fn install(app: &AppWindow) -> slint::Timer {
                 if pressed && state.origin.is_some() && state.pressed_at.is_none() {
                     state.origin = None;
                     set_cursor(window, None);
+                    return EventResult::PreventDefault;
+                }
+                if matches!(button, MouseButton::Back | MouseButton::Forward) {
+                    if pressed {
+                        let back = *button == MouseButton::Back;
+                        let weak = weak.clone();
+                        // Fuera de este evento: navegar abre pantallas y toca el estado de Slint.
+                        slint::Timer::single_shot(Duration::ZERO, move || {
+                            if let Some(app) = weak.upgrade() {
+                                if back {
+                                    history::back(&app);
+                                } else {
+                                    history::forward(&app);
+                                }
+                            }
+                        });
+                    }
                     return EventResult::PreventDefault;
                 }
                 if *button != MouseButton::Middle {

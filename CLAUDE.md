@@ -57,7 +57,9 @@ Idioma de trabajo con el usuario: español.
 - Descubrir: modelo `discover` (`CatalogWithFilters<MetaItemPreview>`); cada chip guarda el `ResourceRequest` que se manda con `load_discover`. Solo tipos `movie` y `series`.
 - Addons por defecto: `rustream-env/src/model.rs` quita WatchHub, YouTube y Archivos locales (una vez por perfil, clave `rustream_addons_cleanup`).
 - Detalle de una serie: la lista de episodios y las fuentes del episodio se muestran en el mismo lugar, una por vez (`show-sources`, que Rust pone en `true` al elegir un episodio y en `false` al abrir otro título).
-- Botón del medio (`autoscroll.rs`): Slint no lo maneja, así que se miran los eventos de winit (`on_winit_window_event`, feature `unstable-winit-030`) y se mandan eventos de rueda en el punto donde se apretó. Mantenerlo apretado desplaza; un clic corto deja el modo prendido hasta el próximo clic.
+- Seguir viendo: las tarjetas (`resumable` en `CatalogRow`) tienen ✕, ▶ y menú ⋮. "Reproducir" (`resume_title` en `bridge.rs`) usa la última fuente guardada en `ctx.streams` (`StreamsItemKey`) y, si no hay, abre el detalle en ese episodio; "Quitar" manda `RewindLibraryItem` y `DismissNotificationItem`, como Stremio.
+- Botones atrás / adelante del mouse: `history.rs` guarda las pantallas (la interfaz avisa con `changed page`); el reproductor no entra en el historial y "atrás" lo cierra.
+- Botón del medio (`mouse.rs`): Slint no lo maneja, así que se miran los eventos de winit (`on_winit_window_event`, feature `unstable-winit-030`) y se mandan eventos de rueda en el punto donde se apretó. Mantenerlo apretado desplaza; un clic corto deja el modo prendido hasta el próximo clic.
 - Colores (`ui/theme.slint`): fondos con un toque azulado y acento verde azulado como el ícono; los botones principales usan el degradado `accent-fill` con texto blanco.
 - Grillas en Slint: la cantidad de columnas sale de un ancho que pasa la pantalla (`available-width`); usar el ancho del propio layout da un bucle de bindings.
 

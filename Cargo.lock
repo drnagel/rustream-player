@@ -5644,7 +5644,7 @@ dependencies = [
 
 [[package]]
 name = "rustream-app"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "dirs",
  "futures",
@@ -5664,7 +5664,7 @@ dependencies = [
 
 [[package]]
 name = "rustream-env"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "futures",
@@ -5679,7 +5679,7 @@ dependencies = [
 
 [[package]]
 name = "rustream-player"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "glow",
  "libmpv2",
@@ -5688,7 +5688,7 @@ dependencies = [
 
 [[package]]
 name = "rustream-server"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "axum",

@@ -26,6 +26,8 @@ export struct Title {
 export struct CatalogRow {
     title: string,
     items: [Title],
+    // "Seguir viendo": las tarjetas tienen botones para reproducir y quitar.
+    resumable: bool,
 }
 
 /// Una fuente para reproducir, devuelta por un addon.

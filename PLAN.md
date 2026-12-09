@@ -97,6 +97,7 @@ El servidor de torrents corre **dentro del mismo proceso** que la app (en un hil
 - **Navegación y colores (2026-12-09):** en una serie, al elegir un episodio las fuentes reemplazan a la lista (con flecha para volver); desplazamiento con el botón del medio (apretado o clic corto); Escape primero sale de pantalla completa; paleta nueva con el verde azulado y azul del ícono.
 - **Convivir con Stremio (2026-12-09):** el servidor de torrents pasa al puerto 11570; con el 11470 Stremio no podía arrancar su servidor si Rustream estaba abierto.
 - **Nombres bajo los pósters (2026-12-09):** las filas y grillas muestran el título debajo de cada póster (`PosterCard`); el encabezado del detalle usa el póster solo (`PosterArt`).
+- **Seguir viendo y botones del mouse (2026-12-09):** las tarjetas de Seguir viendo tienen ✕ (quitar), ▶ (retomar con la última fuente) y un menú ⋮ con Reproducir, Detalles y Quitar. Los botones laterales del mouse van atrás y adelante entre pantallas.
 - Ideas pendientes: subir los subtítulos cuando aparecen los controles; color y fondo de los subtítulos.
 
 **Estimación total hasta el MVP:** unas 8 a 12 semanas de trabajo, según la dedicación.

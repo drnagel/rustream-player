@@ -313,6 +313,11 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Reproduce una fuente guardada (por ejemplo, la última de un título de Seguir viendo).
+pub(crate) fn play_saved(item: PlayItem, context: PlayContext) {
+    start(item, context);
+}
+
 fn start(item: PlayItem, context: PlayContext) {
     let server = with(|p| p.server.as_ref().map(|s| s.url().to_string())).flatten();
     let url = stream_url(&item.stream, server.as_deref());

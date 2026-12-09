@@ -79,6 +79,8 @@ export component HomePage inherits Flickable {
     in property <[CatalogRow]> rows;
     in property <string> status;
     callback open(Title);
+    callback resume(Title);
+    callback dismiss(Title);
     VerticalLayout {
         padding: 28px;
         padding-top: 8px;
@@ -92,6 +94,8 @@ export component HomePage inherits Flickable {
         for row in root.rows: CatalogRowView {
             data: row;
             open(t) => { root.open(t); }
+            resume(t) => { root.resume(t); }
+            dismiss(t) => { root.dismiss(t); }
         }
     }
 }
