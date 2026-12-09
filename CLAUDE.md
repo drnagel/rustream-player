@@ -23,22 +23,22 @@ Idioma de trabajo con el usuario: español.
 
 ## Estado actual (2026-12-09)
 
-- **Versión publicada: 0.1.2** (release "Latest" en GitHub, con `.dmg` para macOS arm64, instalador y zip portable para Windows y AppImage para Linux). También están publicadas 0.1.0 y 0.1.1. El código en `main` coincide con 0.1.2; no hay cambios sin commit.
+- **Versión publicada: 0.1.2** (release "Latest" en GitHub, con `.dmg` para macOS arm64, instalador y zip portable para Windows y AppImage para Linux). También están publicadas 0.1.0 y 0.1.1.
+- **En desarrollo: 0.2.0** (el `Cargo.toml` todavía dice 0.1.2): "Acerca de", subtítulos que suben con los controles y con color y fondo, actualizaciones desde la app, enviar a Chromecast, `.dmg` para Intel, notas de instalación, acciones con Node 24 y firma de Windows con SignPath (preparada, sin activar).
 - **Fases** (detalle en `PLAN.md`): 0, 2, 3, 4 y 5 completas; 1 funciona en macOS (falta confirmar en Windows); 6 (pulido y releases) y 7 (pulido visual) en curso; 8 (RustreamTV) en pausa.
 - **Cómo se trabaja:** el usuario prueba la app, manda capturas con lo que quiere cambiar y se pule de a una cosa. Se prueba en la app real (control de pantalla, perfil de prueba con `RUSTREAM_DATA_DIR`) antes de dar algo por hecho. Commit y push solo cuando el usuario lo pide; publicar un release también.
-- **Cómo sacar una versión:** subir `version` en el `Cargo.toml` raíz, commit, `git tag -a vX.Y.Z` y `git push origin vX.Y.Z`. El workflow arma los paquetes y deja el release en borrador; se publica con `gh release edit vX.Y.Z --draft=false --latest`. Si un job de macOS se cancela por falta de máquinas en GitHub, `gh run rerun <id> --failed`. El `.dmg` de GitHub pide macOS 26 o más nuevo.
+- **Cómo sacar una versión:** subir `version` en el `Cargo.toml` raíz, commit, `git tag -a vX.Y.Z` y `git push origin vX.Y.Z`. El workflow arma los paquetes y deja el release en borrador; se publica con `gh release edit vX.Y.Z --draft=false --latest`. Si un job de macOS se cancela por falta de máquinas en GitHub, `gh run rerun <id> --failed`. Hasta 0.1.2 el `.dmg` pedía macOS 26; desde 0.2.0 se arma en macOS 15.
 
 ## Próximos pasos
 
 En orden aproximado de prioridad (nada de esto está pedido todavía; preguntar antes de arrancar):
 
-1. **Probar en Windows y Linux reales:** el instalador, el zip portable y la AppImage; con eso queda confirmada también la Fase 1 en Windows.
-2. **Probar debrid con una cuenta real** (Real-Debrid con Comet o Torrentio) y Torrentio sin debrid de punta a punta con contenido libre.
-3. **Pantalla "Acerca de":** versión, atribución de Slint (la licencia la exige) y avisos de licencias (librqbit Apache-2.0, libmpv, stremio-core).
-4. **Subtítulos:** subirlos cuando aparecen los controles; color y fondo configurables.
-5. **Releases:** notas de "Cómo instalar" en cada release (en macOS, clic derecho > Abrir la primera vez); pasar las acciones de GitHub a versiones con Node 24.
-6. **Más adelante:** firma de desarrollador y notarización en macOS, firma en Windows (por ejemplo SignPath), `.dmg` para Mac Intel, actualización automática.
-7. **RustreamTV (Fase 8), en pausa:** un amigo compró el equipo de referencia (Onn Full HD con Google TV, 1,5 GB de RAM, 8 GB). Enfoque propuesto: Kotlin + Compose for TV, ExoPlayer y el núcleo en Rust por JNI; caché de torrents chica que se borre sola. Plan completo en `PLAN.md`.
+1. **Probar en Windows y Linux reales** (el usuario consigue a alguien con Windows y prueba Linux en una VM): instalador, zip portable, AppImage, actualización desde la app y Chromecast (en Windows, el firewall pregunta al abrir el puerto de la red local).
+2. **Probar Chromecast con un equipo real** (solo se probó con un receptor simulado) y Torrentio sin debrid de punta a punta con contenido libre. Debrid no le interesa al usuario por ahora.
+3. **SignPath:** el usuario tiene que pedir el alta (`packaging/windows/SIGNING.md`) y cargar la variable y el secreto en GitHub.
+4. **Sacar 0.2.0** cuando el usuario lo pida.
+5. **Descartado por ahora:** firma y notarización de Apple (cuesta 99 USD por año).
+6. **RustreamTV (Fase 8), en pausa:** el equipo (Onn Full HD con Google TV, 1,5 GB de RAM, 8 GB) ya está comprado y llega en estos días. Caché de torrents de 4 a 5 GB que borre lo más viejo y se vacíe al salir. Enfoque propuesto: Kotlin + Compose for TV, ExoPlayer y el núcleo en Rust por JNI. Plan completo en `PLAN.md`.
 
 ## Repositorio y estructura
 
@@ -60,7 +60,10 @@ En orden aproximado de prioridad (nada de esto está pedido todavía; preguntar 
 - Para probar subtítulos y torrents con contenido libre: *Night of the Living Dead* (`movie/tt0063350`, addon Public Domain Movies), que tiene subtítulos en OpenSubtitles.
 - Pruebas del reproductor sin debrid: un addon local servido con `python3 -m http.server` que devuelve una URL directa (por ejemplo el tráiler de Sintel), instalado con `RUSTREAM_INSTALL` en un `RUSTREAM_DATA_DIR` de prueba, más `RUSTREAM_OPEN`, `RUSTREAM_AUTOPLAY` y `RUSTREAM_QUIT_AFTER`.
 - Enlace con libmpv: `crates/rustream-player/build.rs` (`MPV_LIB_DIR`, o Homebrew en macOS). En Windows la CI usa el paquete LGPL de zhongfly/mpv-winbuild y genera `mpv.lib` con `dumpbin` + `lib`.
-- Depuración: `RUSTREAM_VIDEO`, `RUSTREAM_PAGE=2` (o `7` para Descubrir), `RUSTREAM_MPV_LOG=v`, `RUSTREAM_OPEN=series/tt0903747[/tt0903747:1:1]`, `RUSTREAM_SEARCH=matrix`, `RUSTREAM_INSTALL=url`, `RUSTREAM_DATA_DIR=carpeta` (perfil de prueba, para no tocar el del usuario), `RUSTREAM_AUTOPLAY=1`, `RUSTREAM_QUIT_AFTER=segundos`, `RUSTREAM_LOG_FETCH=1`, `RUSTREAM_LOG_CORE=1`.
+- Estilo de subtítulos: color y fondo en `rustream-settings.json` (`SUB_COLORS`, `SUB_BACKGROUNDS` en `settings.rs`), aplicados con `Player::set_subtitle_style` (usa los nombres viejos de las opciones de mpv, `sub-border-*` y `sub-shadow-*`, que siguen como alias y existen en el mpv 0.37 de Ubuntu). Mientras se ven los controles, `update_sub_lift` sube `sub-pos` lo que ocupa la barra (unos 110 px); la interfaz avisa con `controls-changed`.
+- Chromecast: `cast.rs` es un cliente Cast v2 propio (TLS con rustls/aws-lc, protobuf mínimo escrito a mano, JSON) más la búsqueda con `mdns-sd`; `playback_cast.rs` lo conecta con el reproductor (mientras se transmite, mpv queda en pausa y los controles van al Chromecast). Los torrents se sirven al Chromecast con `Server::lan_url` (puerto aparte en la IP de la red local, clave al azar, CORS abierto, se cierra al dejar de transmitir); los subtítulos de addons se convierten a WebVTT y se publican con `Server::lan_subtitle`. En macOS hace falta `NSLocalNetworkUsageDescription` y `NSBonjourServices` en el `Info.plist` (ya en `bundle.py`): si una versión sin esas claves busca en la red, macOS la bloquea sin preguntar y lo recuerda por bundle id. Para probar sin Chromecast: un receptor simulado en Python (TLS en el 8009) anunciado con `dns-sd -R "X" _googlecast._tcp local 8009 fn=X`, y `cargo test -p rustream-app finds_devices -- --ignored --nocapture` para ver qué encuentra la búsqueda.
+- Actualizaciones (`updates.rs`): ver Fase 6 en `PLAN.md`. Para probar: `RUSTREAM_UPDATE_URL` (un JSON con el formato de la API de releases de GitHub), `RUSTREAM_UPDATE_DELAY=segundos`, `RUSTREAM_NO_UPDATES=1`. El instalador de Windows acepta `/relaunch=1` para volver a abrir la app después de instalar en silencio.
+- Depuración: `RUSTREAM_VIDEO` (acepta `{server}/infoHash/archivo` para un torrent por el servidor local), `RUSTREAM_PAGE=2` (o `7` para Descubrir), `RUSTREAM_MPV_LOG=v`, `RUSTREAM_OPEN=series/tt0903747[/tt0903747:1:1]`, `RUSTREAM_SEARCH=matrix`, `RUSTREAM_INSTALL=url`, `RUSTREAM_DATA_DIR=carpeta` (perfil de prueba, para no tocar el del usuario), `RUSTREAM_AUTOPLAY=1`, `RUSTREAM_QUIT_AFTER=segundos`, `RUSTREAM_LOG_FETCH=1`, `RUSTREAM_LOG_CORE=1`.
 
 ## Core e interfaz (rustream-env, rustream-app)
 
@@ -89,6 +92,8 @@ En orden aproximado de prioridad (nada de esto está pedido todavía; preguntar 
 - Windows: Inno Setup (`packaging/windows/rustream.iss`); el ícono del `.exe` lo agrega `build.rs` con `winresource`. Linux: AppImage con linuxdeploy. Ícono en `packaging/icons` (verde azulado a azul, se regenera con `make_icon.py`); no usar naranja/rojo con ▶ (parece YouTube).
 - El release se dispara con un tag `v*` y queda en borrador.
 - Los clics en segundo plano (accesibilidad) no le llegan a Slint: para probar la interfaz hace falta control de pantalla o variables de entorno.
+- Para probar un `.app` mientras el usuario tiene abierto el suyo: armarlo con `bundle.py --binary target/debug/rustream-player --no-dmg --out <scratchpad>`, cambiarle el `CFBundleIdentifier` (por ejemplo `….test`) y volver a firmarlo, así el control de pantalla no confunde las dos ventanas.
+- Releases: `.dmg` de Apple Silicon y de Intel armados en `macos-15` / `macos-15-intel` (sirven desde macOS 15); notas de instalación en `packaging/RELEASE_NOTES.md`; firma de Windows con SignPath (opcional, `packaging/windows/SIGNING.md`).
 - La fuente de Slint no tiene emojis: los textos de los addons pasan por `clean_text` (bridge.rs).
 - La interfaz está separada en `ui/` (`theme`, `widgets`, `types`, `cards`, `sidebar`, `pages`, `player`, `app`). En un componente que hereda de un layout no usar nombres de propiedad como `row` o `col` (ya existen).
 

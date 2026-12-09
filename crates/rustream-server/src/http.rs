@@ -103,7 +103,7 @@ async fn stream_named(
     stream(state, Path((hash, file)), query, headers).await
 }
 
-async fn stream(
+pub(crate) async fn stream(
     AxumState(state): AxumState<Shared>,
     Path((hash, file)): Path<(String, String)>,
     RawQuery(query): RawQuery,

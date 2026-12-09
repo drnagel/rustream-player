@@ -268,7 +268,7 @@ fn move_addon(url: &str, delta: i32) {
     set_status("", false);
 }
 
-fn open_in_browser(url: &str) -> std::io::Result<()> {
+pub(crate) fn open_in_browser(url: &str) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     let mut command = std::process::Command::new("open");
     #[cfg(target_os = "windows")]

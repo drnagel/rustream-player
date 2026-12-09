@@ -41,6 +41,10 @@ export global PlayerState {
     in property <string> sub-delay-label: "0 s";
     in property <float> sub-scale: 1;
     in property <int> sub-pos: 100;
+    /// Nombres del color y del fondo de los subtítulos, y si son los de siempre.
+    in property <string> sub-color: "Blanco";
+    in property <string> sub-background: "Contorno";
+    in property <bool> sub-style-default: true;
     callback start();
     callback stop();
     callback toggle-play();
@@ -68,6 +72,22 @@ export global PlayerState {
     callback reset-sub-delay();
     callback change-sub-scale(float);
     callback change-sub-pos(int);
+    callback step-sub-color(int);
+    callback step-sub-background(int);
+    /// Aparecieron o se ocultaron los controles (los subtítulos se suben para no quedar tapados).
+    callback controls-changed(bool);
+    // Chromecast
+    in property <bool> casting;
+    in property <string> cast-device;
+    /// "Conectando…", "Cargando el video…" o el error; vacío mientras se reproduce.
+    in property <string> cast-message;
+    in property <bool> cast-failed;
+    in property <[TrackItem]> cast-devices;
+    in property <bool> cast-searching;
+    /// Se abrió el menú de Chromecast: buscar dispositivos en la red.
+    callback open-cast-menu();
+    callback cast-to(int);
+    callback stop-cast();
     callback next();
 }
 
@@ -358,6 +378,20 @@ component SubtitlesPanel inherits Rectangle {
             minus => { PlayerState.change-sub-pos(5); }
             plus => { PlayerState.change-sub-pos(-5); }
         }
+        SettingRow {
+            label: "Color";
+            value: PlayerState.sub-color;
+            arrows: true;
+            minus => { PlayerState.step-sub-color(-1); }
+            plus => { PlayerState.step-sub-color(1); }
+        }
+        SettingRow {
+            label: "Fondo";
+            value: PlayerState.sub-background;
+            arrows: true;
+            minus => { PlayerState.step-sub-background(-1); }
+            plus => { PlayerState.step-sub-background(1); }
+        }
         HorizontalLayout {
             spacing: 10px;
             Text {
@@ -368,7 +402,7 @@ component SubtitlesPanel inherits Rectangle {
                 horizontal-stretch: 1;
                 overflow: elide;
             }
-            if Math.abs(PlayerState.sub-delay) > 0.001 || Math.abs(PlayerState.sub-scale - 1) > 0.001 || PlayerState.sub-pos != 100: Text {
+            if Math.abs(PlayerState.sub-delay) > 0.001 || Math.abs(PlayerState.sub-scale - 1) > 0.001 || PlayerState.sub-pos != 100 || !PlayerState.sub-style-default: Text {
                 text: "Restablecer";
                 color: Theme.accent;
                 font-size: 13px;
@@ -386,9 +420,10 @@ component SubtitlesPanel inherits Rectangle {
 export component PlayerPage inherits Rectangle {
     in property <Title> item;
     callback back();
-    // 0 = ninguno, 1 = subtítulos, 2 = audio, 3 = velocidad
+    // 0 = ninguno, 1 = subtítulos, 2 = audio, 3 = velocidad, 4 = Chromecast
     property <int> menu: 0;
-    property <bool> show-controls: hover.has-hover || !PlayerState.playing || root.menu != 0 || PlayerState.ended || PlayerState.error != "";
+    property <bool> show-controls: hover.has-hover || !PlayerState.playing || root.menu != 0 || PlayerState.ended || PlayerState.error != "" || PlayerState.casting;
+    changed show-controls => { PlayerState.controls-changed(self.show-controls); }
     // Fondo transparente: el video de mpv se dibuja debajo de la interfaz.
     background: transparent;
 
@@ -492,7 +527,54 @@ export component PlayerPage inherits Rectangle {
             double-clicked => { PlayerState.toggle-fullscreen(); }
         }
     }
-    init => { keys.focus(); }
+    init => {
+        keys.focus();
+        PlayerState.controls-changed(self.show-controls);
+    }
+
+    // Transmitiendo a un Chromecast: el video de la computadora queda en pausa detrás.
+    if PlayerState.casting: Rectangle {
+        background: #05070bf2;
+        VerticalLayout {
+            alignment: center;
+            spacing: 14px;
+            HorizontalLayout {
+                alignment: center;
+                Icon {
+                    d: Icons.cast;
+                    size: 64px;
+                    tint: Theme.accent;
+                }
+            }
+            Text {
+                text: "Transmitiendo a " + PlayerState.cast-device;
+                color: white;
+                font-size: 22px;
+                font-weight: 700;
+                horizontal-alignment: center;
+            }
+            HorizontalLayout {
+                alignment: center;
+                Text {
+                    text: PlayerState.cast-message != "" ? PlayerState.cast-message : root.item.name;
+                    color: PlayerState.cast-failed ? #ff8a80 : #ffffffa0;
+                    font-size: 14px;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                    width: 560px;
+                }
+            }
+            HorizontalLayout {
+                alignment: center;
+                padding-top: 6px;
+                PillButton {
+                    label: "Dejar de transmitir";
+                    primary: false;
+                    clicked => { PlayerState.stop-cast(); }
+                }
+            }
+        }
+    }
 
     // Aviso breve
     if PlayerState.toast != "": Rectangle {
@@ -608,6 +690,49 @@ export component PlayerPage inherits Rectangle {
                         clicked => { PlayerState.select-audio(t.id); }
                     }
                 }
+                if root.menu == 4: VerticalLayout {
+                    MenuTitle { text: "ENVIAR A UN CHROMECAST"; }
+                    for d in PlayerState.cast-devices: MenuItem {
+                        label: d.label;
+                        selected: d.selected;
+                        clicked => {
+                            PlayerState.cast-to(d.id);
+                            root.menu = 0;
+                        }
+                    }
+                    if PlayerState.cast-searching: HorizontalLayout {
+                        padding-left: 10px;
+                        Text {
+                            text: "Buscando en la red…";
+                            color: #ffffff80;
+                            font-size: 13px;
+                            height: 34px;
+                            vertical-alignment: center;
+                        }
+                    }
+                    if !PlayerState.cast-searching && PlayerState.cast-devices.length == 0: HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        padding-bottom: 4px;
+                        Text {
+                            text: "No se encontró ningún Chromecast. Tiene que estar prendido y en la misma red Wi-Fi.";
+                            color: #ffffff80;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                    }
+                    if !PlayerState.cast-searching: MenuItem {
+                        label: "Buscar de nuevo";
+                        clicked => { PlayerState.open-cast-menu(); }
+                    }
+                    if PlayerState.casting: MenuItem {
+                        label: "Dejar de transmitir";
+                        clicked => {
+                            PlayerState.stop-cast();
+                            root.menu = 0;
+                        }
+                    }
+                }
                 if root.menu == 3: VerticalLayout {
                     MenuTitle { text: "VELOCIDAD"; }
                     for v in [0.5, 0.75, 1, 1.25, 1.5, 2]: MenuItem {
@@ -717,6 +842,15 @@ export component PlayerPage inherits Rectangle {
                     }
                 }
                 IconButton { icon: Icons.audio; clicked => { root.menu = root.menu == 2 ? 0 : 2; } }
+                IconButton {
+                    icon: Icons.cast;
+                    clicked => {
+                        if (root.menu != 4) {
+                            PlayerState.open-cast-menu();
+                        }
+                        root.menu = root.menu == 4 ? 0 : 4;
+                    }
+                }
                 IconButton { icon: Icons.settings; clicked => { root.menu = root.menu == 3 ? 0 : 3; } }
                 IconButton { icon: Icons.fullscreen; clicked => { PlayerState.toggle-fullscreen(); } }
             }

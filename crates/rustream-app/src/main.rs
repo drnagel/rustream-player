@@ -2,6 +2,7 @@
 
 mod addons;
 mod bridge;
+mod cast;
 mod history;
 mod images;
 mod links;
@@ -11,6 +12,7 @@ mod mouse;
 mod playback;
 mod settings;
 mod streams;
+mod updates;
 
 use rustream_env::DesktopEnv;
 use rustream_player::Player;
@@ -112,6 +114,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     history::install(&app);
     let _mouse_timer = mouse::install(&app);
     let _playback_timer = playback::init(&app, player.clone(), server, settings.clone());
+    // Busca una versión nueva un rato después de abrir (no retrasa el inicio).
+    let _update_timer = updates::install(&app, settings.clone());
+    app.on_open_url(|url| {
+        let _ = addons::open_in_browser(&url);
+    });
     app.on_play_stream(|source| {
         if source.playable {
             playback::play(source.index);
@@ -180,7 +187,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let page: i32 = page.parse().unwrap_or(0);
         app.set_page(page);
         if page == 2 {
-            state.invoke_start();
+            // mpv necesita el contexto de OpenGL, que existe recién cuando se dibuja la ventana.
+            let weak = app.as_weak();
+            slint::Timer::single_shot(std::time::Duration::from_millis(800), move || {
+                if let Some(app) = weak.upgrade() {
+                    app.global::<PlayerState>().invoke_start();
+                }
+            });
         } else if page == 7 {
             app.set_nav(1);
             app.invoke_open_discover();

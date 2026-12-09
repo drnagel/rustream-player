@@ -108,6 +108,21 @@ def bundle_libraries(executable, frameworks):
     return copied
 
 
+def min_macos(files):
+    """La versión de macOS más nueva que pide alguno de los binarios (minos de LC_BUILD_VERSION).
+
+    Las bibliotecas de Homebrew se compilan para la versión del sistema donde se instalan, así que
+    el .dmg sirve desde esa versión en adelante; el Info.plist lo declara para que macOS avise
+    en vez de cerrar la app al abrirla."""
+    best = (11, 0)
+    for path in files:
+        out = run("otool", "-l", str(path), capture=True)
+        for found in re.findall(
+            r"(?:minos|LC_VERSION_MIN_MACOSX\n\s+cmdsize \d+\n\s+version) (\d+)\.(\d+)", out):
+            best = max(best, (int(found[0]), int(found[1])))
+    return f"{best[0]}.{best[1]}"
+
+
 def make_icns(resources):
     with tempfile.TemporaryDirectory() as tmp:
         iconset = Path(tmp) / "AppIcon.iconset"
@@ -122,7 +137,7 @@ def make_icns(resources):
         run("iconutil", "-c", "icns", str(iconset), "-o", str(resources / "AppIcon.icns"))
 
 
-def info_plist(version):
+def info_plist(version, minimum):
     return {
         "CFBundleName": APP_NAME,
         "CFBundleDisplayName": APP_NAME,
@@ -133,10 +148,14 @@ def info_plist(version):
         "CFBundleShortVersionString": version,
         "CFBundleVersion": version,
         "CFBundleInfoDictionaryVersion": "6.0",
-        "LSMinimumSystemVersion": "11.0",
+        "LSMinimumSystemVersion": minimum,
         "LSApplicationCategoryType": "public.app-category.entertainment",
         "NSHighResolutionCapable": True,
         "NSHumanReadableCopyright": "Rustream Player — licencia MIT",
+        # Chromecast: macOS pide permiso de "Red local" para buscar dispositivos y conectarse.
+        "NSLocalNetworkUsageDescription":
+            "Rustream busca Chromecast en tu red para enviarles lo que estás viendo.",
+        "NSBonjourServices": ["_googlecast._tcp"],
         "CFBundleURLTypes": [
             {"CFBundleURLName": "Rustream addon", "CFBundleURLSchemes": ["rustream"]},
             {"CFBundleURLName": "Stremio addon", "CFBundleURLSchemes": ["stremio"],
@@ -173,8 +192,10 @@ def main():
     print(f"Bibliotecas copiadas: {len(copied)}")
 
     ver = version()
+    minimum = min_macos([executable, *frameworks.iterdir()])
+    print(f"macOS mínimo: {minimum}")
     with open(contents / "Info.plist", "wb") as f:
-        plistlib.dump(info_plist(ver), f)
+        plistlib.dump(info_plist(ver, minimum), f)
     (contents / "PkgInfo").write_text("APPL????")
     make_icns(resources)
     for name in ("LICENSE", "packaging/THIRD-PARTY-NOTICES.md"):

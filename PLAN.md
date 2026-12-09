@@ -89,7 +89,13 @@ El servidor de torrents corre **dentro del mismo proceso** que la app (en un hil
   - Addons por defecto: se quitan WatchHub (legacy), YouTube (canales de `v3-channels.strem.io`, la interfaz no muestra canales) y Archivos locales (`127.0.0.1:11470/local-addon`, que respondía el servidor de Stremio). En los perfiles ya guardados se quitan una sola vez (clave `rustream_addons_cleanup`); después se pueden volver a instalar a mano.
   - Pantalla Descubrir con `CatalogWithFilters` del core: tipo (películas o series), catálogo, género y "Cargar más".
   - Workflow de release probado en GitHub (2026-12-09, a mano, sin release): genera el `.dmg` (43 MB, firma local válida), el instalador de Windows (41 MB), el zip portable (55 MB) y la AppImage (105 MB).
-- Pendiente: probar el instalador de Windows y la AppImage en una PC real; pasar las acciones de GitHub a versiones con Node 24 (avisos de obsolescencia); firma de desarrollador y notarización en macOS (hoy hay que abrir con clic derecho > Abrir); versión para Mac Intel (el `.dmg` es solo arm64); actualización automática.
+- **Tercera tanda, para 0.2.0 (2026-12-09):**
+  - Acciones de GitHub con Node 24 (`checkout@v7`, `upload-artifact@v7`, `download-artifact@v8`, `action-gh-release@v3`; `ilammy/msvc-dev-cmd` todavía declara Node 20 y se fuerza con `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24`).
+  - `.dmg` para Mac Intel (`macos-15-intel`) además del de Apple Silicon. Los dos se arman en macOS 15, así sirven desde Sequoia (antes pedían macOS 26); `bundle.py` calcula el `LSMinimumSystemVersion` con las bibliotecas copiadas.
+  - Notas de "Cómo instalar" en cada release (`packaging/RELEASE_NOTES.md`, con `{{VERSION}}`), antes de las notas automáticas.
+  - Firma de Windows con SignPath Foundation (gratis para código abierto): los pasos ya están en `release.yml` y se activan con la variable `SIGNPATH_ORGANIZATION_ID` y el secreto `SIGNPATH_API_TOKEN`. Falta pedir el alta (guía en `packaging/windows/SIGNING.md`).
+  - Actualizaciones (`updates.rs`): 15 s después de abrir, busca en GitHub el último release (se puede apagar). Si hay uno nuevo, aviso arriba con "Actualizar": baja el paquete, verifica el SHA-256 y en macOS reemplaza el `.app`, en Windows (instalado) ejecuta el instalador en silencio y en Linux reemplaza la AppImage; después vuelve a abrir la app. La versión portable y las demás abren la página del release. Probado en macOS con un release falso local.
+- Pendiente: probar el instalador de Windows y la AppImage en una PC real; pedir el alta en SignPath; firma de desarrollador y notarización en macOS (descartada por ahora: cuesta 99 USD por año).
 
 ### Fase 7: Pulido visual y funcional (en curso)
 - **Fuentes del detalle (2026-12-09):** cada fila muestra la calidad grande, el archivo, etiquetas (HDR, Dolby Vision, HEVC, REMUX, BluRay, WEB, CAM), tamaño, seeders, origen e idiomas (de las banderas), y "Instantáneo" si está en la caché de un servicio debrid. Dentro de cada addon se ordenan por calidad, instantáneas, seeders y tamaño.
@@ -100,13 +106,17 @@ El servidor de torrents corre **dentro del mismo proceso** que la app (en un hil
 - **Seguir viendo y botones del mouse (2026-12-09):** las tarjetas de Seguir viendo tienen ✕ (quitar), ▶ (retomar con la última fuente) y un menú ⋮ con Reproducir, Detalles y Quitar. Los botones laterales del mouse van atrás y adelante entre pantallas.
 - **Fuentes y episodios más legibles (2026-12-09):** las fuentes van en columnas alineadas (calidad con color, archivo, etiquetas, idiomas, tamaño, semillas con color según cantidad, origen) y se pueden ordenar por semillas o tamaño. Los episodios muestran miniatura, nombre más grande y el resumen en dos líneas.
 - **Menú de subtítulos compacto (2026-12-09):** sin listas para recorrer: interruptor, idioma y subtítulo con flechas ("Subtítulo 3 · 3 / 19"), aviso "Cargando…" mientras baja, "Restablecer" para tamaño, altura y retraso, y atajos `j` / `v`.
-- Ideas pendientes: subir los subtítulos cuando aparecen los controles; color y fondo de los subtítulos.
+- **Para 0.2.0 (2026-12-09):**
+  - Pantalla "Acerca de" (desde Ajustes): versión, actualizaciones, atribución de Slint con el widget `AboutSlint` (lo pide su licencia) y licencias de terceros con enlaces.
+  - Subtítulos: suben solos mientras se ven los controles (para que la barra no los tape) y tienen color (blanco, amarillo, celeste, verde, gris) y fondo (contorno, sombra, caja translúcida, caja negra), que se recuerdan. Valen para los subtítulos de texto; los ASS conservan su estilo.
+  - Enviar a Chromecast (`cast.rs`, `playback_cast.rs`): botón en el reproductor que busca dispositivos en la red (mDNS) y manda lo que se está viendo al receptor estándar de Google. Los torrents se comparten en la red local mientras se transmite (`rustream-server/src/lan.rs`, con una clave al azar en la URL); los enlaces directos van tal cual. Play, pausa, saltos y volumen manejan el Chromecast; al dejar de transmitir sigue en la computadora desde ese punto. El subtítulo de un addon se envía convertido a WebVTT. Probado con un receptor simulado; falta con un Chromecast real.
+- Pendiente de Chromecast: probar con un equipo real; enviar subtítulos que vienen dentro del archivo; no hay transcodificación, así que HEVC, MKV o audio DTS pueden no andar según el modelo.
 
 **Estimación total hasta el MVP:** unas 8 a 12 semanas de trabajo, según la dedicación.
 
 ### Fase 8: RustreamTV (Android TV / Google TV) ⏸️ pendiente, no arrancada
 
-**Estado (2026-12-09):** en pausa. Un amigo del usuario compró el equipo de referencia; se va a probar con él más adelante. No arrancar sin que el usuario lo pida.
+**Estado (2026-12-09):** en pausa. El equipo de referencia (Onn de 1,5 GB de RAM y 8 GB) ya está comprado y llega en estos días. No arrancar sin que el usuario lo pida.
 
 Versión para tele, manejada con el control remoto. Equipo de referencia (2026-12-09): **Onn Full HD Streaming Stick (3ª generación), con Google TV**. Procesador de 4 núcleos Cortex-A35 con GPU Mali-G31 MP2 (lo que suele corresponder a un Amlogic S805X2), 1,5 GB de RAM, 8 GB de almacenamiento, salida Full HD (1080p), Wi-Fi de 2,4 y 5 GHz, Bluetooth, control remoto por voz y Chromecast integrado. La publicación dice "versión del sistema: 10"; a confirmar en el equipo (estos sticks suelen venir con Android TV 12). Confirmar también qué decodifica por hardware (HEVC, 10 bits, AV1). Apuntar a Android 7 (API 24) o más nuevo. La caja dice "US Compatible Only": afecta a funciones regionales de Google TV, no a instalar un APK a mano.
 
@@ -123,7 +133,7 @@ Versión para tele, manejada con el control remoto. Equipo de referencia (2026-1
 
 **Restricciones del equipo (a confirmar):**
 - 1,5 GB de RAM: la app tiene que ser liviana (pocas imágenes en memoria, pósters chicos, sin animaciones pesadas).
-- Poca RAM y poco almacenamiento: la caché de torrents tiene que ser chica y borrarse sola (mientras se ve, ir descartando lo ya reproducido). Los archivos enormes y los 4K no tienen sentido en un equipo Full HD: filtrar o avisar.
+- Poca RAM y poco almacenamiento. **Caché de torrents (pedido del usuario, 2026-12-09):** de 4 a 5 GB (configurable dentro de ese rango según el espacio libre real, sin pasar el 60 % de lo disponible), que mientras se ve vaya borrando lo más viejo para poder seguir (lo que ya se reprodujo del mismo archivo y los torrents anteriores), y que se vacíe al salir. En Android "al salir" no es confiable (el sistema mata la app), así que se vacía también al abrir y cuando la app pasa a segundo plano por un rato. Los archivos enormes y los 4K no tienen sentido en un equipo Full HD: filtrar o avisar.
 - Debrid y enlaces directos andan sin esas limitaciones.
 
 **Distribución:** APK instalado a mano (con la app Downloader o por `adb`). La Play Store queda para más adelante: las apps con torrents tienen más trabas en la revisión. Agregar el APK al release de GitHub (job de Android en `release.yml`).

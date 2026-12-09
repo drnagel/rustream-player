@@ -12,13 +12,15 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # ilammy/msvc-dev-cmd todavía declara Node 20: se fuerza Node 24 para todas las acciones.
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
   fmt:
     name: Formato
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
@@ -38,7 +40,7 @@ jobs:
             os: ubuntu-latest
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Dependencias de sistema (Linux)
         if: runner.os == 'Linux'

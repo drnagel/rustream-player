@@ -62,3 +62,11 @@ Root: HKA; Subkey: "Software\Classes\rustream\shell\open\command"; ValueType: st
 
 [Run]
 Filename: "{app}\rustream-player.exe"; Description: "{cm:LaunchProgram,Rustream Player}"; Flags: nowait postinstall skipifsilent
+; Actualización desde la app: instala en silencio con /relaunch=1 y vuelve a abrir Rustream.
+Filename: "{app}\rustream-player.exe"; Flags: nowait; Check: Relaunch
+
+[Code]
+function Relaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:relaunch|0}') = '1';
+end;

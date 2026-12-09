@@ -13,6 +13,44 @@ pub const SUBTITLES_OFF: &str = "off";
 /// Tiempos de cierre de torrents inactivos que se ofrecen en Ajustes, en minutos.
 pub const IDLE_MINUTES: [u64; 4] = [1, 3, 10, 30];
 
+impl Settings {
+    /// Color de mpv ("#RRGGBB") y nombre del color de subtítulos elegido.
+    pub fn sub_color(&self) -> (&'static str, &'static str) {
+        let (_, name, hex) = SUB_COLORS
+            .iter()
+            .find(|(key, ..)| *key == self.subtitle_color)
+            .unwrap_or(&SUB_COLORS[0]);
+        (hex, name)
+    }
+
+    /// Fondo de los subtítulos elegido y su nombre.
+    pub fn sub_background(&self) -> (rustream_player::SubtitleBackground, &'static str) {
+        use rustream_player::SubtitleBackground as B;
+        let index = SUB_BACKGROUNDS
+            .iter()
+            .position(|(key, _)| *key == self.subtitle_background)
+            .unwrap_or(0);
+        let background = [B::Outline, B::Shadow, B::Box, B::Solid][index];
+        (background, SUB_BACKGROUNDS[index].1)
+    }
+}
+
+/// Colores de los subtítulos que se ofrecen: (clave guardada, nombre, color de mpv).
+pub const SUB_COLORS: [(&str, &str, &str); 5] = [
+    ("white", "Blanco", "#FFFFFF"),
+    ("yellow", "Amarillo", "#FFE14D"),
+    ("cyan", "Celeste", "#7FD8FF"),
+    ("green", "Verde", "#8CF08C"),
+    ("gray", "Gris", "#C8C8C8"),
+];
+/// Fondos de los subtítulos que se ofrecen: (clave guardada, nombre).
+pub const SUB_BACKGROUNDS: [(&str, &str); 4] = [
+    ("outline", "Contorno"),
+    ("shadow", "Sombra"),
+    ("box", "Caja translúcida"),
+    ("solid", "Caja negra"),
+];
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     /// Rustream abre los enlaces `stremio://` (botones "Install" de los sitios de addons).
@@ -30,6 +68,12 @@ pub struct Settings {
     pub subtitle_scale: f64,
     /// Altura de los subtítulos (100 = abajo de todo, como `sub-pos` de mpv).
     pub subtitle_position: i64,
+    /// Color de los subtítulos (clave de [`SUB_COLORS`]).
+    pub subtitle_color: String,
+    /// Fondo de los subtítulos (clave de [`SUB_BACKGROUNDS`]).
+    pub subtitle_background: String,
+    /// Buscar una versión nueva en GitHub un rato después de abrir la app.
+    pub check_updates: bool,
     path: PathBuf,
 }
 
@@ -61,6 +105,17 @@ impl Settings {
                 .as_i64()
                 .filter(|v| (0..=150).contains(v))
                 .unwrap_or(100),
+            subtitle_color: value["subtitleColor"]
+                .as_str()
+                .filter(|v| SUB_COLORS.iter().any(|(key, ..)| key == v))
+                .unwrap_or(SUB_COLORS[0].0)
+                .to_string(),
+            subtitle_background: value["subtitleBackground"]
+                .as_str()
+                .filter(|v| SUB_BACKGROUNDS.iter().any(|(key, _)| key == v))
+                .unwrap_or(SUB_BACKGROUNDS[0].0)
+                .to_string(),
+            check_updates: value["checkUpdates"].as_bool().unwrap_or(true),
             path,
         }
     }
@@ -75,6 +130,9 @@ impl Settings {
             "subtitleLanguage": self.subtitle_language,
             "subtitleScale": self.subtitle_scale,
             "subtitlePosition": self.subtitle_position,
+            "subtitleColor": self.subtitle_color,
+            "subtitleBackground": self.subtitle_background,
+            "checkUpdates": self.check_updates,
         });
         let tmp = self.path.with_extension("tmp");
         std::fs::write(&tmp, serde_json::to_vec_pretty(&value)?)?;
@@ -99,6 +157,11 @@ mod tests {
         settings.subtitle_language = Some("Español".into());
         settings.subtitle_scale = 1.2;
         settings.subtitle_position = 90;
+        assert_eq!(settings.subtitle_color, "white");
+        assert!(settings.check_updates);
+        settings.subtitle_color = "yellow".into();
+        settings.subtitle_background = "box".into();
+        settings.check_updates = false;
         settings.previous_stremio_handler = Some("stremio.desktop".into());
         settings.save().unwrap();
         assert_eq!(Settings::load(&dir), settings);

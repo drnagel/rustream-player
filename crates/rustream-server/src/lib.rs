@@ -11,9 +11,13 @@
 //!
 //! Un torrent sin reproducciones abiertas se cierra después de `idle_timeout`, y
 //! la caché en disco se recorta (borrando lo más viejo) para no pasar `cache_limit`.
+//!
+//! Para enviar a un Chromecast, [`Server::lan_url`] abre mientras tanto un segundo puerto en la
+//! red local, con una clave al azar en las rutas (ver `lan.rs`).
 
 mod files;
 mod http;
+mod lan;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -108,6 +112,8 @@ pub struct TorrentStatus {
 pub struct Server {
     url: String,
     state: Arc<State>,
+    runtime: tokio::runtime::Handle,
+    lan: Mutex<Option<lan::Lan>>,
     shutdown: Option<tokio::sync::oneshot::Sender<()>>,
     finished: std::sync::mpsc::Receiver<()>,
     thread: Option<JoinHandle<()>>,
@@ -125,12 +131,48 @@ impl Server {
         Some(http::status(&handle, file))
     }
 
+    /// La URL para la red local (en la IP `ip`) de una URL de este servidor, por ejemplo
+    /// `http://127.0.0.1:11570/{hash}/{file}?tr=…` → `http://192.168.1.5:53211/{clave}/{hash}/{file}?tr=…`.
+    /// Abre el puerto de la red local si hace falta.
+    pub fn lan_url(&self, ip: Ipv4Addr, local_url: &str) -> anyhow::Result<String> {
+        let path = local_url
+            .strip_prefix(&self.url)
+            .context("la URL no es de este servidor")?;
+        Ok(format!("{}{path}", self.lan_base(ip)?))
+    }
+
+    /// Publica un subtítulo WebVTT en la red local y devuelve su URL.
+    pub fn lan_subtitle(&self, ip: Ipv4Addr, name: &str, vtt: Vec<u8>) -> anyhow::Result<String> {
+        let base = self.lan_base(ip)?;
+        let lan = self.lan.lock().unwrap();
+        let lan = lan.as_ref().context("la red local se cerró")?;
+        lan.subtitles.lock().unwrap().insert(name.to_string(), vtt);
+        Ok(format!("{base}sub/{name}"))
+    }
+
+    /// Cierra el puerto de la red local (al dejar de transmitir).
+    pub fn stop_lan(&self) {
+        self.lan.lock().unwrap().take();
+    }
+
+    fn lan_base(&self, ip: Ipv4Addr) -> anyhow::Result<String> {
+        let mut lan = self.lan.lock().unwrap();
+        if lan.as_ref().is_some_and(|l| l.ip != ip) {
+            lan.take();
+        }
+        if lan.is_none() {
+            *lan = Some(lan::open(&self.runtime, self.state.clone(), ip)?);
+        }
+        Ok(lan.as_ref().map(|l| l.base.clone()).unwrap_or_default())
+    }
+
     /// Detiene el servidor y espera (un rato) a que se cierre.
     pub fn stop(mut self) {
         self.shutdown_now();
     }
 
     fn shutdown_now(&mut self) {
+        self.lan.lock().unwrap().take();
         if let Some(tx) = self.shutdown.take() {
             let _ = tx.send(());
             if self.finished.recv_timeout(Duration::from_secs(3)).is_ok() {
@@ -160,7 +202,8 @@ pub fn start(config: Config) -> anyhow::Result<Server> {
     let url = format!("http://{addr}/");
 
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<anyhow::Result<Arc<State>>>();
+    type Ready = anyhow::Result<(Arc<State>, tokio::runtime::Handle)>;
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Ready>();
     let (finished_tx, finished_rx) = std::sync::mpsc::channel();
 
     let thread = std::thread::Builder::new()
@@ -186,18 +229,20 @@ pub fn start(config: Config) -> anyhow::Result<Server> {
                         return;
                     }
                 };
-                let _ = ready_tx.send(Ok(state.clone()));
+                let _ = ready_tx.send(Ok((state.clone(), tokio::runtime::Handle::current())));
                 run(state, listener, shutdown_rx).await;
             });
             let _ = finished_tx.send(());
         })?;
 
-    let state = ready_rx
+    let (state, runtime) = ready_rx
         .recv()
         .context("el servidor se cerró al arrancar")??;
     Ok(Server {
         url,
         state,
+        runtime,
+        lan: Mutex::new(None),
         shutdown: Some(shutdown_tx),
         finished: finished_rx,
         thread: Some(thread),

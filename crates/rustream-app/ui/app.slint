@@ -4,6 +4,7 @@ import { Theme, Icons, Icon } from "theme.slint";
 import { Title, CatalogRow, StreamSource, StreamGroup, Episode, AddonInfo, TrackItem, SubLanguage, SubOption } from "types.slint";
 import { AddonsPage } from "addons.slint";
 import { SettingsPage } from "settings.slint";
+import { AboutPage } from "about.slint";
 import { Sidebar } from "sidebar.slint";
 import { HomePage, SearchPage, DetailPage, LibraryPage, DiscoverPage } from "pages.slint";
 import { PlayerState, PlayerPage } from "player.slint";
@@ -154,6 +155,20 @@ export component AppWindow inherits Window {
     callback select-cache-size(int);
     callback select-idle-time(int);
 
+    // Actualizaciones y "Acerca de"
+    in property <int> update-state;
+    in property <string> update-message;
+    in property <string> update-version;
+    in property <bool> update-can-install;
+    in property <bool> update-banner;
+    in property <bool> check-updates;
+    callback check-for-updates();
+    callback install-update();
+    callback open-release-page();
+    callback dismiss-update();
+    callback set-check-updates(bool);
+    callback open-url(string);
+
     // Mientras se reproduce se oculta el resto de la interfaz: el video ocupa toda la ventana.
     Rectangle {
         visible: root.page != 2;
@@ -191,6 +206,61 @@ export component AppWindow inherits Window {
                         }
                     }
                     Rectangle { horizontal-stretch: 1; }
+                    // Aviso de versión nueva
+                    if root.update-banner: Rectangle {
+                        height: 40px;
+                        width: banner-row.preferred-width;
+                        border-radius: 20px;
+                        background: Theme.accent-soft;
+                        border-width: 1px;
+                        border-color: #3ad8c060;
+                        banner-row := HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 6px;
+                            spacing: 10px;
+                            Text {
+                                text: root.update-state == 3 || root.update-state == 5 ? root.update-message : "Rustream " + root.update-version + " disponible";
+                                color: root.update-state == 5 ? #ff6b6b : Theme.text;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+                            if root.update-state == 2: Rectangle {
+                                y: 6px;
+                                height: 28px;
+                                width: banner-btn.preferred-width + 24px;
+                                border-radius: 14px;
+                                background: banner-ta.has-hover ? Theme.accent-fill-hover : Theme.accent-fill;
+                                banner-btn := Text {
+                                    text: root.update-can-install ? "Actualizar" : "Ver";
+                                    color: white;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                }
+                                banner-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        if (root.update-can-install) {
+                                            root.install-update();
+                                        } else {
+                                            root.open-release-page();
+                                        }
+                                    }
+                                }
+                            }
+                            if root.update-state != 3: Rectangle {
+                                y: 6px;
+                                width: 28px;
+                                height: 28px;
+                                border-radius: 14px;
+                                background: close-ta.has-hover ? #ffffff1f : transparent;
+                                Icon { d: Icons.close; size: 14px; tint: Theme.muted; }
+                                close-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.dismiss-update(); }
+                                }
+                            }
+                        }
+                    }
                     Rectangle {
                         width: 40px;
                         height: 40px;
@@ -278,6 +348,21 @@ export component AppWindow inherits Window {
                         idle-time: root.idle-time;
                         select-cache-size(i) => { root.select-cache-size(i); }
                         select-idle-time(i) => { root.select-idle-time(i); }
+                        open-about => { root.page = 8; }
+                    }
+                    if root.page == 8: AboutPage {
+                        version: root.version;
+                        update-state: root.update-state;
+                        update-message: root.update-message;
+                        update-version: root.update-version;
+                        update-can-install: root.update-can-install;
+                        check-updates: root.check-updates;
+                        back => { root.page = 5; }
+                        open-url(u) => { root.open-url(u); }
+                        check-for-updates => { root.check-for-updates(); }
+                        install-update => { root.install-update(); }
+                        open-release-page => { root.open-release-page(); }
+                        set-check-updates(on) => { root.set-check-updates(on); }
                     }
                     if root.page == 1: DetailPage {
                         item: root.selected;

@@ -24,7 +24,10 @@ use rustream_server::Server;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
 
 use crate::bridge::{self, PlayContext, PlayItem};
-use crate::settings::{Settings, SUBTITLES_OFF};
+
+#[path = "playback_cast.rs"]
+mod cast_ui;
+use crate::settings::{Settings, SUBTITLES_OFF, SUB_BACKGROUNDS, SUB_COLORS};
 use crate::{AppWindow, Episode, PlayerState, SubLanguage, SubOption, TrackItem};
 
 const DEVICE: &str = "rustream";
@@ -43,6 +46,17 @@ struct Playback {
     session: Option<Session>,
     ticks: u64,
     settings: Rc<RefCell<Settings>>,
+    /// Cuánto se suben los subtítulos (en % de la altura) mientras se ven los controles.
+    sub_lift: i64,
+    /// Si los controles del reproductor están a la vista.
+    controls_visible: bool,
+    /// URL que se le pasó a mpv (para enviarla a un Chromecast).
+    current_url: Option<String>,
+    /// Transmisión a un Chromecast en curso.
+    cast: Option<cast_ui::CastState>,
+    /// Chromecast encontrados en la red y si se está buscando.
+    cast_devices: Vec<crate::cast::Device>,
+    cast_searching: bool,
 }
 
 /// Un subtítulo que ofrece un addon (por ejemplo, OpenSubtitles).
@@ -116,7 +130,6 @@ pub fn init(
     {
         let settings = settings.borrow();
         let _ = player.set_subtitle_scale(settings.subtitle_scale);
-        let _ = player.set_subtitle_position(settings.subtitle_position);
         state.set_sub_scale(settings.subtitle_scale as f32);
         state.set_sub_pos(settings.subtitle_position as i32);
     }
@@ -128,17 +141,33 @@ pub fn init(
             session: None,
             ticks: 0,
             settings,
+            sub_lift: 0,
+            controls_visible: false,
+            current_url: None,
+            cast: None,
+            cast_devices: Vec::new(),
+            cast_searching: false,
         })
+    });
+    with(|p| {
+        p.apply_sub_pos();
+        p.apply_sub_style();
     });
 
     state.on_stop(stop);
     state.on_toggle_play(|| {
         with(|p| {
+            if p.cast_toggle_play() {
+                return;
+            }
             let _ = p.player.toggle_pause();
         });
     });
     state.on_seek(|fraction| {
         with(|p| {
+            if p.cast_seek(None, Some(f64::from(fraction))) {
+                return;
+            }
             let status = p.player.status();
             if status.duration > 0.0 {
                 let time = f64::from(fraction) * status.duration;
@@ -149,6 +178,9 @@ pub fn init(
     });
     state.on_skip(|seconds| {
         with(|p| {
+            if p.cast_seek(Some(f64::from(seconds)), None) {
+                return;
+            }
             let status = p.player.status();
             let _ = p.player.seek_by(f64::from(seconds));
             if status.duration > 0.0 {
@@ -159,6 +191,11 @@ pub fn init(
     });
     state.on_set_volume(|volume| {
         with(|p| {
+            if let Some(cast) = &p.cast {
+                cast.session
+                    .send(crate::cast::Command::Volume(f64::from(volume)));
+                return;
+            }
             let _ = p.player.set_volume(f64::from(volume) * 100.0);
         });
     });
@@ -229,13 +266,43 @@ pub fn init(
                 let _ = settings.save();
                 settings.subtitle_position
             };
-            let _ = p.player.set_subtitle_position(position);
+            p.apply_sub_pos();
             if let Some(app) = p.app.upgrade() {
                 app.global::<PlayerState>().set_sub_pos(position as i32);
             }
         });
     });
+    state.on_step_sub_color(|step| {
+        with(|p| {
+            {
+                let mut settings = p.settings.borrow_mut();
+                let keys: Vec<&str> = SUB_COLORS.iter().map(|(key, ..)| *key).collect();
+                settings.subtitle_color = cycle(&keys, &settings.subtitle_color, step).to_string();
+                let _ = settings.save();
+            }
+            p.apply_sub_style();
+        });
+    });
+    state.on_step_sub_background(|step| {
+        with(|p| {
+            {
+                let mut settings = p.settings.borrow_mut();
+                let keys: Vec<&str> = SUB_BACKGROUNDS.iter().map(|(key, _)| *key).collect();
+                settings.subtitle_background =
+                    cycle(&keys, &settings.subtitle_background, step).to_string();
+                let _ = settings.save();
+            }
+            p.apply_sub_style();
+        });
+    });
+    state.on_controls_changed(|visible| {
+        with(|p| {
+            p.controls_visible = visible;
+            p.update_sub_lift();
+        });
+    });
     state.on_next(next);
+    cast_ui::connect(&state);
 
     let timer = slint::Timer::default();
     timer.start(
@@ -255,10 +322,18 @@ pub fn play(index: i32) {
     }
 }
 
-/// Reproduce una URL suelta (solo para pruebas: `RUSTREAM_PAGE=2`).
+/// Reproduce una URL suelta (solo para pruebas: `RUSTREAM_PAGE=2`). `{server}/` se reemplaza
+/// por la dirección del servidor de torrents (por ejemplo `{server}/{infoHash}/5`).
 pub fn play_url(url: &str) {
     with(|p| {
+        let server = p.server.as_ref().map(|s| s.url().to_string());
+        let url = &match server {
+            Some(server) => url.replace("{server}/", &server),
+            None => url.to_string(),
+        };
+        p.stop_cast();
         p.session = None;
+        p.current_url = Some(url.to_string());
         p.player.set_active(true);
         let error = p.player.load(url).err().map(|e| e.to_string());
         p.show(error);
@@ -405,6 +480,8 @@ fn start(item: PlayItem, context: PlayContext) {
             opened: false,
             failed: false,
         });
+        p.stop_cast();
+        p.current_url = Some(url.clone());
         p.player.set_active(true);
         p.apply_subtitle_language(true);
         let _ = p.player.set_subtitle_delay(0.0);
@@ -445,6 +522,8 @@ pub fn shutdown() {
 
 fn stop() {
     let had_session = with(|p| {
+        p.stop_cast();
+        p.current_url = None;
         let _ = p.player.stop();
         p.player.set_active(false);
         if let Some(app) = p.app.upgrade() {
@@ -548,10 +627,18 @@ impl Playback {
             return;
         }
         self.ticks += 1;
-        let status = self.player.status();
+        if self.ticks % 4 == 0 {
+            // Por si cambió el tamaño de la ventana con los controles a la vista.
+            self.update_sub_lift();
+        }
         let state = app.global::<PlayerState>();
         // También cambia con el botón verde de la ventana, así que se lee de la ventana.
         state.set_fullscreen(app.window().is_fullscreen());
+        if self.cast.is_some() {
+            self.cast_tick(&app);
+            return;
+        }
+        let status = self.player.status();
         state.set_playing(!status.paused);
         // Mientras mpv abre la URL (un torrent puede tardar en encontrar peers) también es "cargando".
         let opening = self.session.is_some() && status.duration <= 0.0 && !status.eof;
@@ -1061,16 +1148,69 @@ impl Playback {
         session.toast_ticks = 10;
     }
 
-    /// Vuelve tamaño, altura y retraso de los subtítulos a los valores normales.
+    /// Altura de los subtítulos: la elegida, más arriba mientras se ven los controles (si no,
+    /// la barra de abajo los tapa).
+    fn apply_sub_pos(&self) {
+        let position = self.settings.borrow().subtitle_position;
+        let _ = self
+            .player
+            .set_subtitle_position((position - self.sub_lift).max(0));
+    }
+
+    /// Recalcula cuánto subir los subtítulos según la altura de la ventana: la barra de
+    /// controles ocupa unos 110 px desde abajo.
+    fn update_sub_lift(&mut self) {
+        let lift = match self.app.upgrade() {
+            Some(app) if self.controls_visible => {
+                let window = app.window();
+                let height = window.size().height as f32 / window.scale_factor();
+                if height > 0.0 {
+                    (110.0 / height * 100.0).ceil() as i64
+                } else {
+                    0
+                }
+            }
+            _ => 0,
+        };
+        // Si el usuario ya los subió por encima de la barra, no hace falta moverlos.
+        let position = self.settings.borrow().subtitle_position;
+        let lift = lift.min((position - (100 - lift)).max(0));
+        if lift != self.sub_lift {
+            self.sub_lift = lift;
+            self.apply_sub_pos();
+        }
+    }
+
+    /// Color y fondo de los subtítulos, desde los ajustes.
+    fn apply_sub_style(&self) {
+        let settings = self.settings.borrow();
+        let (hex, color_name) = settings.sub_color();
+        let (background, background_name) = settings.sub_background();
+        let _ = self.player.set_subtitle_style(hex, background);
+        if let Some(app) = self.app.upgrade() {
+            let state = app.global::<PlayerState>();
+            state.set_sub_color(color_name.into());
+            state.set_sub_background(background_name.into());
+            state.set_sub_style_default(
+                settings.subtitle_color == SUB_COLORS[0].0
+                    && settings.subtitle_background == SUB_BACKGROUNDS[0].0,
+            );
+        }
+    }
+
+    /// Vuelve tamaño, altura, color, fondo y retraso de los subtítulos a los valores normales.
     fn reset_subtitle_style(&mut self) {
         {
             let mut settings = self.settings.borrow_mut();
             settings.subtitle_scale = 1.0;
             settings.subtitle_position = 100;
+            settings.subtitle_color = SUB_COLORS[0].0.to_string();
+            settings.subtitle_background = SUB_BACKGROUNDS[0].0.to_string();
             let _ = settings.save();
         }
         let _ = self.player.set_subtitle_scale(1.0);
-        let _ = self.player.set_subtitle_position(100);
+        self.apply_sub_pos();
+        self.apply_sub_style();
         if let Some(app) = self.app.upgrade() {
             let state = app.global::<PlayerState>();
             state.set_sub_scale(1.0);
@@ -1104,6 +1244,13 @@ impl Playback {
         }
         self.force_tracks_refresh();
     }
+}
+
+/// El elemento que está `step` lugares después de `current` (da la vuelta).
+fn cycle<'a>(values: &[&'a str], current: &str, step: i32) -> &'a str {
+    let len = values.len() as i32;
+    let index = values.iter().position(|v| *v == current).unwrap_or(0) as i32;
+    values[(index + step).rem_euclid(len) as usize]
 }
 
 fn episode_label(context: &PlayContext) -> Option<String> {

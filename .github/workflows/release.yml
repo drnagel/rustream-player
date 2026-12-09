@@ -9,6 +9,8 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # ilammy/msvc-dev-cmd todavía declara Node 20: se fuerza Node 24 para todas las acciones.
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 permissions:
   contents: write
@@ -20,15 +22,23 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Las bibliotecas de Homebrew piden la versión de macOS donde se instalan: se compila
+          # en macOS 15 para que el .dmg sirva desde Sequoia (y no solo desde la última versión).
           - name: macOS
-            os: macos-latest
+            artifact: macos-arm64
+            os: macos-15
+          - name: macOS Intel
+            artifact: macos-x86_64
+            os: macos-15-intel
           - name: Windows
+            artifact: windows
             os: windows-latest
           - name: Linux
+            artifact: linux
             os: ubuntu-24.04
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Dependencias de sistema (Linux)
         if: runner.os == 'Linux'
@@ -84,17 +94,66 @@ jobs:
         if: runner.os == 'macOS'
         run: python3 packaging/macos/bundle.py --out dist
 
-      - name: Empaquetar (Windows)
+      - name: Preparar archivos (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $src = "dist\windows"
           New-Item -ItemType Directory -Force $src | Out-Null
           Copy-Item target\release\rustream-player.exe, "$env:MPV_LIB_DIR\libmpv-2.dll", LICENSE, packaging\THIRD-PARTY-NOTICES.md $src
+
+      # Firma con SignPath (gratis para proyectos de código abierto, ver packaging/windows/SIGNING.md).
+      # Solo corre si el repositorio tiene la variable SIGNPATH_ORGANIZATION_ID y el secreto
+      # SIGNPATH_API_TOKEN; si no, los paquetes salen sin firmar, como hasta ahora.
+      - name: Subir el .exe para firmar
+        id: unsigned-exe
+        if: runner.os == 'Windows' && vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-exe
+          path: dist/windows/rustream-player.exe
+
+      - name: Firmar el .exe (SignPath)
+        if: runner.os == 'Windows' && vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'rustream-player' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIG || 'exe' }}
+          github-artifact-id: ${{ steps.unsigned-exe.outputs.artifact-id }}
+          output-artifact-directory: dist/windows
+
+      - name: Empaquetar (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $src = "dist\windows"
           # Versión portable (zip) e instalador (Inno Setup, incluido en los runners de Windows).
           Compress-Archive -Path "$src\*" -DestinationPath "dist\Rustream-Player-$env:VERSION-windows-x64-portable.zip"
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VERSION" "/DSourceDir=$PWD\$src" "/DOutputDir=$PWD\dist" packaging\windows\rustream.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Subir el instalador para firmar
+        id: unsigned-setup
+        if: runner.os == 'Windows' && vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-setup
+          path: dist/*-setup.exe
+
+      - name: Firmar el instalador (SignPath)
+        if: runner.os == 'Windows' && vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'rustream-player' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIG || 'exe' }}
+          github-artifact-id: ${{ steps.unsigned-setup.outputs.artifact-id }}
+          output-artifact-directory: dist
 
       - name: Empaquetar (Linux)
         if: runner.os == 'Linux'
@@ -112,9 +171,9 @@ jobs:
             --output appimage
           mv Rustream_Player*.AppImage "dist/Rustream-Player-$VERSION-linux-x86_64.AppImage"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
-          name: rustream-${{ matrix.name }}
+          name: rustream-${{ matrix.artifact }}
           path: |
             dist/*.dmg
             dist/*.zip
@@ -128,12 +187,19 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: dist
+          pattern: rustream-*
           merge-multiple: true
-      - uses: softprops/action-gh-release@v2
+      - name: Notas de instalación
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          sed "s/{{VERSION}}/$version/g" packaging/RELEASE_NOTES.md > notes.md
+      - uses: softprops/action-gh-release@v3
         with:
           draft: true
+          body_path: notes.md
           generate_release_notes: true
           files: dist/*

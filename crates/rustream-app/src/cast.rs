@@ -1,0 +1,737 @@
+//! Envío a Chromecast (protocolo Cast v2) y búsqueda de dispositivos en la red (mDNS).
+//!
+//! El protocolo es chico: una conexión TLS al puerto 8009 por la que van mensajes protobuf
+//! (`CastMessage`, 4 bytes de largo y después el mensaje) con JSON adentro. Se usa el receptor
+//! estándar de Google ("Default Media Receiver", `CC1AD845`), que reproduce una URL: el
+//! Chromecast la baja por su cuenta. No hay transcodificación, así que el archivo tiene que ser
+//! de un formato que el Chromecast entienda (MP4/H.264 siempre; MKV y HEVC según el modelo).
+//!
+//! Cada transmisión corre en un hilo propio ([`Session`]) que recibe órdenes por un canal y
+//! avisa los cambios con [`Event`].
+
+use std::io::{ErrorKind, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+const SENDER: &str = "sender-0";
+const RECEIVER: &str = "receiver-0";
+const NS_CONNECTION: &str = "urn:x-cast:com.google.cast.tp.connection";
+const NS_HEARTBEAT: &str = "urn:x-cast:com.google.cast.tp.heartbeat";
+const NS_RECEIVER: &str = "urn:x-cast:com.google.cast.receiver";
+const NS_MEDIA: &str = "urn:x-cast:com.google.cast.media";
+/// Default Media Receiver de Google.
+const MEDIA_APP: &str = "CC1AD845";
+
+/// Un Chromecast (o TV con Google Cast) encontrado en la red.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Device {
+    pub name: String,
+    pub model: String,
+    pub ip: Ipv4Addr,
+    pub port: u16,
+}
+
+/// Busca dispositivos durante `duration` y llama a `found` con cada uno nuevo (en el hilo de
+/// la búsqueda). Al terminar llama a `done`.
+pub fn discover(
+    duration: Duration,
+    found: impl Fn(Device) + Send + 'static,
+    done: impl FnOnce(Option<String>) + Send + 'static,
+) {
+    std::thread::spawn(move || {
+        let daemon = match mdns_sd::ServiceDaemon::new() {
+            Ok(daemon) => daemon,
+            Err(e) => return done(Some(format!("no se pudo buscar en la red: {e}"))),
+        };
+        let receiver = match daemon.browse("_googlecast._tcp.local.") {
+            Ok(receiver) => receiver,
+            Err(e) => {
+                let _ = daemon.shutdown();
+                return done(Some(format!("no se pudo buscar en la red: {e}")));
+            }
+        };
+        let deadline = Instant::now() + duration;
+        let mut seen: Vec<Device> = Vec::new();
+        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            let Ok(event) = receiver.recv_timeout(left) else {
+                break;
+            };
+            if let mdns_sd::ServiceEvent::ServiceResolved(info) = event {
+                // Si anuncia varias, la de la red (no la de loopback).
+                let mut addresses: Vec<Ipv4Addr> = info.get_addresses_v4().into_iter().collect();
+                addresses.sort_by_key(|ip| ip.is_loopback());
+                let Some(&ip) = addresses.first() else {
+                    continue;
+                };
+                let name = info
+                    .get_property_val_str("fn")
+                    .map(str::to_string)
+                    .unwrap_or_else(|| info.fullname.split('.').next().unwrap_or("").to_string());
+                let device = Device {
+                    name,
+                    model: info.get_property_val_str("md").unwrap_or("").to_string(),
+                    ip,
+                    port: info.port,
+                };
+                if !seen
+                    .iter()
+                    .any(|d| d.ip == device.ip && d.port == device.port)
+                {
+                    seen.push(device.clone());
+                    found(device);
+                }
+            }
+        }
+        let _ = daemon.stop_browse("_googlecast._tcp.local.");
+        let _ = daemon.shutdown();
+        done(None);
+    });
+}
+
+/// La IP de esta computadora en la red por la que se llega a `device` (la que el Chromecast
+/// puede usar para pedirle el video).
+pub fn local_ip_for(device: Ipv4Addr) -> Option<Ipv4Addr> {
+    // Conectar un socket UDP no manda nada: solo elige la interfaz de salida.
+    let route = |target: Ipv4Addr| {
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+        socket.connect((target, 8009)).ok()?;
+        match socket.local_addr().ok()?.ip() {
+            IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_unspecified() => Some(ip),
+            _ => None,
+        }
+    };
+    // Si el "Chromecast" es esta misma computadora (un receptor de prueba), la IP de la red
+    // principal.
+    route(device).or_else(|| route(Ipv4Addr::new(192, 0, 2, 1)))
+}
+
+/// Lo que se manda a reproducir.
+#[derive(Clone, Debug)]
+pub struct Media {
+    pub url: String,
+    pub content_type: String,
+    pub title: String,
+    pub subtitle: String,
+    pub image: Option<String>,
+    /// Segundo desde donde empezar.
+    pub start: f64,
+    /// Subtítulo WebVTT: URL, idioma ("es") y nombre.
+    pub text_track: Option<(String, String, String)>,
+}
+
+/// Órdenes para la sesión.
+#[derive(Debug)]
+pub enum Command {
+    Play,
+    Pause,
+    Seek(f64),
+    Volume(f64),
+    /// Deja de transmitir (cierra la app del Chromecast).
+    Stop,
+}
+
+/// Avisos de la sesión.
+#[derive(Clone, Debug)]
+pub enum Event {
+    /// Conectado y con la app abierta; ya se mandó el video.
+    Loading,
+    Status(Status),
+    /// El Chromecast no pudo reproducir (formato no compatible, URL inalcanzable…).
+    Failed(String),
+    /// Se cortó la conexión o alguien más tomó el Chromecast.
+    Closed(Option<String>),
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Status {
+    pub playing: bool,
+    pub buffering: bool,
+    pub time: f64,
+    pub duration: f64,
+    pub volume: f64,
+    pub muted: bool,
+    pub finished: bool,
+}
+
+/// Una transmisión en curso. Al soltarla se deja de transmitir.
+pub struct Session {
+    commands: Sender<Command>,
+    pub device: Device,
+}
+
+impl Session {
+    /// Conecta con `device` en otro hilo y manda `media`. Los avisos llegan a `events` (en
+    /// ese hilo).
+    pub fn start(device: Device, media: Media, events: impl Fn(Event) + Send + 'static) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let target = device.clone();
+        std::thread::Builder::new()
+            .name("rustream-cast".into())
+            .spawn(move || {
+                let result = run(&target, &media, &rx, &events);
+                events(Event::Closed(result.err()));
+            })
+            .expect("no se pudo crear el hilo de Chromecast");
+        Session {
+            commands: tx,
+            device,
+        }
+    }
+
+    pub fn send(&self, command: Command) {
+        let _ = self.commands.send(command);
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = self.commands.send(Command::Stop);
+    }
+}
+
+type Tls = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
+
+struct Connection {
+    tls: Tls,
+    buffer: Vec<u8>,
+    request_id: u64,
+}
+
+/// Un mensaje recibido: origen, namespace y JSON.
+struct Message {
+    source: String,
+    namespace: String,
+    payload: Value,
+}
+
+impl Connection {
+    fn open(device: &Device) -> Result<Self, String> {
+        let address = SocketAddr::from((device.ip, device.port));
+        let tcp = TcpStream::connect_timeout(&address, Duration::from_secs(5))
+            .map_err(|e| format!("no se pudo conectar con {}: {e}", device.name))?;
+        tcp.set_read_timeout(Some(Duration::from_millis(200)))
+            .map_err(|e| e.to_string())?;
+        let _ = tcp.set_nodelay(true);
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let config = rustls::ClientConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .map_err(|e| e.to_string())?
+            .dangerous()
+            // Los Chromecast usan certificados propios, que no firma ninguna autoridad.
+            .with_custom_certificate_verifier(Arc::new(AcceptAnyCertificate(provider)))
+            .with_no_client_auth();
+        let name = rustls::pki_types::ServerName::IpAddress(IpAddr::V4(device.ip).into());
+        let client =
+            rustls::ClientConnection::new(Arc::new(config), name).map_err(|e| e.to_string())?;
+        Ok(Connection {
+            tls: rustls::StreamOwned::new(client, tcp),
+            buffer: Vec::new(),
+            request_id: 0,
+        })
+    }
+
+    fn next_id(&mut self) -> u64 {
+        self.request_id += 1;
+        self.request_id
+    }
+
+    fn send(&mut self, destination: &str, namespace: &str, payload: &Value) -> Result<(), String> {
+        let frame = encode(SENDER, destination, namespace, &payload.to_string());
+        self.tls
+            .write_all(&frame)
+            .and_then(|()| self.tls.flush())
+            .map_err(|e| format!("se cortó la conexión con el Chromecast: {e}"))
+    }
+
+    /// Lee lo que haya llegado (espera hasta 200 ms) y devuelve los mensajes completos.
+    fn receive(&mut self) -> Result<Vec<Message>, String> {
+        let mut chunk = [0u8; 16 * 1024];
+        match self.tls.read(&mut chunk) {
+            Ok(0) => return Err("el Chromecast cerró la conexión".into()),
+            Ok(n) => self.buffer.extend_from_slice(&chunk[..n]),
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+            Err(e) => return Err(format!("se cortó la conexión con el Chromecast: {e}")),
+        }
+        let mut messages = Vec::new();
+        while self.buffer.len() >= 4 {
+            let len = u32::from_be_bytes(self.buffer[..4].try_into().unwrap()) as usize;
+            if len > 1 << 20 {
+                return Err("mensaje inválido del Chromecast".into());
+            }
+            if self.buffer.len() < 4 + len {
+                break;
+            }
+            let frame: Vec<u8> = self.buffer.drain(..4 + len).skip(4).collect();
+            if let Some((source, namespace, text)) = decode(&frame) {
+                if let Ok(payload) = serde_json::from_str(&text) {
+                    messages.push(Message {
+                        source,
+                        namespace,
+                        payload,
+                    });
+                }
+            }
+        }
+        Ok(messages)
+    }
+}
+
+/// La sesión: conectar, abrir la app de medios, mandar el video y después seguir el estado.
+fn run(
+    device: &Device,
+    media: &Media,
+    commands: &Receiver<Command>,
+    events: &dyn Fn(Event),
+) -> Result<(), String> {
+    let mut conn = Connection::open(device)?;
+    conn.send(RECEIVER, NS_CONNECTION, &json!({"type": "CONNECT"}))?;
+    let id = conn.next_id();
+    conn.send(
+        RECEIVER,
+        NS_RECEIVER,
+        &json!({"type": "LAUNCH", "appId": MEDIA_APP, "requestId": id}),
+    )?;
+
+    // Datos de la app abierta en el Chromecast.
+    let mut transport: Option<String> = None;
+    let mut app_session: Option<String> = None;
+    let mut media_session: Option<i64> = None;
+    let mut loaded = false;
+    let mut last_status = Status::default();
+    let mut last_ping = Instant::now();
+    let mut last_poll = Instant::now();
+    let started = Instant::now();
+
+    loop {
+        // Órdenes de la interfaz.
+        while let Ok(command) = commands.try_recv() {
+            let (Some(transport), Some(session)) = (transport.clone(), media_session) else {
+                if matches!(command, Command::Stop) {
+                    return Ok(());
+                }
+                continue;
+            };
+            let id = conn.next_id();
+            match command {
+                Command::Play => conn.send(
+                    &transport,
+                    NS_MEDIA,
+                    &json!({"type": "PLAY", "mediaSessionId": session, "requestId": id}),
+                )?,
+                Command::Pause => conn.send(
+                    &transport,
+                    NS_MEDIA,
+                    &json!({"type": "PAUSE", "mediaSessionId": session, "requestId": id}),
+                )?,
+                Command::Seek(time) => conn.send(
+                    &transport,
+                    NS_MEDIA,
+                    &json!({"type": "SEEK", "mediaSessionId": session, "currentTime": time, "requestId": id}),
+                )?,
+                Command::Volume(level) => conn.send(
+                    RECEIVER,
+                    NS_RECEIVER,
+                    &json!({"type": "SET_VOLUME", "volume": {"level": level.clamp(0.0, 1.0)}, "requestId": id}),
+                )?,
+                Command::Stop => {
+                    if let Some(app) = &app_session {
+                        let _ = conn.send(
+                            RECEIVER,
+                            NS_RECEIVER,
+                            &json!({"type": "STOP", "sessionId": app, "requestId": id}),
+                        );
+                    }
+                    return Ok(());
+                }
+            }
+        }
+
+        // Latidos: el Chromecast corta si no le llegan.
+        if last_ping.elapsed() >= Duration::from_secs(5) {
+            last_ping = Instant::now();
+            conn.send(RECEIVER, NS_HEARTBEAT, &json!({"type": "PING"}))?;
+        }
+        if let (Some(transport), Some(session)) = (&transport, media_session) {
+            if last_poll.elapsed() >= Duration::from_secs(1) {
+                last_poll = Instant::now();
+                let id = conn.next_id();
+                let request =
+                    json!({"type": "GET_STATUS", "mediaSessionId": session, "requestId": id});
+                conn.send(&transport.clone(), NS_MEDIA, &request)?;
+            }
+        }
+        if !loaded && started.elapsed() > Duration::from_secs(25) {
+            return Err(format!("{} no respondió a tiempo", device.name));
+        }
+
+        for message in conn.receive()? {
+            let kind = message.payload["type"].as_str().unwrap_or("");
+            match (message.namespace.as_str(), kind) {
+                (NS_HEARTBEAT, "PING") => {
+                    conn.send(&message.source, NS_HEARTBEAT, &json!({"type": "PONG"}))?;
+                }
+                (NS_CONNECTION, "CLOSE") => {
+                    if transport.as_deref() == Some(message.source.as_str())
+                        || message.source == RECEIVER
+                    {
+                        return Err("el Chromecast cerró la transmisión".into());
+                    }
+                }
+                (NS_RECEIVER, "RECEIVER_STATUS") => {
+                    let status = &message.payload["status"];
+                    let app = status["applications"]
+                        .as_array()
+                        .and_then(|apps| apps.iter().find(|a| a["appId"] == MEDIA_APP));
+                    if let Some(volume) = status["volume"]["level"].as_f64() {
+                        last_status.volume = volume;
+                        last_status.muted = status["volume"]["muted"].as_bool().unwrap_or(false);
+                    }
+                    match app {
+                        Some(app) if transport.is_none() => {
+                            let id = app["transportId"].as_str().unwrap_or("").to_string();
+                            app_session = app["sessionId"].as_str().map(str::to_string);
+                            conn.send(&id, NS_CONNECTION, &json!({"type": "CONNECT"}))?;
+                            let request = load_request(media, conn.next_id());
+                            conn.send(&id, NS_MEDIA, &request)?;
+                            transport = Some(id);
+                            events(Event::Loading);
+                        }
+                        // Otra app (u otro dispositivo) tomó el Chromecast.
+                        None if loaded => {
+                            return Err("el Chromecast pasó a otra app".into());
+                        }
+                        _ => {}
+                    }
+                }
+                (NS_RECEIVER, "LAUNCH_ERROR") => {
+                    let reason = message.payload["reason"].as_str().unwrap_or("desconocido");
+                    return Err(format!("no se pudo abrir el reproductor ({reason})"));
+                }
+                (NS_MEDIA, "MEDIA_STATUS") => {
+                    let Some(entry) = message.payload["status"].as_array().and_then(|s| s.first())
+                    else {
+                        continue;
+                    };
+                    if let Some(id) = entry["mediaSessionId"].as_i64() {
+                        media_session = Some(id);
+                        loaded = true;
+                    }
+                    let state = entry["playerState"].as_str().unwrap_or("");
+                    let idle_reason = entry["idleReason"].as_str().unwrap_or("");
+                    let mut status = last_status.clone();
+                    status.playing = state == "PLAYING" || state == "BUFFERING";
+                    status.buffering = state == "BUFFERING";
+                    if let Some(time) = entry["currentTime"].as_f64() {
+                        status.time = time;
+                    }
+                    if let Some(duration) = entry["media"]["duration"].as_f64() {
+                        status.duration = duration;
+                    }
+                    if let Some(volume) = entry["volume"]["level"].as_f64() {
+                        status.volume = volume;
+                        status.muted = entry["volume"]["muted"].as_bool().unwrap_or(false);
+                    }
+                    if state == "IDLE" && idle_reason == "ERROR" {
+                        events(Event::Failed(
+                            "el Chromecast no pudo reproducir este archivo".into(),
+                        ));
+                    }
+                    status.finished = state == "IDLE" && idle_reason == "FINISHED";
+                    if status != last_status {
+                        last_status = status.clone();
+                        events(Event::Status(status));
+                    }
+                }
+                (NS_MEDIA, "LOAD_FAILED") | (NS_MEDIA, "LOAD_CANCELLED") => {
+                    events(Event::Failed(
+                        "el Chromecast no pudo abrir el video: puede ser un formato que no reproduce (por ejemplo HEVC o MKV en modelos viejos) o que no llega a la computadora".into(),
+                    ));
+                }
+                (NS_MEDIA, "INVALID_REQUEST") => {
+                    let reason = message.payload["reason"].as_str().unwrap_or("");
+                    eprintln!("[cast] pedido inválido: {reason}");
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+fn load_request(media: &Media, id: u64) -> Value {
+    let mut metadata = json!({
+        "metadataType": 0,
+        "title": media.title,
+        "subtitle": media.subtitle,
+    });
+    if let Some(image) = &media.image {
+        metadata["images"] = json!([{"url": image}]);
+    }
+    let mut info = json!({
+        "contentId": media.url,
+        "streamType": "BUFFERED",
+        "contentType": media.content_type,
+        "metadata": metadata,
+    });
+    let mut request = json!({
+        "type": "LOAD",
+        "requestId": id,
+        "media": info.clone(),
+        "autoplay": true,
+        "currentTime": media.start,
+    });
+    if let Some((url, language, name)) = &media.text_track {
+        info["tracks"] = json!([{
+            "trackId": 1,
+            "type": "TEXT",
+            "subtype": "SUBTITLES",
+            "trackContentId": url,
+            "trackContentType": "text/vtt",
+            "language": language,
+            "name": name,
+        }]);
+        info["textTrackStyle"] = json!({
+            "backgroundColor": "#00000000",
+            "edgeType": "OUTLINE",
+            "edgeColor": "#000000FF",
+            "foregroundColor": "#FFFFFFFF",
+        });
+        request["media"] = info;
+        request["activeTrackIds"] = json!([1]);
+    }
+    request
+}
+
+/// Tipo de contenido para el Chromecast, según la extensión del archivo.
+pub fn content_type(name: &str) -> &'static str {
+    let lower = name.to_ascii_lowercase();
+    let path = lower.split(['?', '#']).next().unwrap_or("");
+    match path.rsplit('.').next().unwrap_or("") {
+        "mkv" => "video/x-matroska",
+        "webm" => "video/webm",
+        "m3u8" => "application/x-mpegurl",
+        "mpd" => "application/dash+xml",
+        "mov" => "video/quicktime",
+        "ts" => "video/mp2t",
+        _ => "video/mp4",
+    }
+}
+
+/// Convierte un subtítulo SRT (o WebVTT) a WebVTT, que es lo que acepta el Chromecast.
+pub fn to_vtt(text: &str) -> String {
+    let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+    if text.trim_start().starts_with("WEBVTT") {
+        return text;
+    }
+    let mut out = String::from("WEBVTT\n\n");
+    for line in text.lines() {
+        if line.contains("-->") {
+            // 00:01:02,345 --> 00:01:04,000  →  00:01:02.345 --> 00:01:04.000
+            out.push_str(&line.replace(',', "."));
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
+}
+
+// --- protobuf mínimo de CastMessage ---------------------------------------------------------
+//
+// message CastMessage {
+//   required ProtocolVersion protocol_version = 1;  // CASTV2_1_0 = 0
+//   required string source_id = 2;
+//   required string destination_id = 3;
+//   required string namespace = 4;
+//   required PayloadType payload_type = 5;           // STRING = 0
+//   optional string payload_utf8 = 6;
+//   optional bytes payload_binary = 7;
+// }
+
+fn encode(source: &str, destination: &str, namespace: &str, payload: &str) -> Vec<u8> {
+    let mut message = vec![0x08, 0x00];
+    for (field, text) in [(2u8, source), (3, destination), (4, namespace)] {
+        put_string(&mut message, field, text);
+    }
+    message.extend_from_slice(&[0x28, 0x00]);
+    put_string(&mut message, 6, payload);
+    let mut frame = (message.len() as u32).to_be_bytes().to_vec();
+    frame.extend(message);
+    frame
+}
+
+fn put_string(out: &mut Vec<u8>, field: u8, text: &str) {
+    out.push((field << 3) | 2);
+    put_varint(out, text.len() as u64);
+    out.extend_from_slice(text.as_bytes());
+}
+
+fn put_varint(out: &mut Vec<u8>, mut value: u64) {
+    loop {
+        let byte = (value & 0x7f) as u8;
+        value >>= 7;
+        if value == 0 {
+            out.push(byte);
+            return;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
+fn get_varint(data: &[u8], pos: &mut usize) -> Option<u64> {
+    let mut value = 0u64;
+    for shift in (0..64).step_by(7) {
+        let byte = *data.get(*pos)?;
+        *pos += 1;
+        value |= u64::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            return Some(value);
+        }
+    }
+    None
+}
+
+/// Origen, namespace y texto de un CastMessage (los binarios se ignoran).
+fn decode(data: &[u8]) -> Option<(String, String, String)> {
+    let (mut source, mut namespace, mut payload) = (String::new(), String::new(), None);
+    let mut pos = 0;
+    while pos < data.len() {
+        let key = get_varint(data, &mut pos)?;
+        match key & 7 {
+            0 => {
+                get_varint(data, &mut pos)?;
+            }
+            2 => {
+                let len = get_varint(data, &mut pos)? as usize;
+                let bytes = data.get(pos..pos + len)?;
+                pos += len;
+                let text = || String::from_utf8_lossy(bytes).into_owned();
+                match key >> 3 {
+                    2 => source = text(),
+                    4 => namespace = text(),
+                    6 => payload = Some(text()),
+                    _ => {}
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some((source, namespace, payload?))
+}
+
+/// Acepta cualquier certificado: los de los Chromecast no se pueden verificar (no los firma una
+/// autoridad conocida, y algunos son X.509 v1, que webpki ni siquiera lee). Como la identidad no
+/// se verifica, revisar la firma del handshake no agregaría seguridad.
+#[derive(Debug)]
+struct AcceptAnyCertificate(Arc<rustls::crypto::CryptoProvider>);
+
+impl rustls::client::danger::ServerCertVerifier for AcceptAnyCertificate {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &rustls::pki_types::CertificateDer<'_>,
+        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
+        _server_name: &rustls::pki_types::ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _message: &[u8],
+        _cert: &rustls::pki_types::CertificateDer<'_>,
+        _dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        _message: &[u8],
+        _cert: &rustls::pki_types::CertificateDer<'_>,
+        _dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Busca Chromecast reales en la red: `cargo test -p rustream-app finds_devices -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn finds_devices() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let found = tx.clone();
+        discover(
+            Duration::from_secs(5),
+            move |d| found.send(Some(d)).unwrap(),
+            move |_| tx.send(None).unwrap(),
+        );
+        while let Ok(Some(device)) = rx.recv() {
+            println!("{device:?}");
+        }
+    }
+
+    #[test]
+    fn encodes_and_decodes_messages() {
+        let frame = encode(SENDER, RECEIVER, NS_HEARTBEAT, r#"{"type":"PING"}"#);
+        let len = u32::from_be_bytes(frame[..4].try_into().unwrap()) as usize;
+        assert_eq!(len, frame.len() - 4);
+        let (source, namespace, payload) = decode(&frame[4..]).unwrap();
+        assert_eq!(source, SENDER);
+        assert_eq!(namespace, NS_HEARTBEAT);
+        assert_eq!(payload, r#"{"type":"PING"}"#);
+        // Un payload de más de 127 bytes usa un largo de dos bytes.
+        let long = "x".repeat(300);
+        let frame = encode(SENDER, RECEIVER, NS_MEDIA, &long);
+        assert_eq!(decode(&frame[4..]).unwrap().2, long);
+    }
+
+    #[test]
+    fn converts_srt_to_vtt() {
+        let srt = "\u{feff}1\r\n00:00:01,500 --> 00:00:03,000\r\nHola, mundo\r\n";
+        assert_eq!(
+            to_vtt(srt),
+            "WEBVTT\n\n1\n00:00:01.500 --> 00:00:03.000\nHola, mundo\n"
+        );
+        assert_eq!(to_vtt("WEBVTT\n\nx"), "WEBVTT\n\nx");
+    }
+
+    #[test]
+    fn guesses_content_type() {
+        assert_eq!(content_type("Movie.2020.1080p.mkv"), "video/x-matroska");
+        assert_eq!(content_type("https://x/a.MP4?token=1"), "video/mp4");
+        assert_eq!(content_type("https://x/stream"), "video/mp4");
+    }
+
+    #[test]
+    fn builds_load_with_subtitles() {
+        let media = Media {
+            url: "http://192.168.1.5:5000/k/a/1".into(),
+            content_type: "video/mp4".into(),
+            title: "Sintel".into(),
+            subtitle: String::new(),
+            image: None,
+            start: 12.0,
+            text_track: Some(("http://x/sub.vtt".into(), "es".into(), "Español".into())),
+        };
+        let request = load_request(&media, 3);
+        assert_eq!(
+            request["media"]["tracks"][0]["trackContentType"],
+            "text/vtt"
+        );
+        assert_eq!(request["activeTrackIds"][0], 1);
+        assert_eq!(request["currentTime"], 12.0);
+    }
+}

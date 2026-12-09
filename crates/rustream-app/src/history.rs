@@ -125,7 +125,7 @@ fn show(app: &AppWindow, entry: Entry) {
         7 => Some(1),
         6 => Some(2),
         4 => Some(3),
-        5 => Some(4),
+        5 | 8 => Some(4),
         _ => None,
     };
     if let Some(nav) = nav {

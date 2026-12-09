@@ -117,6 +117,19 @@ struct Inner {
 ///
 /// Se crea una sola vez y vive toda la vida de la app: para reproducir otra cosa se usa
 /// [`Player::load`] sobre la misma instancia.
+/// Fondo de los subtítulos de texto.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubtitleBackground {
+    /// Contorno negro (como mpv por defecto, un poco más grueso).
+    Outline,
+    /// Contorno fino y sombra.
+    Shadow,
+    /// Caja negra semitransparente.
+    Box,
+    /// Caja negra opaca.
+    Solid,
+}
+
 #[derive(Clone)]
 pub struct Player {
     inner: Rc<RefCell<Inner>>,
@@ -342,6 +355,37 @@ impl Player {
     /// Altura de los subtítulos: 100 = abajo de todo, menos = más arriba.
     pub fn set_subtitle_position(&self, position: i64) -> Result<(), Error> {
         Ok(self.mpv().set_property("sub-pos", position.clamp(0, 150))?)
+    }
+
+    /// Color y fondo de los subtítulos de texto (los ASS conservan su propio estilo).
+    ///
+    /// `color` es "#RRGGBB". Las cajas usan `opaque-box`, que existe también en el mpv de las
+    /// distribuciones Linux más viejas: ahí el color de la caja es el del contorno.
+    pub fn set_subtitle_style(
+        &self,
+        color: &str,
+        background: SubtitleBackground,
+    ) -> Result<(), Error> {
+        let mpv = self.mpv();
+        let (style, outline_color, outline_size, shadow, back_color) = match background {
+            SubtitleBackground::Outline => {
+                ("outline-and-shadow", "#FF000000", 2.0, 0.0, "#00000000")
+            }
+            SubtitleBackground::Shadow => {
+                ("outline-and-shadow", "#C0000000", 0.6, 2.5, "#C0000000")
+            }
+            SubtitleBackground::Box => ("opaque-box", "#A0000000", 5.0, 0.0, "#00000000"),
+            SubtitleBackground::Solid => ("opaque-box", "#FF000000", 5.0, 0.0, "#00000000"),
+        };
+        // Nombres viejos de las opciones (en mpv 0.38+ siguen como alias), para que funcione
+        // también con el libmpv de Ubuntu 24.04 (0.37).
+        mpv.set_property("sub-color", color)?;
+        mpv.set_property("sub-border-style", style)?;
+        mpv.set_property("sub-border-color", outline_color)?;
+        mpv.set_property("sub-border-size", outline_size)?;
+        mpv.set_property("sub-shadow-offset", shadow)?;
+        mpv.set_property("sub-shadow-color", back_color)?;
+        Ok(())
     }
 
     /// Agrega un subtítulo externo (URL o archivo) y lo elige.

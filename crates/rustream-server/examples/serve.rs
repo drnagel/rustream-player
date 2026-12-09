@@ -1,7 +1,8 @@
 //! Arranca el servidor solo, para probarlo con curl o mpv.
 //!
 //! `cargo run -p rustream-server --example serve -- /carpeta/de/cache`
-//! (`RUSTREAM_IDLE_SECS=10` cierra los torrents inactivos a los 10 segundos)
+//! (`RUSTREAM_IDLE_SECS=10` cierra los torrents inactivos a los 10 segundos;
+//! `RUSTREAM_LAN_IP=192.168.1.5` abre también el puerto de la red local, como para un Chromecast)
 
 fn main() -> anyhow::Result<()> {
     // Registro de librqbit con RUST_LOG (por ejemplo, RUST_LOG=librqbit=debug).
@@ -28,6 +29,19 @@ fn main() -> anyhow::Result<()> {
         .map(|kbps| kbps * 1024);
     let server = rustream_server::start(config)?;
     println!("Escuchando en {}", server.url());
+    if let Some(ip) = std::env::var("RUSTREAM_LAN_IP")
+        .ok()
+        .and_then(|s| s.parse().ok())
+    {
+        let url = server.lan_url(ip, server.url())?;
+        println!("En la red local: {url}{{infoHash}}/{{fileIdx}}");
+        let sub = server.lan_subtitle(
+            ip,
+            "prueba.vtt",
+            b"WEBVTT\n\n00:00.000 --> 00:02.000\nHola\n".to_vec(),
+        )?;
+        println!("Subtítulo de prueba: {sub}");
+    }
     loop {
         std::thread::park();
     }
