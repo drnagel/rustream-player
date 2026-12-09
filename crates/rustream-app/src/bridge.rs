@@ -26,6 +26,7 @@ use rustream_env::DesktopEnv;
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
 
 use crate::images::{self, Kind};
+use crate::streams::{self, Quality};
 use crate::{AppWindow, CatalogRow, Episode, StreamGroup, StreamSource, Title};
 
 /// Cuántos catálogos de inicio se piden a los addons.
@@ -837,14 +838,23 @@ impl Bridge {
                 push_group(&mut groups, "Tráiler", trailers);
             }
         }
+        // Dentro de cada addon: calidad, después las instantáneas (debrid), los seeders y el
+        // tamaño.
         for (_, streams) in &mut groups {
-            streams.sort_by_key(Quality::of);
+            streams.sort_by_key(|s| {
+                (
+                    quality_of(s),
+                    !s.instant,
+                    std::cmp::Reverse(s.seeders),
+                    std::cmp::Reverse(s.size_mb),
+                )
+            });
         }
 
         // Filtro por calidad: "Todas" más las calidades que aparecen.
         let mut present: Vec<Quality> = groups
             .iter()
-            .flat_map(|(_, streams)| streams.iter().map(Quality::of))
+            .flat_map(|(_, streams)| streams.iter().map(quality_of))
             .collect();
         present.sort();
         present.dedup();
@@ -863,7 +873,7 @@ impl Bridge {
             .map(|(addon, streams)| {
                 let streams = streams
                     .iter()
-                    .filter(|s| filter.is_none_or(|q| Quality::of(s) == q))
+                    .filter(|s| filter.is_none_or(|q| quality_of(s) == q))
                     .cloned()
                     .collect::<Vec<_>>();
                 (addon.clone(), streams)
@@ -891,7 +901,7 @@ impl Bridge {
             visible
                 .iter()
                 .flat_map(|(_, streams)| streams.iter())
-                .map(|s| format!("{}{}{}{}", s.addon, s.quality, s.info, s.url))
+                .map(|s| format!("{}{}{}{}{}", s.addon, s.quality, s.title, s.info, s.url))
                 .collect::<Vec<_>>()
                 .join("|")
         );
@@ -1161,49 +1171,9 @@ fn push_group(
     }
 }
 
-/// Calidad aproximada de una fuente, deducida del nombre y la descripción.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Quality {
-    Uhd,
-    FullHd,
-    Hd,
-    Sd,
-    Other,
-}
-
-impl Quality {
-    fn of(stream: &StreamSource) -> Quality {
-        let text = format!("{} {}", stream.quality, stream.info).to_lowercase();
-        if text.contains("2160") || text.contains("4k") || text.contains("uhd") {
-            Quality::Uhd
-        } else if text.contains("1080") {
-            Quality::FullHd
-        } else if text.contains("720") {
-            Quality::Hd
-        } else if ["480", "576", "360", "dvd", "sdr "]
-            .iter()
-            .any(|k| text.contains(k))
-        {
-            Quality::Sd
-        } else {
-            Quality::Other
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Quality::Uhd => "4K",
-            Quality::FullHd => "1080p",
-            Quality::Hd => "720p",
-            Quality::Sd => "SD",
-            Quality::Other => "Otras",
-        }
-    }
-}
-
 /// Saca los emojis (la fuente de la interfaz no los tiene y saldrían como cuadritos).
 /// El de semillas de Torrentio (👤) se reemplaza por texto.
-fn clean_text(text: &str) -> String {
+pub(crate) fn clean_text(text: &str) -> String {
     let text = text.replace('👤', "Seeds ");
     let kept: String = text
         .chars()
@@ -1223,22 +1193,53 @@ fn clean_text(text: &str) -> String {
         .join(" ")
 }
 
+/// La calidad de una fila (de su etiqueta).
+fn quality_of(stream: &StreamSource) -> Quality {
+    Quality::from_label(&stream.quality)
+}
+
 /// Convierte una fuente de stremio-core en una fila de la interfaz.
 fn stream_source(addon: &str, stream: &Stream) -> StreamSource {
     let name = stream.name.clone().unwrap_or_default();
-    let mut lines = name.lines().map(clean_text).filter(|l| !l.is_empty());
-    let first = lines.next().unwrap_or_default().to_string();
-    let rest = lines.collect::<Vec<_>>().join(" ");
-    let quality = if rest.is_empty() { first } else { rest };
-    let mut info = stream
-        .description
-        .as_deref()
-        .unwrap_or_default()
-        .lines()
-        .map(clean_text)
-        .filter(|l| !l.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ");
+    let description = stream.description.clone().unwrap_or_default();
+    let hints = &stream.behavior_hints;
+    let details = streams::parse(
+        &name,
+        &description,
+        hints.filename.as_deref(),
+        hints.video_size,
+    );
+
+    // Calidad: de la etiqueta del addon ("Torrentio\n1080p") o, si no, del archivo.
+    let quality = Quality::of(&format!("{name} {}", details.title));
+    let label = match quality {
+        Quality::Other => name
+            .lines()
+            .map(clean_text)
+            .rfind(|l| !l.is_empty())
+            .unwrap_or_default(),
+        q => q.label().to_string(),
+    };
+
+    // Detalle: tamaño, seeders y origen. Si no se entendió nada, la descripción tal cual.
+    let mut parts: Vec<String> = vec![];
+    parts.extend(details.size.clone());
+    if let Some(seeders) = details.seeders {
+        parts.push(format!("{seeders} seeds"));
+    }
+    parts.extend(details.origin.as_deref().map(clean_text));
+    let title = clean_text(&details.title);
+    let mut info = if parts.is_empty() {
+        description
+            .lines()
+            .map(clean_text)
+            .filter(|l| !l.is_empty() && *l != title)
+            .collect::<Vec<_>>()
+            .join(" · ")
+    } else {
+        parts.join(" · ")
+    };
+
     let (url, playable) = match &stream.source {
         CoreSource::Url { url } => (url.to_string(), true),
         CoreSource::YouTube { yt_id } => (format!("https://www.youtube.com/watch?v={yt_id}"), true),
@@ -1260,12 +1261,22 @@ fn stream_source(addon: &str, stream: &Stream) -> StreamSource {
     };
     StreamSource {
         addon: addon.into(),
-        quality: if quality.is_empty() {
+        quality: if label.is_empty() {
             "—".into()
         } else {
-            quality.into()
+            label.into()
+        },
+        title: if title.is_empty() {
+            clean_text(&name.replace('\n', " ")).into()
+        } else {
+            title.into()
         },
         info: info.into(),
+        languages: details.languages.join(", ").into(),
+        tags: details.tags.join(" · ").into(),
+        instant: details.instant,
+        seeders: details.seeders.map_or(0, |s| s.min(i32::MAX as u32) as i32),
+        size_mb: (details.size_bytes / (1024 * 1024)).min(i32::MAX as u64) as i32,
         url: url.into(),
         playable,
         index: -1,
@@ -1338,8 +1349,11 @@ mod tests {
             r#"{"url":"https://example.com/v.mp4","name":"Torrentio\n4k HDR","description":"Movie.2024\n👤 10"}"#,
         );
         let row = stream_source("Torrentio", &stream);
-        assert_eq!(row.quality, "4k HDR");
-        assert_eq!(row.info, "Movie.2024 · Seeds 10");
+        assert_eq!(row.quality, "4K");
+        assert_eq!(row.title, "Movie.2024");
+        assert_eq!(row.tags, "HDR");
+        assert_eq!(row.info, "10 seeds");
+        assert_eq!(row.seeders, 10);
         assert!(row.playable);
 
         let torrent: Stream = serde_json_like(

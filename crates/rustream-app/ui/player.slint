@@ -2,7 +2,7 @@
 
 import { Theme, Icons, Icon } from "theme.slint";
 import { IconButton, PillButton } from "widgets.slint";
-import { Title, TrackItem, SubItem } from "types.slint";
+import { Title, TrackItem, SubLanguage, SubOption } from "types.slint";
 
 export global PlayerState {
     in property <bool> playing;
@@ -25,9 +25,16 @@ export global PlayerState {
     // Peers, velocidad y avance mientras carga un torrent.
     in property <string> torrent-info;
     in property <[TrackItem]> audio-tracks;
-    in property <[TrackItem]> sub-tracks;
+    in property <[SubLanguage]> sub-languages;
+    in property <[SubOption]> sub-options;
     in property <bool> subs-off: true;
-    in property <[SubItem]> addon-subs;
+    /// Idioma del subtítulo activo ("" si no hay).
+    in property <string> sub-language;
+    /// Retraso en segundos, tamaño (1 = normal) y altura (100 = abajo de todo).
+    in property <float> sub-delay;
+    in property <string> sub-delay-label: "0 s";
+    in property <float> sub-scale: 1;
+    in property <int> sub-pos: 100;
     callback start();
     callback stop();
     callback toggle-play();
@@ -40,19 +47,28 @@ export global PlayerState {
     callback toggle-mute();
     callback set-speed(float);
     callback select-audio(int);
-    /// -1 desactiva los subtítulos.
-    callback select-subtitle(int);
-    callback add-addon-subtitle(string, string);
+    /// Elige una pista (con su idioma, para recordarlo); -1 desactiva los subtítulos.
+    callback select-subtitle(int, string);
+    /// Carga un subtítulo de un addon: URL, nombre e idioma.
+    callback add-addon-subtitle(string, string, string);
+    callback change-sub-delay(float);
+    callback reset-sub-delay();
+    callback change-sub-scale(float);
+    callback change-sub-pos(int);
     callback next();
 }
 
 component MenuItem inherits Rectangle {
     in property <string> label;
+    // Segunda línea opcional (de dónde viene el subtítulo).
+    in property <string> detail;
     in property <bool> selected;
+    // Resaltado sin estar elegido (el idioma que se está mirando).
+    in property <bool> highlighted;
     callback clicked;
-    height: 34px;
+    height: root.detail != "" ? 44px : 34px;
     border-radius: 8px;
-    background: ta.has-hover ? #ffffff1a : transparent;
+    background: ta.has-hover ? #ffffff1a : root.highlighted ? #ffffff10 : transparent;
     HorizontalLayout {
         padding-left: 10px;
         padding-right: 10px;
@@ -66,12 +82,21 @@ component MenuItem inherits Rectangle {
                 y: (parent.height - self.height) / 2;
             }
         }
-        Text {
-            text: root.label;
-            color: root.selected ? Theme.accent : white;
-            font-size: 13px;
-            vertical-alignment: center;
-            overflow: elide;
+        VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+            Text {
+                text: root.label;
+                color: root.selected ? Theme.accent : white;
+                font-size: 13px;
+                overflow: elide;
+            }
+            if root.detail != "": Text {
+                text: root.detail;
+                color: #ffffff70;
+                font-size: 11px;
+                overflow: elide;
+            }
         }
     }
     ta := TouchArea {
@@ -89,11 +114,175 @@ component MenuTitle inherits Text {
     vertical-alignment: center;
 }
 
+component StepButton inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    width: 28px;
+    height: 28px;
+    border-radius: 14px;
+    background: ta.has-hover ? #ffffff30 : #ffffff1a;
+    Text {
+        text: root.text;
+        color: white;
+        font-size: 16px;
+        font-weight: 600;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// Un ajuste con botones − y + ("Retraso  −  0,3 s  +").
+component Stepper inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    callback minus();
+    callback plus();
+    spacing: 6px;
+    Text {
+        text: root.label;
+        color: #ffffffb0;
+        font-size: 12px;
+        vertical-alignment: center;
+        width: 62px;
+    }
+    StepButton { text: "−"; clicked => { root.minus(); } }
+    Text {
+        text: root.value;
+        color: white;
+        font-size: 13px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        width: 58px;
+    }
+    StepButton { text: "+"; clicked => { root.plus(); } }
+}
+
+
+/// Menú de subtítulos: idiomas a la izquierda, variantes del idioma a la derecha y, abajo,
+/// retraso, tamaño y altura.
+component SubtitlesPanel inherits Rectangle {
+    in-out property <string> view;
+    width: 560px;
+    border-radius: 12px;
+    background: #16171dee;
+    border-width: 1px;
+    border-color: #ffffff1a;
+    TouchArea { }
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 10px;
+            vertical-stretch: 1;
+            // Idiomas
+            Flickable {
+                width: 190px;
+                min-height: 120px;
+                preferred-height: languages.preferred-height;
+                languages := VerticalLayout {
+                    alignment: start;
+                    MenuTitle { text: "IDIOMA"; }
+                    MenuItem {
+                        label: "Desactivados";
+                        selected: PlayerState.subs-off;
+                        clicked => { PlayerState.select-subtitle(-1, ""); }
+                    }
+                    for l in PlayerState.sub-languages: MenuItem {
+                        label: l.name + "  (" + l.count + ")";
+                        selected: l.selected;
+                        highlighted: l.name == root.view;
+                        clicked => { root.view = l.name; }
+                    }
+                }
+            }
+            Rectangle {
+                width: 1px;
+                background: #ffffff14;
+            }
+            // Variantes del idioma elegido
+            Flickable {
+                min-height: 120px;
+                preferred-height: options.preferred-height;
+                options := VerticalLayout {
+                    alignment: start;
+                    MenuTitle { text: root.view == "" ? "SUBTÍTULOS" : root.view.to-uppercase(); }
+                    if PlayerState.sub-languages.length == 0: Text {
+                        text: "No hay subtítulos para este video.";
+                        color: #ffffff80;
+                        font-size: 13px;
+                        height: 30px;
+                    }
+                    for o in PlayerState.sub-options: VerticalLayout {
+                        if o.language == root.view: MenuItem {
+                            label: o.label;
+                            detail: o.detail;
+                            selected: o.selected;
+                            clicked => {
+                                if (o.track-id >= 0) {
+                                    PlayerState.select-subtitle(o.track-id, o.language);
+                                } else {
+                                    PlayerState.add-addon-subtitle(o.url, o.label, o.language);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: #ffffff14;
+        }
+        HorizontalLayout {
+            padding-top: 2px;
+            spacing: 18px;
+            alignment: start;
+            Stepper {
+                label: "Retraso";
+                value: PlayerState.sub-delay-label;
+                minus => { PlayerState.change-sub-delay(-0.1); }
+                plus => { PlayerState.change-sub-delay(0.1); }
+            }
+            Stepper {
+                label: "Tamaño";
+                value: Math.round(PlayerState.sub-scale * 100) + " %";
+                minus => { PlayerState.change-sub-scale(-0.1); }
+                plus => { PlayerState.change-sub-scale(0.1); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 18px;
+            alignment: start;
+            Stepper {
+                label: "Altura";
+                value: (100 - PlayerState.sub-pos) + "";
+                minus => { PlayerState.change-sub-pos(5); }
+                plus => { PlayerState.change-sub-pos(-5); }
+            }
+            if Math.abs(PlayerState.sub-delay) > 0.001: Text {
+                text: "Quitar retraso";
+                color: Theme.accent;
+                font-size: 12px;
+                vertical-alignment: center;
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { PlayerState.reset-sub-delay(); }
+                }
+            }
+        }
+    }
+}
+
 export component PlayerPage inherits Rectangle {
     in property <Title> item;
     callback back();
     // 0 = ninguno, 1 = subtítulos, 2 = audio, 3 = velocidad
     property <int> menu: 0;
+    // Idioma que muestra la columna de variantes del menú de subtítulos.
+    property <string> sub-view;
     property <bool> show-controls: hover.has-hover || !PlayerState.playing || root.menu != 0 || PlayerState.ended || PlayerState.error != "";
     // Fondo transparente: el video de mpv se dibuja debajo de la interfaz.
     background: transparent;
@@ -151,6 +340,15 @@ export component PlayerPage inherits Rectangle {
             }
             if (event.text == "f") {
                 PlayerState.toggle-fullscreen();
+                return accept;
+            }
+            // Retraso de los subtítulos, como en mpv.
+            if (event.text == "z") {
+                PlayerState.change-sub-delay(-0.1);
+                return accept;
+            }
+            if (event.text == "x") {
+                PlayerState.change-sub-delay(0.1);
                 return accept;
             }
             if (event.text == "n" && PlayerState.has-next) {
@@ -259,7 +457,13 @@ export component PlayerPage inherits Rectangle {
     }
 
     // Menús (subtítulos, audio, velocidad)
-    if root.menu != 0: Rectangle {
+    if root.menu == 1: SubtitlesPanel {
+        x: parent.width - self.width - 24px;
+        y: parent.height - 130px - self.height;
+        height: min(self.preferred-height, parent.height - 200px);
+        view <=> root.sub-view;
+    }
+    if root.menu > 1: Rectangle {
         x: parent.width - self.width - 24px;
         y: parent.height - 130px - self.height;
         width: 300px;
@@ -276,24 +480,6 @@ export component PlayerPage inherits Rectangle {
             height: parent.height - 16px;
             menu-list := VerticalLayout {
                 alignment: start;
-                if root.menu == 1: VerticalLayout {
-                    MenuTitle { text: "SUBTÍTULOS"; }
-                    MenuItem {
-                        label: "Desactivados";
-                        selected: PlayerState.subs-off;
-                        clicked => { PlayerState.select-subtitle(-1); }
-                    }
-                    for t in PlayerState.sub-tracks: MenuItem {
-                        label: t.label;
-                        selected: t.selected;
-                        clicked => { PlayerState.select-subtitle(t.id); }
-                    }
-                    if PlayerState.addon-subs.length > 0: MenuTitle { text: "DE LOS ADDONS"; }
-                    for s in PlayerState.addon-subs: MenuItem {
-                        label: s.label;
-                        clicked => { PlayerState.add-addon-subtitle(s.url, s.label); }
-                    }
-                }
                 if root.menu == 2: VerticalLayout {
                     MenuTitle { text: "AUDIO"; }
                     if PlayerState.audio-tracks.length == 0: Text {
@@ -410,7 +596,14 @@ export component PlayerPage inherits Rectangle {
                     text: "   " + PlayerState.time-label;
                 }
                 Rectangle { horizontal-stretch: 1; }
-                IconButton { label: "CC"; clicked => { root.menu = root.menu == 1 ? 0 : 1; } }
+                IconButton {
+                    label: "CC";
+                    clicked => {
+                        root.sub-view = PlayerState.sub-language != "" ? PlayerState.sub-language
+                            : PlayerState.sub-languages.length > 0 ? PlayerState.sub-languages[0].name : "";
+                        root.menu = root.menu == 1 ? 0 : 1;
+                    }
+                }
                 IconButton { icon: Icons.audio; clicked => { root.menu = root.menu == 2 ? 0 : 2; } }
                 IconButton { icon: Icons.settings; clicked => { root.menu = root.menu == 3 ? 0 : 3; } }
                 IconButton { icon: Icons.fullscreen; clicked => { PlayerState.toggle-fullscreen(); } }

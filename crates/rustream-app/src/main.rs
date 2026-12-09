@@ -8,6 +8,7 @@ mod links;
 mod macos;
 mod playback;
 mod settings;
+mod streams;
 
 use rustream_env::DesktopEnv;
 use rustream_player::Player;
@@ -106,7 +107,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             None
         }
     };
-    let _playback_timer = playback::init(&app, player.clone(), server);
+    let _playback_timer = playback::init(&app, player.clone(), server, settings.clone());
     app.on_play_stream(|source| {
         if source.playable {
             playback::play(source.index);

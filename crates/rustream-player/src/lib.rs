@@ -319,6 +319,31 @@ impl Player {
         }
     }
 
+    /// Si mpv elige solo un subtítulo del archivo al abrirlo (según `slang`); con `false`, los
+    /// videos arrancan sin subtítulos.
+    pub fn set_auto_subtitles(&self, enabled: bool) -> Result<(), Error> {
+        Ok(self
+            .mpv()
+            .set_property("sid", if enabled { "auto" } else { "no" })?)
+    }
+
+    /// Retraso de los subtítulos en segundos (positivo: aparecen más tarde).
+    pub fn set_subtitle_delay(&self, seconds: f64) -> Result<(), Error> {
+        Ok(self.mpv().set_property("sub-delay", seconds)?)
+    }
+
+    /// Tamaño de los subtítulos (1 = normal).
+    pub fn set_subtitle_scale(&self, scale: f64) -> Result<(), Error> {
+        Ok(self
+            .mpv()
+            .set_property("sub-scale", scale.clamp(0.3, 3.0))?)
+    }
+
+    /// Altura de los subtítulos: 100 = abajo de todo, menos = más arriba.
+    pub fn set_subtitle_position(&self, position: i64) -> Result<(), Error> {
+        Ok(self.mpv().set_property("sub-pos", position.clamp(0, 150))?)
+    }
+
     /// Agrega un subtítulo externo (URL o archivo) y lo elige.
     pub fn add_subtitle(&self, url: &str, title: &str, lang: &str) -> Result<(), Error> {
         Ok(self

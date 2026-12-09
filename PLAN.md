@@ -91,6 +91,11 @@ El servidor de torrents corre **dentro del mismo proceso** que la app (en un hil
   - Workflow de release probado en GitHub (2026-12-09, a mano, sin release): genera el `.dmg` (43 MB, firma local válida), el instalador de Windows (41 MB), el zip portable (55 MB) y la AppImage (105 MB).
 - Pendiente: probar el instalador de Windows y la AppImage en una PC real; pasar las acciones de GitHub a versiones con Node 24 (avisos de obsolescencia); firma de desarrollador y notarización en macOS (hoy hay que abrir con clic derecho > Abrir); versión para Mac Intel (el `.dmg` es solo arm64); actualización automática.
 
+### Fase 7: Pulido visual y funcional (en curso)
+- **Fuentes del detalle (2026-12-09):** cada fila muestra la calidad grande, el archivo, etiquetas (HDR, Dolby Vision, HEVC, REMUX, BluRay, WEB, CAM), tamaño, seeders, origen e idiomas (de las banderas), y "Instantáneo" si está en la caché de un servicio debrid. Dentro de cada addon se ordenan por calidad, instantáneas, seeders y tamaño.
+- **Subtítulos (2026-12-09):** menú con idiomas a la izquierda (el preferido, español e inglés primero, con la cantidad) y variantes a la derecha (del archivo y de los addons, en un solo lugar); abajo, retraso (pasos de 0,1 s, también con `z` / `x`), tamaño y altura. Se recuerdan el idioma (se carga solo en el próximo video), el tamaño y la altura. Probado con *Night of the Living Dead* (dominio público) y OpenSubtitles.
+- Ideas pendientes: color de acento que combine con el ícono nuevo; subir los subtítulos cuando aparecen los controles; color y fondo de los subtítulos.
+
 **Estimación total hasta el MVP:** unas 8 a 12 semanas de trabajo, según la dedicación.
 
 ## Decisiones pendientes

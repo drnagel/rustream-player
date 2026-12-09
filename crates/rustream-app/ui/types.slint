@@ -31,8 +31,20 @@ export struct CatalogRow {
 /// Una fuente para reproducir, devuelta por un addon.
 export struct StreamSource {
     addon: string,
+    // "4K", "1080p", "720p", "SD" u otra etiqueta corta.
     quality: string,
+    // Archivo o título de la fuente.
+    title: string,
+    // Tamaño, seeders y origen ("2.1 GB · 523 seeds · ThePirateBay"); si no se entiende el
+    // formato del addon, su descripción tal cual.
     info: string,
+    languages: string,
+    // HDR, HEVC, REMUX… separados por " · ".
+    tags: string,
+    // Ya está en la caché de un servicio debrid.
+    instant: bool,
+    seeders: int,
+    size-mb: int,
     url: string,
     playable: bool,
     // Posición en la lista interna de fuentes (para reproducirla con stremio-core).
@@ -74,8 +86,22 @@ export struct TrackItem {
     selected: bool,
 }
 
-/// Un subtítulo ofrecido por un addon (por ejemplo, OpenSubtitles).
-export struct SubItem {
-    url: string,
+/// Un idioma con subtítulos disponibles (del archivo o de los addons).
+export struct SubLanguage {
+    name: string,
+    count: int,
+    // Si el subtítulo activo es de este idioma.
+    selected: bool,
+}
+
+/// Un subtítulo que se puede elegir: una pista del archivo o uno de un addon.
+export struct SubOption {
+    language: string,
     label: string,
+    // "Del archivo · SRT", "OpenSubtitles v3"…
+    detail: string,
+    // Pista de mpv; -1 si es de un addon y todavía no se cargó.
+    track-id: int,
+    url: string,
+    selected: bool,
 }
