@@ -4,7 +4,8 @@ import { Theme, Icons, Icon } from "theme.slint";
 import { SectionTitle } from "widgets.slint";
 import { Title, CatalogRow, StreamSource, Episode } from "types.slint";
 
-export component PosterCard inherits Rectangle {
+/// El póster solo (sin título abajo), como en el encabezado del detalle.
+export component PosterArt inherits Rectangle {
     in property <Title> item;
     callback clicked;
     width: 154px;
@@ -77,6 +78,38 @@ export component PosterCard inherits Rectangle {
     }
 }
 
+/// Póster con el nombre abajo (en filas y grillas).
+export component PosterCard inherits Rectangle {
+    in property <Title> item;
+    callback clicked;
+    width: 154px;
+    height: 231px + 56px;
+    PosterArt {
+        x: 0;
+        y: 0;
+        item: root.item;
+        clicked => { root.clicked(); }
+    }
+    Text {
+        x: 4px;
+        y: 231px + 10px;
+        width: parent.width - 8px;
+        height: 44px;
+        text: root.item.name;
+        color: title-ta.has-hover ? Theme.text : #d6dae3;
+        font-size: 16px;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: top;
+        wrap: word-wrap;
+        overflow: elide;
+        title-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+}
+
 /// Una fila con título y pósters que se desplazan en horizontal.
 export component CatalogRowView inherits VerticalLayout {
     in property <CatalogRow> data;
@@ -84,9 +117,9 @@ export component CatalogRowView inherits VerticalLayout {
     spacing: 12px;
     SectionTitle { text: root.data.title; }
     Flickable {
-        height: 231px;
+        height: 231px + 56px;
         HorizontalLayout {
-            spacing: 16px;
+            spacing: 34px;
             alignment: start;
             for t in root.data.items: PosterCard {
                 item: t;

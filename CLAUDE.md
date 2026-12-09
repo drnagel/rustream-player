@@ -14,7 +14,7 @@ Idioma de trabajo con el usuario: español.
   - funciones que dependen de servidores de Stremio (catálogos premium, calendario, TV en vivo, legacy watchhub)
 - **Reproductor:** mpv vía `libmpv2-rs`. Con mpv no hace falta transcodificar.
 - **Servidor de streaming propio en Rust** con `librqbit`, escuchando solo en `127.0.0.1`, para reemplazar el `server.js` cerrado de Stremio. El MVP solo necesita streaming de torrents por HTTP con soporte de rangos; quedan fuera transcodificación, casting y RAR/ZIP.
-  - Rutas que espera `stremio-core`: `/{infoHash}/{fileIdx}`, `/{infoHash}/{fileIdx}/stats.json`, `/settings` (puerto por defecto 11470).
+  - Rutas que espera `stremio-core`: `/{infoHash}/{fileIdx}`, `/{infoHash}/{fileIdx}/stats.json`, `/settings`. Puerto 11570 (no el 11470 de Stremio, para poder tener los dos abiertos; decidido el 2026-12-09). La app arma las URL con `Server::url()`, no con la del core.
 - **Interfaz:** nativa con **Slint** (decidido el 2026-12-08, después de comparar prototipos visuales en `prototypes/`). El video de mpv se integra en la ventana con OpenGL (render API de libmpv), igual en macOS, Windows y Linux.
   - Iconos: usar iconos vectoriales (`Path`), no símbolos de texto: la fuente por defecto de Slint no tiene muchos símbolos Unicode y salen como cuadritos.
 - **CI:** compilar en macOS, Windows y Linux desde el primer día (GitHub Actions); el empaquetado de Windows (instalador, firma) se hace al momento del release.

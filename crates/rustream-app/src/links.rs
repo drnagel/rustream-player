@@ -10,7 +10,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::time::Duration;
 
-/// Puerto local para pasar enlaces a la instancia abierta (11470 es el servidor de streaming).
+/// Puerto local para pasar enlaces a la instancia abierta (11570 es el servidor de torrents; no se usan los puertos de Stremio).
 const INSTANCE_PORT: u16 = 11471;
 const SCHEMES: [&str; 2] = ["stremio://", "rustream://"];
 

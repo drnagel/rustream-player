@@ -3,7 +3,7 @@
 import { Theme, Icons, Icon } from "theme.slint";
 import { PillButton, SectionTitle, Chip } from "widgets.slint";
 import { Title, CatalogRow, StreamSource, StreamGroup, Episode } from "types.slint";
-import { PosterCard, CatalogRowView, StreamRow, EpisodeRow } from "cards.slint";
+import { PosterCard, PosterArt, CatalogRowView, StreamRow, EpisodeRow } from "cards.slint";
 
 /// Texto de estado ("Cargando…", "Sin resultados", errores).
 component StatusText inherits Text {
@@ -126,11 +126,11 @@ component PosterGrid inherits VerticalLayout {
     // Ancho disponible: lo pasa la pantalla (no se puede usar el ancho del propio layout).
     in property <length> available-width;
     callback open(Title);
-    // Columnas que entran a lo ancho (póster de 154px más 16px de separación).
-    property <int> cols: max(1, floor((root.available-width + 16px) / 170px));
+    // Columnas que entran a lo ancho (póster de 154px más 34px de separación).
+    property <int> cols: max(1, floor((root.available-width + 34px) / 188px));
     spacing: 20px;
     for r in Math.ceil(root.items.length / root.cols): HorizontalLayout {
-        spacing: 16px;
+        spacing: 34px;
         alignment: start;
         for c in root.cols: PosterCard {
             // En la última fila sobran lugares: quedan ocultos.
@@ -302,7 +302,7 @@ export component DetailPage inherits Flickable {
                 padding: 32px;
                 spacing: 28px;
                 alignment: start;
-                PosterCard {
+                PosterArt {
                     item: root.item;
                     y: (parent.height - self.height) / 2;
                 }

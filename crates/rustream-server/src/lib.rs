@@ -54,8 +54,10 @@ const DEFAULT_TRACKERS: [&str; 8] = [
 /// disco de librqbit, y si se juntan muchas el torrent deja de escribir. Las más viejas se cortan.
 const MAX_STREAMS_PER_FILE: usize = 2;
 
-/// Puerto que usa stremio-core por defecto.
-pub const DEFAULT_PORT: u16 = 11470;
+/// Puerto por defecto. No es el 11470 de Stremio: si Rustream lo tomara, el servidor de Stremio
+/// no podría arrancar y Stremio dejaría de reproducir mientras los dos estén abiertos. La app
+/// arma las URL de los torrents con la dirección de este servidor, no con la del core.
+pub const DEFAULT_PORT: u16 = 11570;
 
 /// Ajustes del servidor.
 #[derive(Clone, Debug)]
@@ -112,7 +114,7 @@ pub struct Server {
 }
 
 impl Server {
-    /// URL base, con barra final: `http://127.0.0.1:11470/`.
+    /// URL base, con barra final: `http://127.0.0.1:11570/`.
     pub fn url(&self) -> &str {
         &self.url
     }
