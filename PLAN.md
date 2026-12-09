@@ -83,12 +83,13 @@ El servidor de torrents corre **dentro del mismo proceso** que la app (en un hil
   - Ajustes: tamaño de la caché de torrents (5, 10, 20 o 50 GB) y tiempo de cierre de torrents inactivos (1, 3, 10 o 30 min), en `rustream-settings.json`; se aplican al volver a abrir la app.
   - macOS: `packaging/macos/bundle.py` arma `Rustream Player.app` (libmpv y sus 50 dependencias de Homebrew copiadas a `Contents/Frameworks`, firma local "ad-hoc") y el `.dmg`. El `Info.plist` declara `rustream://` y `stremio://` (este con rango "Alternate"); los enlaces llegan con el evento de Apple "abrir URL" (`src/macos.rs`), con la app abierta o cerrada (probado). La opción de `stremio://` en Ajustes usa Launch Services y guarda el programa anterior. La app agrega las carpetas de Homebrew al `PATH` para que mpv encuentre `yt-dlp`.
   - Windows: instalador con Inno Setup (`packaging/windows/rustream.iss`, registra `rustream://`) más un zip portable. Linux: AppImage con linuxdeploy (`packaging/linux`).
-  - `.github/workflows/release.yml`: con un tag `v*` arma los paquetes en las tres plataformas y crea un release en borrador; con `workflow_dispatch` solo arma los paquetes. Todavía no se corrió en GitHub.
+  - `.github/workflows/release.yml`: con un tag `v*` arma los paquetes en las tres plataformas y crea un release en borrador; con `workflow_dispatch` solo arma los paquetes.
 - **Segunda tanda (2026-12-09):**
   - Ícono nuevo, verde azulado a azul con ondas de "stream" (el naranja con ▶ se parecía a YouTube), generado con `packaging/icons/make_icon.py`. Se usa también en la barra lateral y, en Windows, dentro del `.exe` (`winresource`).
   - Addons por defecto: se quitan WatchHub (legacy), YouTube (canales de `v3-channels.strem.io`, la interfaz no muestra canales) y Archivos locales (`127.0.0.1:11470/local-addon`, que respondía el servidor de Stremio). En los perfiles ya guardados se quitan una sola vez (clave `rustream_addons_cleanup`); después se pueden volver a instalar a mano.
   - Pantalla Descubrir con `CatalogWithFilters` del core: tipo (películas o series), catálogo, género y "Cargar más".
-- Pendiente: correr el workflow de release y probar el instalador de Windows y la AppImage; firma de desarrollador y notarización en macOS (hoy hay que abrir con clic derecho > Abrir); versión para Mac Intel (el `.dmg` es solo arm64); actualización automática.
+  - Workflow de release probado en GitHub (2026-12-09, a mano, sin release): genera el `.dmg` (43 MB, firma local válida), el instalador de Windows (41 MB), el zip portable (55 MB) y la AppImage (105 MB).
+- Pendiente: probar el instalador de Windows y la AppImage en una PC real; pasar las acciones de GitHub a versiones con Node 24 (avisos de obsolescencia); firma de desarrollador y notarización en macOS (hoy hay que abrir con clic derecho > Abrir); versión para Mac Intel (el `.dmg` es solo arm64); actualización automática.
 
 **Estimación total hasta el MVP:** unas 8 a 12 semanas de trabajo, según la dedicación.
 
