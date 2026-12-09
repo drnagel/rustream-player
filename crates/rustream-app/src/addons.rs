@@ -38,6 +38,7 @@ pub fn connect(app: &AppWindow) {
 /// el usuario lo confirme. Nunca se instala sin confirmación.
 pub fn offer_link(link: &str) {
     let url = crate::links::to_manifest_url(link);
+    eprintln!("[links] enlace recibido: {link}");
     with(|b| {
         if let Some(app) = b.app() {
             app.window().set_minimized(false);

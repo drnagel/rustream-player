@@ -3,7 +3,7 @@
 Reproductor multimedia de escritorio escrito en Rust, con interfaz nativa en [Slint](https://slint.dev) y reproducción con [mpv](https://mpv.io).
 Es compatible con el protocolo de addons de Stremio: catálogos, metadatos, fuentes y subtítulos.
 
-> **Estado:** en desarrollo temprano (Fase 5). La interfaz muestra catálogos reales de los addons (inicio, búsqueda, detalle con temporadas y episodios), permite instalar addons como Torrentio pegando la URL de su manifest (o, en Windows y Linux, con los botones "Install" de los sitios si se activa en Ajustes), y reproduce con mpv dentro de la ventana las fuentes con URL directa (incluidas las de debrid) y los tráilers, con subtítulos de OpenSubtitles, elección de audio, "Seguir viendo" y siguiente episodio. Los torrents (por ejemplo, de Torrentio sin debrid) se reproducen con un servidor propio en Rust basado en librqbit. Ver [PLAN.md](PLAN.md).
+> **Estado:** en desarrollo temprano (Fase 6: pulido y releases). La interfaz muestra catálogos reales de los addons (inicio, búsqueda, detalle con temporadas y episodios), permite instalar addons como Torrentio pegando la URL de su manifest (o, en Windows y Linux, con los botones "Install" de los sitios si se activa en Ajustes), y reproduce con mpv dentro de la ventana las fuentes con URL directa (incluidas las de debrid) y los tráilers, con subtítulos de OpenSubtitles, elección de audio, "Seguir viendo" y siguiente episodio. Los torrents (por ejemplo, de Torrentio sin debrid) se reproducen con un servidor propio en Rust basado en librqbit. Ver [PLAN.md](PLAN.md).
 
 ## Características previstas
 
@@ -52,6 +52,11 @@ Variables útiles para desarrollo:
 | `RUSTREAM_MPV_LOG=v` | Muestra el registro de mpv en la terminal |
 
 Atajos del reproductor: espacio (pausa), ← / → (10 segundos), ↑ / ↓ (volumen), `m` (silencio), `n` (siguiente episodio), `f` o doble clic (pantalla completa), Esc (cierra el menú abierto o vuelve). Los botones CC, nota musical y engranaje abren los menús de subtítulos, audio y velocidad.
+
+## Paquetes
+
+- **macOS:** después de `cargo build --release -p rustream-app`, `python3 packaging/macos/bundle.py` arma `dist/Rustream Player.app` y un `.dmg` con libmpv incluido. La app no tiene firma de desarrollador: la primera vez hay que abrirla con clic derecho > Abrir.
+- **Windows y Linux:** el workflow `release.yml` arma un instalador (Inno Setup), un zip portable y una AppImage al subir un tag `v*`.
 
 ## Licencia
 

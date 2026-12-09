@@ -74,10 +74,17 @@ El servidor de torrents corre **dentro del mismo proceso** que la app (en un hil
 - **Estado (2026-12-08):** hecha. `rustream-server` arranca con la app en `127.0.0.1:11470` (si el puerto está ocupado, por ejemplo por Stremio, usa uno libre) y sirve `/{infoHash}/{fileIdx}` con rangos (`-1` elige el archivo más grande; acepta `tr` y `f`), `stats.json` y `settings`. Baja solo el archivo que se reproduce; cierra el torrent 3 minutos después de la última reproducción y recorta la caché (10 GB, en la carpeta de caché del sistema) borrando lo más viejo. Mientras carga, el reproductor muestra peers, velocidad y avance. Probado de punta a punta en la app con el torrent libre de Sintel, con las mismas URL que arma Torrentio (infoHash, fileIdx y trackers). Pendiente para la Fase 6: tamaño de caché y tiempo de cierre configurables en Ajustes.
 - **Arreglos después de probar con Torrentio (2026-12-08):** Torrentio no manda trackers y la DHT de librqbit se caía en macOS, así que no arrancaba ningún torrent. Se parcheó `librqbit-dht` (`vendor/`), se agregaron trackers públicos por defecto, se cortan las conexiones viejas de mpv (que retenían permisos de disco y trababan el torrent) y el reproductor muestra un error si no puede abrir la fuente.
 
-### Fase 6: Pulido y releases (continuo)
+### Fase 6: Pulido y releases (continuo) 🟡 en curso
 - Biblioteca, ajustes, pantalla de addons y estados de carga y error.
 - Empaquetado: `.dmg` para macOS, instalador `.msi` o `.exe` para Windows y AppImage para Linux, generados por la CI al crear un tag.
 - Firma de código y actualización automática, cuando haga falta.
+- **Primera tanda (2026-12-09):**
+  - Biblioteca: pantalla con grilla y filtro (todo, películas, series) y botón "Mi biblioteca" en el detalle (`AddToLibrary` / `RemoveFromLibrary` del core). Los títulos vistos sin agregarlos quedan como temporales y solo aparecen en "Seguir viendo".
+  - Ajustes: tamaño de la caché de torrents (5, 10, 20 o 50 GB) y tiempo de cierre de torrents inactivos (1, 3, 10 o 30 min), en `rustream-settings.json`; se aplican al volver a abrir la app.
+  - macOS: `packaging/macos/bundle.py` arma `Rustream Player.app` (libmpv y sus 50 dependencias de Homebrew copiadas a `Contents/Frameworks`, firma local "ad-hoc") y el `.dmg`. El `Info.plist` declara `rustream://` y `stremio://` (este con rango "Alternate"); los enlaces llegan con el evento de Apple "abrir URL" (`src/macos.rs`), con la app abierta o cerrada (probado). La opción de `stremio://` en Ajustes usa Launch Services y guarda el programa anterior. La app agrega las carpetas de Homebrew al `PATH` para que mpv encuentre `yt-dlp`.
+  - Windows: instalador con Inno Setup (`packaging/windows/rustream.iss`, registra `rustream://`) más un zip portable. Linux: AppImage con linuxdeploy (`packaging/linux`).
+  - `.github/workflows/release.yml`: con un tag `v*` arma los paquetes en las tres plataformas y crea un release en borrador; con `workflow_dispatch` solo arma los paquetes. Todavía no se corrió en GitHub.
+- Pendiente: correr el workflow de release y probar el instalador de Windows y la AppImage; ícono en el `.exe`; pantalla Descubrir; quitar los addons por defecto que dependen de servidores de Stremio; firma de desarrollador y notarización en macOS (hoy hay que abrir con clic derecho > Abrir); versión para Mac Intel (el `.dmg` es solo arm64); actualización automática.
 
 **Estimación total hasta el MVP:** unas 8 a 12 semanas de trabajo, según la dedicación.
 

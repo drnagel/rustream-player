@@ -1,7 +1,8 @@
 //! Enlaces de instalación de addons (`stremio://…/manifest.json` y `rustream://…`).
 //!
-//! - Registro opcional de Rustream como programa para `stremio://` (Windows y Linux; en macOS
-//!   hace falta la app empaquetada, Fase 6). Al desactivarlo se restaura el programa anterior.
+//! - Registro opcional de Rustream como programa para `stremio://` (Windows: registro; Linux:
+//!   `xdg-mime`; macOS: Launch Services, solo con la app empaquetada). Al desactivarlo se
+//!   restaura el programa anterior.
 //! - Instancia única: si Rustream ya está abierto, la nueva instancia le pasa el enlace por un
 //!   socket local (`127.0.0.1`) y se cierra.
 
@@ -66,10 +67,10 @@ pub fn listen(on_link: impl Fn(String) + Send + 'static) {
 
 /// Si en este sistema se puede registrar el esquema `stremio://` desde la app.
 pub fn can_register() -> bool {
-    cfg!(any(
-        target_os = "windows",
-        all(unix, not(target_os = "macos"))
-    ))
+    #[cfg(target_os = "macos")]
+    return crate::macos::can_register();
+    #[cfg(not(target_os = "macos"))]
+    true
 }
 
 /// Registra Rustream para `stremio://`. Devuelve el programa que lo tenía antes (para restaurarlo).
@@ -193,14 +194,12 @@ mod platform {
 
 #[cfg(target_os = "macos")]
 mod platform {
-    const MESSAGE: &str = "En macOS se va a poder activar cuando la app esté empaquetada (Fase 6).";
-
     pub fn register(_exe: &str) -> Result<Option<String>, String> {
-        Err(MESSAGE.into())
+        crate::macos::register_stremio()
     }
 
-    pub fn unregister(_previous: Option<&str>) -> Result<(), String> {
-        Ok(())
+    pub fn unregister(previous: Option<&str>) -> Result<(), String> {
+        crate::macos::unregister_stremio(previous)
     }
 }
 

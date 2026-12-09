@@ -120,6 +120,52 @@ export component SearchPage inherits Flickable {
     }
 }
 
+/// Biblioteca: los títulos agregados, en una grilla, con filtro por tipo.
+export component LibraryPage inherits Flickable {
+    in property <[Title]> items;
+    in property <int> filter;
+    in property <string> status;
+    callback select-filter(int);
+    callback open(Title);
+    // Columnas que entran a lo ancho (póster de 154px más 16px de separación).
+    property <int> cols: max(1, floor((root.width - 56px + 16px) / 170px));
+    VerticalLayout {
+        padding: 28px;
+        padding-top: 8px;
+        spacing: 20px;
+        alignment: start;
+        Text {
+            text: "Biblioteca";
+            color: Theme.text;
+            font-size: 26px;
+            font-weight: 800;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            for label[i] in ["Todo", "Películas", "Series"]: Chip {
+                label: label;
+                active: i == root.filter;
+                clicked => { root.select-filter(i); }
+            }
+        }
+        if root.status != "": StatusText { text: root.status; }
+        VerticalLayout {
+            spacing: 20px;
+            for r in Math.ceil(root.items.length / root.cols): HorizontalLayout {
+                spacing: 16px;
+                alignment: start;
+                for c in root.cols: PosterCard {
+                    // En la última fila sobran lugares: quedan ocultos.
+                    visible: r * root.cols + c < root.items.length;
+                    item: root.items[r * root.cols + c];
+                    clicked => { root.open(root.items[r * root.cols + c]); }
+                }
+            }
+        }
+    }
+}
+
 export component DetailPage inherits Flickable {
     in property <Title> item;
     in property <string> status;
@@ -133,6 +179,8 @@ export component DetailPage inherits Flickable {
     in property <int> selected-quality;
     in property <string> streams-status;
     in property <bool> can-play;
+    in property <bool> in-library;
+    callback toggle-library();
     callback back();
     callback play(StreamSource);
     callback play-first();
@@ -208,7 +256,12 @@ export component DetailPage inherits Flickable {
                         alignment: start;
                         padding-top: 4px;
                         if root.can-play: PillButton { label: "Reproducir"; icon: Icons.play; clicked => { root.play-first(); } }
-                        PillButton { label: "Mi biblioteca"; icon: Icons.plus; primary: false; }
+                        PillButton {
+                            label: root.in-library ? "En mi biblioteca" : "Mi biblioteca";
+                            icon: root.in-library ? Icons.check : Icons.plus;
+                            primary: false;
+                            clicked => { root.toggle-library(); }
+                        }
                     }
                 }
             }

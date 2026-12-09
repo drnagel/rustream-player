@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Rustream Player
+Comment=Reproductor compatible con addons de Stremio
+Exec=rustream-player %u
+Icon=rustream-player
+Terminal=false
+Categories=AudioVideo;Video;Player;
+MimeType=x-scheme-handler/rustream;

@@ -4,6 +4,8 @@ mod addons;
 mod bridge;
 mod images;
 mod links;
+#[cfg(target_os = "macos")]
+mod macos;
 mod playback;
 mod settings;
 
@@ -26,7 +28,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rustream_server::VERSION,
     );
 
-    // Datos locales (perfil, addons, biblioteca) y caché de imágenes.
+    #[cfg(target_os = "macos")]
+    macos::extend_path();
+
     // Un enlace stremio:// o rustream:// (botón "Install" de un sitio de addons). Si Rustream ya
     // está abierto, se lo pasa a esa ventana y esta instancia termina.
     let link = links::from_args(std::env::args().skip(1));
@@ -36,6 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    // Datos locales (perfil, addons, biblioteca) y caché de imágenes.
     // RUSTREAM_DATA_DIR permite usar otra carpeta (para pruebas).
     let data_dir = std::env::var_os("RUSTREAM_DATA_DIR")
         .map(std::path::PathBuf::from)
@@ -68,9 +73,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     bridge::start(&app, runtime, rx, cache_dir);
     addons::connect(&app);
-    connect_settings(&app, settings);
+    connect_settings(&app, settings.clone());
     links::listen(|link| {
         let _ = slint::invoke_from_event_loop(move || addons::offer_link(&link));
+    });
+    // En macOS los enlaces no llegan como argumento sino con un evento de Apple.
+    #[cfg(target_os = "macos")]
+    macos::listen_urls(|link| {
+        if links::is_addon_link(&link) {
+            let _ = slint::invoke_from_event_loop(move || addons::offer_link(&link));
+        }
     });
     if let Some(link) = &link {
         addons::offer_link(link);
@@ -78,7 +90,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Reproducción: mpv más el modelo Player de stremio-core (progreso, subtítulos, siguiente).
     // Servidor local de torrents (librqbit), en 127.0.0.1.
-    let server = match rustream_server::start(rustream_server::Config::new(torrent_dir)) {
+    let mut server_config = rustream_server::Config::new(torrent_dir);
+    {
+        let settings = settings.borrow();
+        server_config.cache_limit = settings.cache_limit_gb * 1024 * 1024 * 1024;
+        server_config.idle_timeout = std::time::Duration::from_secs(settings.idle_minutes * 60);
+    }
+    let server = match rustream_server::start(server_config) {
         Ok(server) => {
             eprintln!("[server] escuchando en {}", server.url());
             Some(server)
@@ -202,6 +220,65 @@ fn connect_settings(
     app.set_version(env!("CARGO_PKG_VERSION").into());
     app.set_links_supported(links::can_register());
     app.set_stremio_links(settings.borrow().stremio_links);
+    let position = |values: &[u64], value: u64| {
+        values
+            .iter()
+            .position(|v| *v == value)
+            .map_or(-1, |i| i as i32)
+    };
+    app.set_cache_size(position(
+        &settings::CACHE_SIZES_GB,
+        settings.borrow().cache_limit_gb,
+    ));
+    app.set_idle_time(position(
+        &settings::IDLE_MINUTES,
+        settings.borrow().idle_minutes,
+    ));
+    // Tamaño de la caché y cierre de torrents: se guardan y se aplican al volver a abrir la app.
+    let save_torrent_setting = {
+        let weak = app.as_weak();
+        let settings = settings.clone();
+        move |change: &dyn Fn(&mut settings::Settings)| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut settings = settings.borrow_mut();
+            change(&mut settings);
+            let (message, error) = match settings.save() {
+                Ok(()) => (
+                    "Guardado. Se aplica la próxima vez que abras Rustream.".to_string(),
+                    false,
+                ),
+                Err(e) => (format!("No se pudo guardar el ajuste: {e}"), true),
+            };
+            app.set_settings_status(message.into());
+            app.set_settings_status_error(error);
+        }
+    };
+    app.on_select_cache_size({
+        let save = save_torrent_setting.clone();
+        let weak = app.as_weak();
+        move |index| {
+            let Some(&gb) = settings::CACHE_SIZES_GB.get(index as usize) else {
+                return;
+            };
+            save(&|s| s.cache_limit_gb = gb);
+            if let Some(app) = weak.upgrade() {
+                app.set_cache_size(index);
+            }
+        }
+    });
+    app.on_select_idle_time({
+        let save = save_torrent_setting;
+        let weak = app.as_weak();
+        move |index| {
+            let Some(&minutes) = settings::IDLE_MINUTES.get(index as usize) else {
+                return;
+            };
+            save(&|s| s.idle_minutes = minutes);
+            if let Some(app) = weak.upgrade() {
+                app.set_idle_time(index);
+            }
+        }
+    });
     let weak = app.as_weak();
     app.on_set_stremio_links(move |enable| {
         let Some(app) = weak.upgrade() else { return };

@@ -1,7 +1,7 @@
 // Pantalla de ajustes y "Acerca de".
 
 import { Theme } from "theme.slint";
-import { SectionTitle } from "widgets.slint";
+import { SectionTitle, Chip } from "widgets.slint";
 
 component Switch inherits Rectangle {
     in-out property <bool> checked;
@@ -43,7 +43,11 @@ export component SettingsPage inherits Flickable {
     in property <bool> links-supported;
     in property <string> status;
     in property <bool> status-error;
+    in property <int> cache-size;
+    in property <int> idle-time;
     callback set-stremio-links(bool);
+    callback select-cache-size(int);
+    callback select-idle-time(int);
     VerticalLayout {
         padding: 28px;
         padding-top: 8px;
@@ -77,7 +81,7 @@ export component SettingsPage inherits Flickable {
                         wrap: word-wrap;
                     }
                     if !root.links-supported: Text {
-                        text: "En macOS se va a poder activar cuando la app esté empaquetada (Fase 6).";
+                        text: "En macOS hace falta abrir Rustream Player desde la app empaquetada (.app).";
                         color: Theme.accent;
                         font-size: 12px;
                         wrap: word-wrap;
@@ -92,6 +96,61 @@ export component SettingsPage inherits Flickable {
                 }
             }
         }
+
+        SectionTitle { text: "Torrents"; }
+        Card {
+            VerticalLayout {
+                padding: 18px;
+                spacing: 16px;
+                VerticalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Tamaño máximo de la caché";
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: "Cuando se llena, se borran los torrents más viejos.";
+                        color: Theme.muted;
+                        font-size: 12px;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        for label[i] in ["5 GB", "10 GB", "20 GB", "50 GB"]: Chip {
+                            label: label;
+                            active: i == root.cache-size;
+                            clicked => { root.select-cache-size(i); }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Cerrar un torrent después de dejar de verlo";
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: "Mientras está abierto se sigue bajando y compartiendo.";
+                        color: Theme.muted;
+                        font-size: 12px;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        for label[i] in ["1 min", "3 min", "10 min", "30 min"]: Chip {
+                            label: label;
+                            active: i == root.idle-time;
+                            clicked => { root.select-idle-time(i); }
+                        }
+                    }
+                }
+            }
+        }
+
         if root.status != "": Text {
             text: root.status;
             color: root.status-error ? #ff6b6b : #51cf66;

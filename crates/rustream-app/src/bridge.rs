@@ -15,7 +15,10 @@ use futures::StreamExt;
 use rustream_env::model::{actions, CoreEvent, CoreRuntime, DesktopModel, DesktopModelField};
 use rustream_env::stremio_core::models::catalogs_with_extra::CatalogsWithExtra;
 use rustream_env::stremio_core::models::common::{Loadable, ResourceLoadable};
+use rustream_env::stremio_core::runtime::msg::{Action, ActionCtx};
+use rustream_env::stremio_core::runtime::RuntimeAction;
 use rustream_env::stremio_core::types::addon::{Descriptor, ResourceRequest};
+use rustream_env::stremio_core::types::library::LibraryItem;
 use rustream_env::stremio_core::types::resource::{
     MetaItemPreview, Stream, StreamSource as CoreSource, Video,
 };
@@ -77,6 +80,10 @@ pub(crate) struct Bridge {
     /// Calidad elegida en el filtro (`None` = todas).
     selected_quality: Option<String>,
     addons_key: String,
+
+    /// Filtro de la biblioteca: 0 = todo, 1 = películas, 2 = series.
+    library_filter: i32,
+    library_key: String,
 }
 
 /// Arranca el puente: conecta los callbacks, pide los catálogos de inicio y escucha los cambios
@@ -112,6 +119,8 @@ pub fn start(app: &AppWindow, runtime: CoreRuntime, rx: Receiver<CoreEvent>, cac
             streams_key: String::new(),
             selected_quality: None,
             addons_key: String::new(),
+            library_filter: 0,
+            library_key: String::new(),
         })
     });
 
@@ -122,6 +131,14 @@ pub fn start(app: &AppWindow, runtime: CoreRuntime, rx: Receiver<CoreEvent>, cac
         schedule_refresh();
     });
     app.on_select_episode(select_episode);
+    app.on_toggle_library(toggle_library);
+    app.on_select_library_filter(|filter| {
+        with(|b| {
+            b.library_filter = filter;
+            b.library_key.clear();
+        });
+        schedule_refresh();
+    });
     app.on_select_quality(|index| {
         with(|b| {
             b.selected_quality = if index <= 0 {
@@ -195,9 +212,7 @@ pub(crate) fn with<R>(f: impl FnOnce(&mut Bridge) -> R) -> Option<R> {
     BRIDGE.with(|cell| cell.borrow_mut().as_mut().map(f))
 }
 
-pub(crate) fn dispatch(
-    action: rustream_env::stremio_core::runtime::RuntimeAction<DesktopEnv, DesktopModel>,
-) {
+pub(crate) fn dispatch(action: RuntimeAction<DesktopEnv, DesktopModel>) {
     // Se clona el runtime para no tener el puente prestado mientras el core procesa la acción.
     if let Some(runtime) = with(|b| b.runtime.clone()) {
         runtime.dispatch(action);
@@ -286,6 +301,45 @@ fn select_episode(episode: Episode) {
     }
 }
 
+/// Agrega el título abierto a la biblioteca o lo quita.
+fn toggle_library() {
+    let action = with(|b| {
+        let (_, id) = b.open.clone()?;
+        let model = b.runtime.model().ok()?;
+        let action = if in_library(&model, &id) {
+            ActionCtx::RemoveFromLibrary(id)
+        } else {
+            let meta = model
+                .meta_details
+                .meta_items
+                .iter()
+                .find_map(|m| match &m.content {
+                    Some(Loadable::Ready(meta)) if meta.preview.id == id => Some(meta),
+                    _ => None,
+                })?;
+            ActionCtx::AddToLibrary(meta.preview.clone())
+        };
+        Some(RuntimeAction {
+            field: None,
+            action: Action::Ctx(action),
+        })
+    })
+    .flatten();
+    if let Some(action) = action {
+        dispatch(action);
+    }
+}
+
+/// Si el título está en la biblioteca (los vistos sin agregarlos quedan como temporales).
+fn in_library(model: &DesktopModel, id: &str) -> bool {
+    model
+        .ctx
+        .library
+        .items
+        .get(id)
+        .is_some_and(|item| !item.removed && !item.temp)
+}
+
 // ---------------------------------------------------------------------------------------------
 // Del modelo a la interfaz
 // ---------------------------------------------------------------------------------------------
@@ -350,8 +404,86 @@ impl Bridge {
             app.set_addons(ModelRc::new(VecModel::from(crate::addons::rows(addons))));
         }
 
+        // Biblioteca
+        self.refresh_library(&app, &model);
+
         // Detalle
+        if let Some((_, id)) = &self.open {
+            app.set_in_library(in_library(&model, id));
+        }
         self.refresh_detail(&app, &model, addons);
+    }
+
+    fn refresh_library(&mut self, app: &AppWindow, model: &DesktopModel) {
+        let kind = match self.library_filter {
+            1 => Some("movie"),
+            2 => Some("series"),
+            _ => None,
+        };
+        let mut items: Vec<&LibraryItem> = model
+            .ctx
+            .library
+            .items
+            .values()
+            .filter(|item| !item.removed && !item.temp)
+            .filter(|item| kind.is_none_or(|k| item.r#type == k))
+            .collect();
+        // Lo último que se agregó o se miró, primero.
+        items.sort_by_key(|item| std::cmp::Reverse(item.mtime));
+        let titles: Vec<Title> = items.iter().map(|i| self.library_title(i)).collect();
+        let key = format!(
+            "{}|{}",
+            self.library_filter,
+            titles
+                .iter()
+                .map(|t| format!("{}{}{}", t.id, t.has_poster, (t.progress * 100.0) as u32))
+                .collect::<String>()
+        );
+        if key == self.library_key {
+            return;
+        }
+        self.library_key = key;
+        app.set_library_status(
+            if !titles.is_empty() {
+                ""
+            } else if kind.is_some() {
+                "No hay títulos de este tipo en tu biblioteca."
+            } else {
+                "Tu biblioteca está vacía. Agregá títulos con el botón \"Mi biblioteca\" del detalle."
+            }
+            .into(),
+        );
+        app.set_library_filter(self.library_filter);
+        app.set_library_items(ModelRc::new(VecModel::from(titles)));
+    }
+
+    /// Un título de la biblioteca, con su progreso.
+    fn library_title(&mut self, library_item: &LibraryItem) -> Title {
+        let (c1, c2) = fallback_colors(&library_item.id);
+        let poster = self.image_opt(library_item.poster.as_ref(), Kind::Poster);
+        let state = &library_item.state;
+        let progress = if state.duration > 0 {
+            (state.time_offset as f32 / state.duration as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        Title {
+            id: library_item.id.as_str().into(),
+            kind: library_item.r#type.as_str().into(),
+            name: library_item.name.as_str().into(),
+            c1,
+            c2,
+            progress,
+            has_poster: poster.is_some(),
+            poster: poster.unwrap_or_default(),
+            poster_url: library_item
+                .poster
+                .as_ref()
+                .map(|u| u.to_string())
+                .unwrap_or_default()
+                .into(),
+            ..Default::default()
+        }
     }
 
     /// Convierte los catálogos ya cargados en filas, con una clave para saber si cambiaron.
@@ -663,34 +795,7 @@ impl Bridge {
         }
         let titles: Vec<Title> = items
             .iter()
-            .map(|item| {
-                let library_item = &item.library_item;
-                let (c1, c2) = fallback_colors(&library_item.id);
-                let poster = self.image_opt(library_item.poster.as_ref(), Kind::Poster);
-                let state = &library_item.state;
-                let progress = if state.duration > 0 {
-                    (state.time_offset as f32 / state.duration as f32).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                Title {
-                    id: library_item.id.as_str().into(),
-                    kind: library_item.r#type.as_str().into(),
-                    name: library_item.name.as_str().into(),
-                    c1,
-                    c2,
-                    progress,
-                    has_poster: poster.is_some(),
-                    poster: poster.unwrap_or_default(),
-                    poster_url: library_item
-                        .poster
-                        .as_ref()
-                        .map(|u| u.to_string())
-                        .unwrap_or_default()
-                        .into(),
-                    ..Default::default()
-                }
-            })
+            .map(|item| self.library_title(&item.library_item))
             .collect();
         let key = format!(
             "cw|{}",

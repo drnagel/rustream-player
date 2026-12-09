@@ -48,7 +48,16 @@ Idioma de trabajo con el usuario: español.
 - Servidor de torrents (`rustream-server`): `start(Config)` lo arranca en su propio hilo con su runtime de tokio (axum + librqbit con rustls, sin OpenSSL). Una subcarpeta por infoHash en la caché (`~/Library/Caches/Rustream/torrents`, o `RUSTREAM_DATA_DIR/torrents`). `playback.rs` arma la URL del torrent igual que stremio-core y muestra el estado con `Server::status`. Para probarlo solo: `cargo run -p rustream-server --example serve -- carpeta` (con `RUSTREAM_IDLE_SECS`). Para pruebas usar torrents libres (Sintel: `08ada5a7a6183aae1e09d831df6748d566095a10`, archivo 5), no contenido con derechos, y probarlos sin trackers, porque Torrentio no los manda.
   - `vendor/librqbit-dht`: copia parcheada (con `[patch.crates-io]`) porque en macOS la DHT original se cae con "Can't assign requested address" y sin DHT los torrents de Torrentio no arrancan. Ver `vendor/README.md`. Además: `ipv4_only` y una lista de trackers públicos por defecto.
   - Cada lectura abierta de librqbit retiene un permiso de disco: el servidor corta las conexiones viejas de un mismo archivo (máximo 2) y sube los permisos a 64. Si no, mpv al saltar deja conexiones colgadas y el torrent deja de escribir.
-- Enlaces e instancia única: `rustream-app/src/links.rs` (puerto local 11471). Ajustes propios en `rustream-settings.json` (`settings.rs`).
+- Enlaces e instancia única: `rustream-app/src/links.rs` (puerto local 11471). Ajustes propios en `rustream-settings.json` (`settings.rs`: enlaces `stremio://`, caché y cierre de torrents, que se aplican al reiniciar).
+- macOS (`rustream-app/src/macos.rs`, objc2): los enlaces llegan con el evento de Apple "abrir URL" (no como argumento), `stremio://` se elige con Launch Services (solo con el `.app`) y se agrega Homebrew al `PATH` (yt-dlp).
+- Biblioteca: se muestran los ítems con `!removed && !temp`; el botón del detalle usa `AddToLibrary` / `RemoveFromLibrary`.
+
+## Empaquetado (`packaging/`, `.github/workflows/release.yml`)
+
+- macOS: `python3 packaging/macos/bundle.py` (después de `cargo build --release -p rustream-app`) arma `dist/Rustream Player.app` y el `.dmg`; `--no-dmg` para solo el `.app`. Bundle id `io.github.drnagel.rustream-player`. Para probar con un perfil de prueba: `open --env RUSTREAM_DATA_DIR=… -a "dist/Rustream Player.app" "rustream://…"`. Ojo: abrir el `.app` lo registra en Launch Services para `rustream://`.
+- Windows: Inno Setup (`packaging/windows/rustream.iss`). Linux: AppImage con linuxdeploy. Ícono en `packaging/icons` (provisorio).
+- El release se dispara con un tag `v*` y queda en borrador.
+- Los clics en segundo plano (accesibilidad) no le llegan a Slint: para probar la interfaz hace falta control de pantalla o variables de entorno.
 - La fuente de Slint no tiene emojis: los textos de los addons pasan por `clean_text` (bridge.rs).
 - La interfaz está separada en `ui/` (`theme`, `widgets`, `types`, `cards`, `sidebar`, `pages`, `player`, `app`). En un componente que hereda de un layout no usar nombres de propiedad como `row` o `col` (ya existen).
 
