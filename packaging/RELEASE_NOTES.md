@@ -7,6 +7,7 @@
 | Windows 10/11 (installer) | `Rustream-Player-{{VERSION}}-windows-x64-setup.exe` |
 | Windows (portable, no install) | `Rustream-Player-{{VERSION}}-windows-x64-portable.zip` |
 | Linux x86_64 | `Rustream-Player-{{VERSION}}-linux-x86_64.AppImage` |
+| Linux ARM64 (aarch64) | `Rustream-Player-{{VERSION}}-linux-aarch64.AppImage` |
 
 ### macOS (macOS 15 Sequoia or later)
 
@@ -24,8 +25,8 @@
 ### Linux
 
 ```bash
-chmod +x Rustream-Player-{{VERSION}}-linux-x86_64.AppImage
-./Rustream-Player-{{VERSION}}-linux-x86_64.AppImage
+chmod +x Rustream-Player-{{VERSION}}-linux-*.AppImage
+./Rustream-Player-{{VERSION}}-linux-*.AppImage
 ```
 
 If it doesn't start, FUSE 2 may be missing (on Ubuntu: `sudo apt install libfuse2t64`).

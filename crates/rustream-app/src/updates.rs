@@ -235,7 +235,12 @@ fn asset_suffix() -> String {
     } else if cfg!(target_os = "windows") {
         "-windows-x64-setup.exe".into()
     } else {
-        "-linux-x86_64.AppImage".into()
+        let arch = if cfg!(target_arch = "aarch64") {
+            "aarch64"
+        } else {
+            "x86_64"
+        };
+        format!("-linux-{arch}.AppImage")
     }
 }
 

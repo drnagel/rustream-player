@@ -36,6 +36,12 @@ jobs:
           - name: Linux
             artifact: linux
             os: ubuntu-24.04
+            arch: x86_64
+          # Máquina ARM de GitHub (gratis en repositorios públicos): AppImage nativo para aarch64.
+          - name: Linux ARM
+            artifact: linux-aarch64
+            os: ubuntu-24.04-arm
+            arch: aarch64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -187,7 +193,7 @@ jobs:
       - name: Package (Linux)
         if: runner.os == 'Linux'
         run: |
-          curl -fsSL -o linuxdeploy https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          curl -fsSL -o linuxdeploy "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-${{ matrix.arch }}.AppImage"
           chmod +x linuxdeploy
           mkdir -p dist AppDir/usr/share/doc/rustream-player
           cp LICENSE packaging/THIRD-PARTY-NOTICES.md AppDir/usr/share/doc/rustream-player/
@@ -198,7 +204,7 @@ jobs:
             --desktop-file packaging/linux/rustream-player.desktop \
             --icon-file rustream-player.png \
             --output appimage
-          mv Rustream_Player*.AppImage "dist/Rustream-Player-$VERSION-linux-x86_64.AppImage"
+          mv Rustream_Player*.AppImage "dist/Rustream-Player-$VERSION-linux-${{ matrix.arch }}.AppImage"
 
       - uses: actions/upload-artifact@v7
         with:

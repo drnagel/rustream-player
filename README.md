@@ -61,6 +61,7 @@ Get the latest version from the [Releases page](https://github.com/drnagel/rustr
 | macOS 15 or later, Intel | `Rustream-Player-…-macos-x86_64.dmg` |
 | Windows 10/11 | `…-windows-x64-setup.exe` (installer) or `…-windows-x64-portable.zip` |
 | Linux x86_64 | `…-linux-x86_64.AppImage` |
+| Linux ARM64 | `…-linux-aarch64.AppImage` |
 
 The builds are not signed by Apple or Microsoft yet, so the first launch needs one extra click:
 
@@ -83,7 +84,7 @@ cargo run -p rustream-app
 ### Packages
 
 - **macOS:** after `cargo build --release -p rustream-app`, run `python3 packaging/macos/bundle.py` to build `dist/Rustream Player.app` and a `.dmg` with libmpv included.
-- **All platforms:** pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml), which builds the `.dmg` files, a Windows installer (Inno Setup) and portable zip, and an AppImage, and leaves a draft release.
+- **All platforms:** pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml), which builds the `.dmg` files, a Windows installer (Inno Setup) and portable zip, and AppImages for x86_64 and ARM64, and leaves a draft release.
 
 ### Translations
 
