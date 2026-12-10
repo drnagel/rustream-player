@@ -11,6 +11,7 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 use super::{with, Playback, DEVICE};
 use crate::bridge;
 use crate::cast::{self, Command, Device, Event, Media};
+use crate::i18n::{tr, trf};
 use crate::{AppWindow, PlayerState, TrackItem};
 use rustream_env::model::actions;
 
@@ -98,21 +99,19 @@ impl Playback {
 
     /// Lo que se está viendo, listo para el Chromecast (sin el subtítulo).
     fn cast_media(&self, device: &Device) -> Result<(Media, std::net::Ipv4Addr), String> {
-        let url = self
-            .current_url
-            .clone()
-            .ok_or("no hay nada reproduciéndose")?;
-        let ip = cast::local_ip_for(device.ip)
-            .ok_or("no se encontró la red local por la que se llega al Chromecast")?;
+        let url = self.current_url.clone().ok_or(tr("nothing is playing"))?;
+        let ip = cast::local_ip_for(device.ip).ok_or(tr(
+            "couldn't find the local network that reaches the Chromecast",
+        ))?;
         let server = self.server.as_ref();
         let cast_url = if let Some(server) = server.filter(|s| url.starts_with(s.url())) {
             server.lan_url(ip, &url).map_err(|e| e.to_string())?
         } else if url.contains("youtube.com/") || url.contains("youtu.be/") {
-            return Err("los videos de YouTube no se pueden enviar desde Rustream".into());
+            return Err(tr("YouTube videos can't be cast from Rustream").into());
         } else if url.starts_with("http") && !is_local_url(&url) {
             url.clone()
         } else {
-            return Err("esta fuente no se puede enviar (está en esta computadora)".into());
+            return Err(tr("this stream can't be cast (it's on this computer)").into());
         };
         // El nombre del archivo dice el formato.
         let session = self.session.as_ref();
@@ -124,7 +123,7 @@ impl Playback {
             .and_then(|s| s.hints.filename.clone())
             .or(torrent_name)
             .unwrap_or_else(|| url.clone());
-        let app = self.app.upgrade().ok_or("la ventana se cerró")?;
+        let app = self.app.upgrade().ok_or(tr("the window was closed"))?;
         let title = app.get_selected();
         let episode = app.global::<PlayerState>().get_episode().to_string();
         let image = Some(title.poster_url.to_string()).filter(|u| u.starts_with("http"));
@@ -166,7 +165,7 @@ impl Playback {
         let (media, ip) = match self.cast_media(&device) {
             Ok(found) => found,
             Err(error) => {
-                self.toast(&format!("No se puede enviar: {error}"));
+                self.toast(&trf("Can't cast: {}", &[&error]));
                 return;
             }
         };
@@ -222,7 +221,7 @@ impl Playback {
             let state = app.global::<PlayerState>();
             state.set_casting(true);
             state.set_cast_device(device.name.as_str().into());
-            state.set_cast_message("Preparando…".into());
+            state.set_cast_message(tr("Preparing…").into());
             state.set_cast_failed(false);
         }
     }
@@ -246,7 +245,7 @@ impl Playback {
             generation,
             status: cast::Status::default(),
             has_status: false,
-            message: "Conectando…".into(),
+            message: tr("Connecting…").into(),
             failed: false,
         });
         if let Some(app) = self.app.upgrade() {
@@ -263,11 +262,11 @@ impl Playback {
             return;
         };
         match event {
-            Event::Loading => cast.message = "Cargando el video…".into(),
+            Event::Loading => cast.message = tr("Loading the video…").into(),
             Event::Status(status) => {
                 if !cast.failed {
                     cast.message = if status.buffering {
-                        "Cargando el video…".into()
+                        tr("Loading the video…").into()
                     } else {
                         String::new()
                     };
@@ -284,8 +283,8 @@ impl Playback {
                 self.cast = None;
                 self.finish_cast(time);
                 match error {
-                    Some(error) => self.toast(&format!("Se cortó la transmisión: {error}")),
-                    None => self.toast("Se dejó de transmitir"),
+                    Some(error) => self.toast(&trf("Casting stopped: {}", &[&error])),
+                    None => self.toast(tr("Stopped casting")),
                 }
                 return;
             }

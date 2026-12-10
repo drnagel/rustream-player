@@ -1,71 +1,154 @@
+<div align="center">
+
+<img src="packaging/icons/icon-256.png" width="112" alt="Rustream Player icon">
+
 # Rustream Player
 
-Reproductor multimedia de escritorio escrito en Rust, con interfaz nativa en [Slint](https://slint.dev) y reproducción con [mpv](https://mpv.io).
-Es compatible con el protocolo de addons de Stremio: catálogos, metadatos, fuentes y subtítulos.
+**A fast, native desktop media player written in Rust, compatible with Stremio addons.**
 
-> **Estado:** en desarrollo temprano (Fase 6: pulido y releases). La interfaz muestra catálogos reales de los addons (inicio, búsqueda, detalle con temporadas y episodios), permite instalar addons como Torrentio pegando la URL de su manifest (o, en Windows y Linux, con los botones "Install" de los sitios si se activa en Ajustes), y reproduce con mpv dentro de la ventana las fuentes con URL directa (incluidas las de debrid) y los tráilers, con subtítulos de OpenSubtitles, elección de audio, "Seguir viendo" y siguiente episodio. Los torrents (por ejemplo, de Torrentio sin debrid) se reproducen con un servidor propio en Rust basado en librqbit. Ver [PLAN.md](PLAN.md).
+Native UI built with [Slint](https://slint.dev) · playback by [mpv](https://mpv.io) · built-in torrent streaming with [librqbit](https://github.com/ikatson/rqbit) · no account, no telemetry
 
-## Características previstas
+[![Latest release](https://img.shields.io/github/v/release/drnagel/rustream-player?label=release&color=14b8a6)](https://github.com/drnagel/rustream-player/releases/latest)
+[![CI](https://github.com/drnagel/rustream-player/actions/workflows/ci.yml/badge.svg)](https://github.com/drnagel/rustream-player/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-3b82f6)](LICENSE)
+![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-64748b)
 
-- Interfaz nativa y liviana para macOS, Windows y Linux
-- Compatible con addons de Stremio (catálogos, fuentes, subtítulos)
-- Reproducción con mpv integrada en la ventana
-- Servidor de streaming de torrents propio, de código abierto, en Rust (`librqbit`)
-- Sin telemetría y sin cuenta: todo se guarda en tu computadora
+[**Download**](https://github.com/drnagel/rustream-player/releases/latest) ·
+[Features](#features) ·
+[Screenshots](#screenshots) ·
+[Build from source](#build-from-source)
 
-## Estructura
+<img src="docs/screenshots/home.jpg" alt="Rustream Player home screen" width="900">
 
-| Crate | Qué hace |
+</div>
+
+## Features
+
+- **Native and lightweight.** A real desktop app for macOS, Windows and Linux, not a web page in a window. Video is drawn by mpv inside the window, so almost any format plays without transcoding.
+- **Works with Stremio addons.** Catalogs, metadata, streams and subtitles come from the addons you install (Cinemeta, Torrentio, OpenSubtitles and many more). Paste a `manifest.json` URL, or let Rustream open `stremio://` install links if you turn that on in Settings.
+- **Built-in torrent streaming.** An open-source streaming server written in Rust (librqbit) listens only on `127.0.0.1` and plays torrents while they download. You choose the cache folder and size, can free the space with one click, and can have it emptied when you quit.
+- **Subtitles done right.** Embedded tracks and addon subtitles grouped by language; remembers your language, size, position, color and background; per-video delay with `z` / `x`.
+- **Continue watching and next episode.** Progress is saved locally, resumes where you left off, and jumps to the next episode with `n`.
+- **Cast to Chromecast.** Send the current video, with addon subtitles, to a Chromecast on your network.
+- **Updates from inside the app.** It tells you when a new version is out and installs it for you.
+- **English and Spanish.** The interface follows your system language, or pick one in Settings.
+- **Private by design.** No account and no telemetry: your library, addons and settings stay on your computer.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/movie.jpg" alt="Movie details with available streams"><br><sub><b>Details and streams.</b> Quality, size, seeders and source at a glance, with filters and sorting.</sub></td>
+    <td width="50%"><img src="docs/screenshots/player.jpg" alt="Player"><br><sub><b>Player.</b> mpv inside the window, with menus for subtitles, audio, speed and Chromecast.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/series.jpg" alt="Series details with episodes"><br><sub><b>Series.</b> Seasons and episodes with thumbnails.</sub></td>
+    <td><img src="docs/screenshots/discover.jpg" alt="Discover"><br><sub><b>Discover.</b> Browse every addon catalog by type and genre.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/addons.jpg" alt="Addons"><br><sub><b>Addons.</b> Install by URL, reorder and remove.</sub></td>
+    <td></td>
+  </tr>
+</table>
+
+## Download and install
+
+Get the latest version from the [Releases page](https://github.com/drnagel/rustream-player/releases/latest):
+
+| System | File |
 |---|---|
-| `crates/rustream-app` | La app: ventana e interfaz Slint (binario `rustream-player`) |
-| `crates/rustream-env` | Conecta [`stremio-core`](https://github.com/Stremio/stremio-core) con el escritorio: red, almacenamiento y tareas |
-| `crates/rustream-player` | Integración con libmpv para dibujar el video dentro de la ventana |
-| `crates/rustream-server` | Servidor de torrents local compatible con las rutas de Stremio |
-| `prototypes/` | Prototipos visuales usados para elegir la tecnología de la interfaz |
+| macOS 15 or later, Apple Silicon | `Rustream-Player-…-macos-arm64.dmg` |
+| macOS 15 or later, Intel | `Rustream-Player-…-macos-x86_64.dmg` |
+| Windows 10/11 | `…-windows-x64-setup.exe` (installer) or `…-windows-x64-portable.zip` |
+| Linux x86_64 | `…-linux-x86_64.AppImage` |
 
-## Compilar y ejecutar
+The builds are not signed by Apple or Microsoft yet, so the first launch needs one extra click:
 
-Requiere Rust estable (1.85 o superior) y libmpv:
+- **macOS:** right-click (or Control-click) the app and choose **Open**. If macOS says it can't be opened, go to **System Settings > Privacy & Security** and click **Open Anyway**.
+- **Windows:** if SmartScreen shows "Windows protected your PC", click **More info > Run anyway**.
+- **Linux:** `chmod +x` the AppImage and run it. If it doesn't start, install FUSE 2 (on Ubuntu: `sudo apt install libfuse2t64`).
+
+## Build from source
+
+You need stable Rust (1.85 or later) and libmpv:
 
 - **macOS:** `brew install mpv`
-- **Linux:** `libmpv-dev libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev`
-- **Windows:** el paquete de desarrollo de libmpv (por ejemplo `mpv-dev-lgpl-x86_64` de [zhongfly/mpv-winbuild](https://github.com/zhongfly/mpv-winbuild)), con un `mpv.lib` generado para MSVC. Definir `MPV_LIB_DIR` con esa carpeta y agregarla al `PATH`. La CI muestra los pasos exactos.
+- **Linux (Debian/Ubuntu):** `sudo apt install libmpv-dev libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev`
+- **Windows:** the libmpv development package (for example `mpv-dev-lgpl-x86_64` from [zhongfly/mpv-winbuild](https://github.com/zhongfly/mpv-winbuild)) with an `mpv.lib` generated for MSVC. Set `MPV_LIB_DIR` to that folder and add it to `PATH`. The [CI workflow](.github/workflows/ci.yml) shows the exact steps.
 
 ```bash
 cargo run -p rustream-app
 ```
 
-Variables útiles para desarrollo:
+### Packages
 
-| Variable | Qué hace |
+- **macOS:** after `cargo build --release -p rustream-app`, run `python3 packaging/macos/bundle.py` to build `dist/Rustream Player.app` and a `.dmg` with libmpv included.
+- **All platforms:** pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml), which builds the `.dmg` files, a Windows installer (Inno Setup) and portable zip, and an AppImage, and leaves a draft release.
+
+### Translations
+
+The source texts are in English: `@tr("…")` in the Slint files (`crates/rustream-app/ui`) and `tr("…")` / `trf("…")` in Rust. Translations live in [`crates/rustream-app/lang`](crates/rustream-app/lang) as gettext `.po` files (one per language, shared by the UI and the Rust code), and a test checks that every text is translated. To add a language, copy `lang/es`, translate it and add the language to `i18n.rs` and the Settings page.
+
+### Development variables
+
+| Variable | What it does |
 |---|---|
-| `RUSTREAM_OPEN=tipo/id[/video]` | Abre directamente un detalle, por ejemplo `series/tt0903747` o el episodio `series/tt0903747/tt0903747:1:1` |
-| `RUSTREAM_INSTALL=url` | Instala uno o más addons (separados por espacios) y abre la pantalla de addons |
-| `RUSTREAM_DATA_DIR=carpeta` | Usa otra carpeta de datos (perfil y addons), útil para pruebas |
-| `RUSTREAM_SEARCH=texto` | Abre directamente una búsqueda |
-| `RUSTREAM_PAGE=2` | Abre directamente el reproductor con un video de prueba (`7`: Descubrir) |
-| `RUSTREAM_VIDEO` | URL o archivo para `RUSTREAM_PAGE=2` (por defecto, el tráiler de Sintel) |
-| `RUSTREAM_AUTOPLAY=1` | Con `RUSTREAM_OPEN`, reproduce la primera fuente (sin contar tráilers) |
-| `RUSTREAM_QUIT_AFTER=segundos` | Cierra la app después de esos segundos (para pruebas automáticas) |
-| `RUSTREAM_LOG_FETCH=1` | Muestra cada pedido HTTP que hace el core |
-| `RUSTREAM_LOG_CORE=1` | Muestra los eventos y el registro de stremio-core |
-| `RUSTREAM_MPV_LOG=v` | Muestra el registro de mpv en la terminal |
+| `RUSTREAM_DATA_DIR=folder` | Use another data folder (profile, addons and torrent cache), handy for testing |
+| `RUSTREAM_OPEN=type/id[/video]` | Open a details page directly, e.g. `series/tt0903747` or the episode `series/tt0903747/tt0903747:1:1` |
+| `RUSTREAM_SEARCH=text` | Open a search directly |
+| `RUSTREAM_INSTALL=url` | Install one or more addons (space-separated) and open the Addons page |
+| `RUSTREAM_PAGE=n` | Open a page directly: `2` the player with a test video, `4` Addons, `5` Settings, `7` Discover |
+| `RUSTREAM_VIDEO=url` | URL or file for `RUSTREAM_PAGE=2` (default: the Sintel trailer). `{server}/infoHash/file` plays a torrent through the local server |
+| `RUSTREAM_AUTOPLAY=1` | With `RUSTREAM_OPEN`, play the first stream (trailers excluded) |
+| `RUSTREAM_QUIT_AFTER=seconds` | Quit after that many seconds (for automated tests) |
+| `RUSTREAM_NO_UPDATES=1` | Don't check for updates |
+| `RUSTREAM_LOG_FETCH=1` | Log every HTTP request made by the core |
+| `RUSTREAM_LOG_CORE=1` | Log stremio-core events |
+| `RUSTREAM_MPV_LOG=v` | Print mpv's log to the terminal |
 
-Atajos del reproductor: espacio (pausa), ← / → (10 segundos), ↑ / ↓ (volumen), `m` (silencio), `z` / `x` (retraso de subtítulos), `n` (siguiente episodio), `f` o doble clic (pantalla completa), Esc (cierra el menú abierto, sale de pantalla completa o vuelve). Los botones laterales del mouse van atrás y adelante entre pantallas. En las listas, el botón del medio del mouse desplaza la página: apretado, o con un clic corto hasta el próximo clic. Los botones CC, nota musical y engranaje abren los menús de subtítulos, audio y velocidad. En el menú de subtítulos se elige el idioma y la variante, y se ajustan el retraso, el tamaño y la altura.
+## Keyboard and mouse
 
-## Paquetes
+| Key | Action |
+|---|---|
+| `Space` | Play / pause |
+| `←` / `→` | Back / forward 10 seconds |
+| `↑` / `↓` | Volume |
+| `m` | Mute |
+| `f` or double-click | Fullscreen |
+| `j` / `v` | Next subtitle / subtitles on and off |
+| `z` / `x` | Subtitle delay −0.1 s / +0.1 s |
+| `n` | Next episode |
+| `Esc` | Close the open menu, leave fullscreen, or go back |
 
-- **macOS:** después de `cargo build --release -p rustream-app`, `python3 packaging/macos/bundle.py` arma `dist/Rustream Player.app` y un `.dmg` con libmpv incluido. La app no tiene firma de desarrollador: la primera vez hay que abrirla con clic derecho > Abrir.
-- **Windows y Linux:** el workflow `release.yml` arma un instalador (Inno Setup), un zip portable y una AppImage al subir un tag `v*`.
+The mouse's back and forward buttons move between pages. In lists, the middle button scrolls the page: hold it, or click once to keep scrolling until the next click.
 
-## Licencia
+## Project structure
 
-[MIT](LICENSE).
+| Path | What it is |
+|---|---|
+| [`crates/rustream-app`](crates/rustream-app) | The app: window and Slint UI (binary `rustream-player`) |
+| [`crates/rustream-env`](crates/rustream-env) | Connects [`stremio-core`](https://github.com/Stremio/stremio-core) to the desktop: networking, storage and tasks |
+| [`crates/rustream-player`](crates/rustream-player) | libmpv integration that draws the video inside the window (OpenGL) |
+| [`crates/rustream-server`](crates/rustream-server) | Local torrent streaming server, compatible with Stremio's routes |
+| [`packaging`](packaging) | Icons, macOS bundle script, Windows installer, release notes |
+| [`vendor`](vendor) | Patched dependencies (see [`vendor/README.md`](vendor/README.md)) |
 
-- [`stremio-core`](https://github.com/Stremio/stremio-core) se usa como dependencia bajo su licencia MIT.
-- La interfaz usa [Slint](https://slint.dev) bajo su licencia Royalty-free, que pide mostrar la atribución de Slint.
-- Los torrents se bajan con [librqbit](https://github.com/ikatson/rqbit), bajo su licencia Apache-2.0.
-- Rustream no está afiliado a Stremio ni respaldado por Stremio. "Stremio" es una marca de sus respectivos dueños.
-- Rustream no aloja ni provee contenido: lo que se reproduce depende de los addons que instale cada usuario.
+## Privacy
 
-[![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev)
+Rustream only connects to the addons you install, the torrent peers and stream URLs of what you play, and GitHub to check for updates (you can turn that off). There is no account, no analytics and no tracking.
+
+## License and credits
+
+Rustream Player is released under the [MIT License](LICENSE). See [THIRD-PARTY-NOTICES](packaging/THIRD-PARTY-NOTICES.md) for the components it includes.
+
+- [`stremio-core`](https://github.com/Stremio/stremio-core) is used as a dependency under the MIT License.
+- The UI is built with [Slint](https://slint.dev) under its Royalty-free license.
+- Torrents are downloaded with [librqbit](https://github.com/ikatson/rqbit) (Apache-2.0).
+- Playback uses [mpv](https://mpv.io) (libmpv, GPL/LGPL depending on the build).
+- The player screenshot shows [Sintel](https://durian.blender.org) (© Blender Foundation, CC BY 3.0); the movie details show *Night of the Living Dead* (1968), which is in the public domain.
+
+Rustream is not affiliated with or endorsed by Stremio. "Stremio" is a trademark of its respective owners. Rustream does not host or provide any content: what you can watch depends on the addons you install.
+
+<p align="center">
+  <a href="https://slint.dev"><img src="https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png" alt="Made with Slint" height="60"></a>
+</p>

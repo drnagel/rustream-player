@@ -1,7 +1,7 @@
 // Pantalla de addons: instalar desde la URL del manifest, ordenar y desinstalar.
 
 import { Theme, Icons, Icon } from "theme.slint";
-import { PillButton, SectionTitle } from "widgets.slint";
+import { PillButton, SectionTitle, ScrollPage } from "widgets.slint";
 import { AddonInfo } from "types.slint";
 
 component SmallButton inherits Rectangle {
@@ -73,7 +73,7 @@ component AddonRow inherits Rectangle {
                     vertical-alignment: center;
                 }
                 if root.addon.protected: Text {
-                    text: "· del sistema";
+                    text: @tr("· built-in");
                     color: Theme.muted;
                     font-size: 12px;
                     vertical-alignment: center;
@@ -123,7 +123,7 @@ component AddonRow inherits Rectangle {
     }
 }
 
-export component AddonsPage inherits Flickable {
+export component AddonsPage inherits ScrollPage {
     in property <[AddonInfo]> addons;
     in-out property <string> url;
     in property <string> status;
@@ -139,13 +139,13 @@ export component AddonsPage inherits Flickable {
         spacing: 20px;
         alignment: start;
         Text {
-            text: "Addons";
+            text: @tr("Addons");
             color: Theme.text;
             font-size: 26px;
             font-weight: 800;
         }
         Text {
-            text: "Pegá la URL del manifest de un addon (termina en manifest.json). También sirven los enlaces stremio://.";
+            text: @tr("Paste an addon's manifest URL (it ends in manifest.json). stremio:// links work too.");
             color: Theme.muted;
             font-size: 13px;
             wrap: word-wrap;
@@ -177,7 +177,7 @@ export component AddonsPage inherits Flickable {
                 }
             }
             PillButton {
-                label: root.busy ? "Instalando…" : "Instalar";
+                label: root.busy ? @tr("Installing…") : @tr("Install");
                 icon: Icons.plus;
                 clicked => {
                     if (!root.busy) {
@@ -192,9 +192,9 @@ export component AddonsPage inherits Flickable {
             font-size: 13px;
             wrap: word-wrap;
         }
-        SectionTitle { text: "Instalados (" + root.addons.length + ")"; }
+        SectionTitle { text: @tr("Installed ({})", root.addons.length); }
         Text {
-            text: "El orden define en qué orden aparecen las fuentes de cada addon.";
+            text: @tr("The order here is the order in which each addon's streams appear.");
             color: Theme.muted;
             font-size: 12px;
         }

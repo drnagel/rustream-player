@@ -1,19 +1,22 @@
-# Prototipos visuales de Rustream Player
+# Rustream Player visual prototypes
 
-Dos prototipos con **el mismo diseño y los mismos datos de ejemplo** para comparar Slint y Tauri.
-No tienen funcionalidad real: no hay core, ni addons, ni reproducción.
+Two prototypes with **the same design and the same sample data**, used to compare Slint and Tauri
+before choosing the UI technology (Slint won). They have no real functionality: no core, no
+addons and no playback.
 
-| Carpeta | Tecnología |
+| Folder | Technology |
 |---|---|
-| `slint-proto/` | Interfaz nativa en Rust con Slint (`ui/app.slint`) |
-| `tauri-proto/` | Ventana en Rust (Tauri) con interfaz HTML/CSS/JS (`ui/`) |
+| `slint-proto/` | Native Rust UI with Slint (`ui/app.slint`) |
+| `tauri-proto/` | Rust window (Tauri) with an HTML/CSS/JS UI (`ui/`) |
 
-## Cómo abrirlos
+## Running them
+
+From this folder (it is a separate Cargo workspace):
 
 ```bash
 cargo run -p rustream-slint-proto
 cargo run -p rustream-tauri-proto
 ```
 
-Qué probar: pasar el mouse por las tarjetas, hacer clic en una película (detalle), clic en una fuente (reproductor simulado),
-mover el mouse sobre el reproductor para ver los controles y arrastrar la barra de progreso.
+What to try: hover over the cards, click a movie (details), click a stream (simulated player),
+move the mouse over the player to show the controls and drag the progress bar.

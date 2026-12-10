@@ -4,6 +4,7 @@ mod addons;
 mod bridge;
 mod cast;
 mod history;
+mod i18n;
 mod images;
 mod links;
 #[cfg(target_os = "macos")]
@@ -17,6 +18,8 @@ mod updates;
 use rustream_env::DesktopEnv;
 use rustream_player::Player;
 use slint::ComponentHandle;
+
+use crate::i18n::{tr, trf};
 
 slint::include_modules!();
 
@@ -59,7 +62,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .join("Rustream");
     let cache_dir = cache_root.join("images");
     // Con un perfil de prueba, la caché de torrents también queda en esa carpeta.
-    let torrent_dir = if std::env::var_os("RUSTREAM_DATA_DIR").is_some() {
+    let default_torrent_dir = if std::env::var_os("RUSTREAM_DATA_DIR").is_some() {
         data_dir.join("torrents")
     } else {
         cache_root.join("torrents")
@@ -68,17 +71,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::fs::create_dir_all(&data_dir)?;
         data_dir.clone()
     })));
+    // La carpeta elegida en Ajustes, si sigue existiendo (por ejemplo, un disco desconectado).
+    let torrent_dir = settings
+        .borrow()
+        .torrent_dir
+        .clone()
+        .filter(|dir| dir.is_dir())
+        .unwrap_or_else(|| default_torrent_dir.clone());
+    // "Vaciar la caché al cerrar" también vacía al abrir, por si la app se cerró de golpe.
+    if settings.borrow().clear_cache_on_exit {
+        rustream_server::clear_cache_dir(&torrent_dir);
+    }
     DesktopEnv::init(data_dir)?;
     let (runtime, rx) = rustream_env::model::start_runtime()?;
 
     rustream_player::select_backend()?;
     let app = AppWindow::new()?;
+    // El idioma se elige después de crear la ventana (Slint lo pide así).
+    i18n::apply(&settings.borrow().language);
     let player = Player::new()?;
     player.attach(&app)?;
 
     bridge::start(&app, runtime, rx, cache_dir);
     addons::connect(&app);
     connect_settings(&app, settings.clone());
+    connect_cache_settings(&app, settings.clone(), default_torrent_dir);
     links::listen(|link| {
         let _ = slint::invoke_from_event_loop(move || addons::offer_link(&link));
     });
@@ -95,7 +112,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Reproducción: mpv más el modelo Player de stremio-core (progreso, subtítulos, siguiente).
     // Servidor local de torrents (librqbit), en 127.0.0.1.
-    let mut server_config = rustream_server::Config::new(torrent_dir);
+    let mut server_config = rustream_server::Config::new(torrent_dir.clone());
     {
         let settings = settings.borrow();
         server_config.cache_limit = settings.cache_limit_gb * 1024 * 1024 * 1024;
@@ -181,11 +198,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.invoke_search(query.into());
     }
 
-    // Solo para desarrollo: RUSTREAM_PAGE=2 abre el reproductor con el video de prueba y
-    // RUSTREAM_PAGE=7, Descubrir.
+    // Solo para desarrollo: RUSTREAM_PAGE=2 abre el reproductor con el video de prueba,
+    // RUSTREAM_PAGE=7, Descubrir, y otro número, esa pantalla.
     if let Ok(page) = std::env::var("RUSTREAM_PAGE") {
         let page: i32 = page.parse().unwrap_or(0);
         app.set_page(page);
+        // Que la barra lateral marque la pantalla abierta (4: Addons, 5: Ajustes, 6: Biblioteca).
+        match page {
+            4 => app.set_nav(3),
+            5 => app.set_nav(4),
+            6 => app.set_nav(2),
+            _ => {}
+        }
         if page == 2 {
             // mpv necesita el contexto de OpenGL, que existe recién cuando se dibuja la ventana.
             let weak = app.as_weak();
@@ -211,7 +235,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             move || {
                 let Some(app) = weak.upgrade() else { return };
                 if app.get_page() == 1 {
-                    if let Some(source) = bridge::first_playable().filter(|s| s.addon != "Tráiler")
+                    if let Some(source) =
+                        bridge::first_playable().filter(|s| s.addon != i18n::tr("Trailer"))
                     {
                         app.set_page(2);
                         playback::play(source.index);
@@ -232,6 +257,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     app.run()?;
     // Guarda el progreso si se cerró la ventana durante la reproducción.
     playback::shutdown();
+    if settings.borrow().clear_cache_on_exit {
+        rustream_server::clear_cache_dir(&torrent_dir);
+    }
     std::thread::sleep(std::time::Duration::from_millis(500));
     Ok(())
 }
@@ -244,6 +272,34 @@ fn connect_settings(
     app.set_version(env!("CARGO_PKG_VERSION").into());
     app.set_links_supported(links::can_register());
     app.set_stremio_links(settings.borrow().stremio_links);
+    app.set_language(
+        i18n::CHOICES
+            .iter()
+            .position(|c| *c == settings.borrow().language)
+            .unwrap_or(0) as i32,
+    );
+    app.on_select_language({
+        let weak = app.as_weak();
+        let settings = settings.clone();
+        move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(choice) = i18n::CHOICES.get(index as usize) else {
+                return;
+            };
+            let mut settings = settings.borrow_mut();
+            settings.language = choice.to_string();
+            i18n::apply(choice);
+            app.set_language(index);
+            let (message, error) = match settings.save() {
+                Ok(()) => (String::new(), false),
+                Err(e) => (trf("Couldn't save the setting: {}", &[&e]), true),
+            };
+            app.set_settings_status(message.into());
+            app.set_settings_status_error(error);
+            app.invoke_refresh_cache_usage();
+            bridge::language_changed();
+        }
+    });
     let position = |values: &[u64], value: u64| {
         values
             .iter()
@@ -268,10 +324,10 @@ fn connect_settings(
             change(&mut settings);
             let (message, error) = match settings.save() {
                 Ok(()) => (
-                    "Guardado. Se aplica la próxima vez que abras Rustream.".to_string(),
+                    tr("Saved. It takes effect the next time you open Rustream.").to_string(),
                     false,
                 ),
-                Err(e) => (format!("No se pudo guardar el ajuste: {e}"), true),
+                Err(e) => (trf("Couldn't save the setting: {}", &[&e]), true),
             };
             app.set_settings_status(message.into());
             app.set_settings_status_error(error);
@@ -310,12 +366,12 @@ fn connect_settings(
         let result = if enable {
             links::register_stremio().map(|previous| {
                 settings.previous_stremio_handler = previous;
-                "Listo: los enlaces stremio:// ahora abren Rustream Player."
+                tr("Done: stremio:// links now open Rustream Player.")
             })
         } else {
             links::unregister_stremio(settings.previous_stremio_handler.as_deref()).map(|()| {
                 settings.previous_stremio_handler = None;
-                "Listo: se restauró el programa anterior para los enlaces stremio://."
+                tr("Done: the previous app for stremio:// links was restored.")
             })
         };
         match result {
@@ -323,17 +379,167 @@ fn connect_settings(
                 settings.stremio_links = enable;
                 let message = match settings.save() {
                     Ok(()) => message.to_string(),
-                    Err(e) => format!("{message} (No se pudo guardar el ajuste: {e})"),
+                    Err(e) => format!(
+                        "{message} ({})",
+                        trf("Couldn't save the setting: {}", &[&e])
+                    ),
                 };
                 app.set_stremio_links(enable);
                 app.set_settings_status(message.into());
                 app.set_settings_status_error(false);
             }
             Err(e) => {
-                app.set_settings_status(format!("No se pudo cambiar la opción: {e}").into());
+                app.set_settings_status(trf("Couldn't change the option: {}", &[&e]).into());
                 app.set_settings_status_error(true);
             }
         }
+    });
+}
+
+/// Ajustes de la caché de torrents: carpeta, espacio usado, liberar y vaciar al cerrar.
+fn connect_cache_settings(
+    app: &AppWindow,
+    settings: std::rc::Rc<std::cell::RefCell<settings::Settings>>,
+    default_dir: std::path::PathBuf,
+) {
+    let show_dir = {
+        let weak = app.as_weak();
+        let settings = settings.clone();
+        let default_dir = default_dir.clone();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let chosen = settings.borrow().torrent_dir.clone();
+            let dir = chosen.clone().unwrap_or_else(|| default_dir.clone());
+            app.set_cache_dir(dir.to_string_lossy().into_owned().into());
+            app.set_cache_dir_custom(chosen.is_some());
+        }
+    };
+    show_dir();
+    app.set_clear_on_exit(settings.borrow().clear_cache_on_exit);
+
+    let status = {
+        let weak = app.as_weak();
+        move |message: String, error: bool| {
+            if let Some(app) = weak.upgrade() {
+                app.set_settings_status(message.into());
+                app.set_settings_status_error(error);
+            }
+        }
+    };
+
+    // Espacio usado: se calcula en otro hilo cada vez que se abre Ajustes.
+    let refresh_usage = {
+        let weak = app.as_weak();
+        move || {
+            let Some(dir) = playback::torrent_cache_dir() else {
+                if let Some(app) = weak.upgrade() {
+                    app.set_cache_usage(tr("The torrent server isn't running.").into());
+                }
+                return;
+            };
+            let weak = weak.clone();
+            std::thread::spawn(move || {
+                let used = rustream_server::cache_usage(&dir);
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    let text = if used == 0 {
+                        tr("The cache is empty.").to_string()
+                    } else {
+                        trf("{} in stored torrents.", &[&streams::format_size(used)])
+                    };
+                    app.set_cache_usage(text.into());
+                });
+            });
+        }
+    };
+    refresh_usage();
+    app.on_refresh_cache_usage(refresh_usage.clone());
+
+    app.on_clear_cache({
+        let weak = app.as_weak();
+        let status = status.clone();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            app.set_cache_clearing(true);
+            let weak_done = weak.clone();
+            let refresh_usage = refresh_usage.clone();
+            let started = playback::clear_torrent_cache(move |freed| {
+                let _ = weak_done.upgrade_in_event_loop(move |app| {
+                    app.set_cache_clearing(false);
+                    let message = if freed == 0 {
+                        tr("There was nothing to delete.").to_string()
+                    } else {
+                        trf("Freed {}.", &[&streams::format_size(freed)])
+                    };
+                    app.set_settings_status(message.into());
+                    app.set_settings_status_error(false);
+                    refresh_usage();
+                });
+            });
+            if !started {
+                app.set_cache_clearing(false);
+                status(tr("The torrent server isn't running.").into(), true);
+            }
+        }
+    });
+
+    let save = {
+        let settings = settings.clone();
+        let status = status.clone();
+        move |change: &dyn Fn(&mut settings::Settings), message: &str| {
+            let mut settings = settings.borrow_mut();
+            change(&mut settings);
+            match settings.save() {
+                Ok(()) => status(message.to_string(), false),
+                Err(e) => status(trf("Couldn't save the setting: {}", &[&e]), true),
+            }
+        }
+    };
+
+    app.on_set_clear_on_exit({
+        let weak = app.as_weak();
+        let save = save.clone();
+        move |on| {
+            let message = if on {
+                tr("Done: the torrent cache will be emptied when Rustream closes.")
+            } else {
+                tr("Done: the torrent cache is kept when Rustream closes.")
+            };
+            save(&|s| s.clear_cache_on_exit = on, message);
+            if let Some(app) = weak.upgrade() {
+                app.set_clear_on_exit(on);
+            }
+        }
+    });
+
+    app.on_choose_cache_dir({
+        let save = save.clone();
+        let show_dir = show_dir.clone();
+        let default_dir = default_dir.clone();
+        move || {
+            let current = settings.borrow().torrent_dir.clone();
+            let start = current.unwrap_or_else(|| default_dir.clone());
+            let Some(dir) = rfd::FileDialog::new()
+                .set_title(tr("Folder for the torrent cache"))
+                .set_directory(start.parent().unwrap_or(&start))
+                .pick_folder()
+            else {
+                return;
+            };
+            let chosen = (dir != default_dir).then_some(dir);
+            save(
+                &|s| s.torrent_dir = chosen.clone(),
+                tr("Saved. The new folder is used the next time you open Rustream."),
+            );
+            show_dir();
+        }
+    });
+
+    app.on_reset_cache_dir(move || {
+        save(
+            &|s| s.torrent_dir = None,
+            tr("Saved. The default folder is used again the next time you open Rustream."),
+        );
+        show_dir();
     });
 }
 

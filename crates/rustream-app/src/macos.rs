@@ -128,14 +128,19 @@ fn set_default_handler(scheme: &str, bundle_id: &str) -> Result<(), String> {
     let bundle_id = NSString::from_str(bundle_id);
     match unsafe { LSSetDefaultHandlerForURLScheme(as_cf(&scheme), as_cf(&bundle_id)) } {
         0 => Ok(()),
-        status => Err(format!("Launch Services devolvió el error {status}")),
+        status => Err(crate::i18n::trf(
+            "Launch Services returned error {}",
+            &[&status],
+        )),
     }
 }
 
 /// Elige a Rustream para `stremio://`. Devuelve el identificador del programa anterior.
 pub fn register_stremio() -> Result<Option<String>, String> {
     let own = bundle_id()
-        .ok_or("hace falta abrir Rustream Player desde la app empaquetada (.app)")?
+        .ok_or(crate::i18n::tr(
+            "Rustream Player has to be opened from the packaged app (.app)",
+        ))?
         .to_string();
     let previous = default_handler("stremio").filter(|p| !p.eq_ignore_ascii_case(&own));
     set_default_handler("stremio", &own)?;

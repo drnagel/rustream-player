@@ -1,0 +1,904 @@
+# Spanish translation of Rustream Player.
+# The source texts (msgid) are the English strings in the code: `tr("...")` / `trf("...")`
+# in src/ and `@tr("...")` in ui/. A test (i18n::tests) checks that every one is translated.
+msgid ""
+msgstr ""
+"Project-Id-Version: rustream-app\n"
+"Language: es\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid " Open {}, create your URL and paste it here."
+msgstr " Abrí {}, generá tu URL y pegala acá."
+
+msgid "\"Stremio\" is a trademark of its respective owners. Rustream doesn't host or provide content: it plays what the addons you install deliver."
+msgstr "\"Stremio\" es una marca de sus respectivos dueños. Rustream no aloja ni provee contenido: reproduce lo que entregan los complementos que instalás."
+
+msgid "%b %-d, %Y"
+msgstr "%d/%m/%Y"
+
+msgid "A new version is available: {} (you have {})."
+msgstr "Hay una versión nueva: {} (tenés {})."
+
+msgid "A website asked to install this addon. Check the URL and click Install to confirm."
+msgstr "Un sitio pidió instalar este complemento. Revisá la URL y tocá Instalar para confirmar."
+
+msgid "About"
+msgstr "Acerca de"
+
+msgid "Addon links"
+msgstr "Enlaces de complementos"
+
+msgid "Addons"
+msgstr "Complementos"
+
+msgid "Albanian"
+msgstr "Albanés"
+
+msgid "All"
+msgstr "Todo"
+
+msgid "All genres"
+msgstr "Todos"
+
+msgid "Any"
+msgstr "Todas"
+
+msgid "Arabic"
+msgstr "Árabe"
+
+msgid "Armenian"
+msgstr "Armenio"
+
+msgid "AUDIO"
+msgstr "AUDIO"
+
+msgid "Automatic"
+msgstr "Automático"
+
+msgid "Automatic uses your system's language."
+msgstr "Automático usa el idioma del sistema."
+
+msgid "Available streams"
+msgstr "Fuentes disponibles"
+
+msgid "Back"
+msgstr "Volver"
+
+msgid "Background"
+msgstr "Fondo"
+
+msgid "Basque"
+msgstr "Euskera"
+
+msgid "Bengali"
+msgstr "Bengalí"
+
+msgid "Black box"
+msgstr "Caja negra"
+
+msgid "Bosnian"
+msgstr "Bosnio"
+
+msgid "Bulgarian"
+msgstr "Búlgaro"
+
+msgid "Cache folder"
+msgstr "Carpeta de la caché"
+
+msgid "Can't cast: {}"
+msgstr "No se puede enviar: {}"
+
+msgid "CAST TO A CHROMECAST"
+msgstr "ENVIAR A UN CHROMECAST"
+
+msgid "Casting stopped: {}"
+msgstr "Se cortó la transmisión: {}"
+
+msgid "Casting to {}"
+msgstr "Transmitiendo a {}"
+
+msgid "Catalan"
+msgstr "Catalán"
+
+msgid "Change…"
+msgstr "Cambiar…"
+
+msgid "Channels"
+msgstr "Canales"
+
+msgid "Check for updates"
+msgstr "Buscar actualizaciones"
+
+msgid "Check for updates when the app opens"
+msgstr "Buscar actualizaciones al abrir la app"
+
+msgid "Checking for updates…"
+msgstr "Buscando actualizaciones…"
+
+msgid "Chinese"
+msgstr "Chino"
+
+msgid "Close a torrent after you stop watching"
+msgstr "Cerrar un torrent después de dejar de verlo"
+
+msgid "Color"
+msgstr "Color"
+
+msgid "Connecting…"
+msgstr "Conectando…"
+
+msgid "Continue watching"
+msgstr "Seguir viendo"
+
+msgid "Core for addons, catalogs, library and progress. Copyright (c) Smart Code OOD."
+msgstr "Núcleo de complementos, catálogos, biblioteca y progreso. Copyright (c) Smart Code OOD."
+
+msgid "Couldn't change the option: {}"
+msgstr "No se pudo cambiar la opción: {}"
+
+msgid "Couldn't check for updates: {}"
+msgstr "No se pudo buscar actualizaciones: {}"
+
+msgid "Couldn't connect to the addon: {}"
+msgstr "No se pudo conectar con el complemento: {}"
+
+msgid "couldn't connect to {}: {}"
+msgstr "no se pudo conectar con {}: {}"
+
+msgid "couldn't find the applications folder"
+msgstr "no se encontró la carpeta de aplicaciones"
+
+msgid "couldn't find the local network that reaches the Chromecast"
+msgstr "no se encontró la red local por la que se llega al Chromecast"
+
+msgid "Couldn't load the catalogs. Check your internet connection."
+msgstr "No se pudieron cargar los catálogos. Revisá la conexión a internet."
+
+msgid "Couldn't load the subtitle"
+msgstr "No se pudo cargar el subtítulo"
+
+msgid "Couldn't load this catalog."
+msgstr "No se pudo cargar este catálogo."
+
+msgid "Couldn't load this title's information."
+msgstr "No se pudo cargar la información de este título."
+
+msgid "Couldn't open the browser: {}"
+msgstr "No se pudo abrir el navegador: {}"
+
+msgid "couldn't open the player ({})"
+msgstr "no se pudo abrir el reproductor ({})"
+
+msgid "Couldn't play: no peers were found for this torrent. Try another stream (with more seeders)."
+msgstr "No se pudo reproducir: no se encontraron peers para este torrent. Probá con otra fuente (con más semillas)."
+
+msgid "Couldn't play: the stream couldn't be opened."
+msgstr "No se pudo reproducir: no se pudo abrir la fuente."
+
+msgid "Couldn't play: the torrent didn't send data in time. Try again or try another stream."
+msgstr "No se pudo reproducir: el torrent no mandó datos a tiempo. Probá de nuevo o con otra fuente."
+
+msgid "Couldn't play: {}"
+msgstr "No se pudo reproducir: {}"
+
+msgid "Couldn't read the manifest: {}"
+msgstr "No se pudo leer el manifest: {}"
+
+msgid "couldn't run xdg-mime: {}"
+msgstr "no se pudo ejecutar xdg-mime: {}"
+
+msgid "Couldn't save the setting: {}"
+msgstr "No se pudo guardar el ajuste: {}"
+
+msgid "couldn't search the network: {}"
+msgstr "no se pudo buscar en la red: {}"
+
+msgid "Couldn't update: {}"
+msgstr "No se pudo actualizar: {}"
+
+msgid "Croatian"
+msgstr "Croata"
+
+msgid "Czech"
+msgstr "Checo"
+
+msgid "Danish"
+msgstr "Danés"
+
+msgid "Delay"
+msgstr "Retraso"
+
+msgid "Details"
+msgstr "Detalles"
+
+msgid "Discover"
+msgstr "Descubrir"
+
+msgid "Done. Rustream will close and open again…"
+msgstr "Listo. Rustream se va a cerrar y volver a abrir…"
+
+msgid "Done: stremio:// links now open Rustream Player."
+msgstr "Listo: los enlaces stremio:// ahora abren Rustream Player."
+
+msgid "Done: the previous app for stremio:// links was restored."
+msgstr "Listo: se restauró el programa anterior para los enlaces stremio://."
+
+msgid "Done: the torrent cache is kept when Rustream closes."
+msgstr "Listo: la caché de torrents se conserva al cerrar Rustream."
+
+msgid "Done: the torrent cache will be emptied when Rustream closes."
+msgstr "Listo: la caché de torrents se va a vaciar al cerrar Rustream."
+
+msgid "Download from GitHub"
+msgstr "Bajar desde GitHub"
+
+msgid "Downloading the update… {}%"
+msgstr "Bajando la actualización… {}%"
+
+msgid "Downloading {}…"
+msgstr "Bajando {}…"
+
+msgid "Dual audio"
+msgstr "Dual audio"
+
+msgid "Dutch"
+msgstr "Neerlandés"
+
+msgid "Empty the cache when Rustream closes"
+msgstr "Vaciar la caché al cerrar Rustream"
+
+msgid "English"
+msgstr "Inglés"
+
+msgid "Episode {}"
+msgstr "Episodio {}"
+
+msgid "Episodes"
+msgstr "Episodios"
+
+msgid "Estonian"
+msgstr "Estonio"
+
+msgid "External"
+msgstr "Externo"
+
+msgid "FEATURED"
+msgstr "DESTACADO"
+
+msgid "FILE"
+msgstr "ARCHIVO"
+
+msgid "Filipino"
+msgstr "Filipino"
+
+msgid "Finds Chromecast devices on the local network."
+msgstr "Búsqueda de Chromecast en la red local."
+
+msgid "Finished"
+msgstr "Terminó"
+
+msgid "Finnish"
+msgstr "Finés"
+
+msgid "Folder for the torrent cache"
+msgstr "Carpeta para la caché de torrents"
+
+msgid "Free up space"
+msgstr "Liberar espacio"
+
+msgid "Freed {}."
+msgstr "Se liberaron {}."
+
+msgid "Freeing…"
+msgstr "Liberando…"
+
+msgid "French"
+msgstr "Francés"
+
+msgid "From the file"
+msgstr "Del archivo"
+
+msgid "Galician"
+msgstr "Gallego"
+
+msgid "Georgian"
+msgstr "Georgiano"
+
+msgid "German"
+msgstr "Alemán"
+
+msgid "GitHub responded {}"
+msgstr "GitHub respondió {}"
+
+msgid "Gray"
+msgstr "Gris"
+
+msgid "Greek"
+msgstr "Griego"
+
+msgid "Green"
+msgstr "Verde"
+
+msgid "Hebrew"
+msgstr "Hebreo"
+
+msgid "Hindi"
+msgstr "Hindi"
+
+msgid "Home"
+msgstr "Inicio"
+
+msgid "Hungarian"
+msgstr "Húngaro"
+
+msgid "Icelandic"
+msgstr "Islandés"
+
+msgid "In my library"
+msgstr "En mi biblioteca"
+
+msgid "Indonesian"
+msgstr "Indonesio"
+
+msgid "Install"
+msgstr "Instalar"
+
+msgid "Installed ({})"
+msgstr "Instalados ({})"
+
+msgid "Installed {}."
+msgstr "Se instaló {}."
+
+msgid "Installing…"
+msgstr "Instalando…"
+
+msgid "Instant"
+msgstr "Instantáneo"
+
+msgid "Interface language"
+msgstr "Idioma de la interfaz"
+
+msgid "invalid message from the Chromecast"
+msgstr "mensaje inválido del Chromecast"
+
+msgid "invalid server URL"
+msgstr "URL del servidor inválida"
+
+msgid "Italian"
+msgstr "Italiano"
+
+msgid "j next · v on/off · z / x delay"
+msgstr "j cambia · v prende/apaga · z / x retraso"
+
+msgid "Japanese"
+msgstr "Japonés"
+
+msgid "Korean"
+msgstr "Coreano"
+
+msgid "Language"
+msgstr "Idioma"
+
+msgid "Largest"
+msgstr "Mayor tamaño"
+
+msgid "Latvian"
+msgstr "Letón"
+
+msgid "Launch Services returned error {}"
+msgstr "Launch Services devolvió el error {}"
+
+msgid "Library"
+msgstr "Biblioteca"
+
+msgid "Licenses"
+msgstr "Licencias"
+
+msgid "Light blue"
+msgstr "Celeste"
+
+msgid "Lithuanian"
+msgstr "Lituano"
+
+msgid "Load more"
+msgstr "Cargar más"
+
+msgid "Loading catalogs…"
+msgstr "Cargando catálogos…"
+
+msgid "Loading the video…"
+msgstr "Cargando el video…"
+
+msgid "Loading…"
+msgstr "Cargando…"
+
+msgid "Looking for peers…"
+msgstr "Buscando peers…"
+
+msgid "Looking for streams…"
+msgstr "Buscando fuentes…"
+
+msgid "Looking for the torrent…"
+msgstr "Buscando el torrent…"
+
+msgid "Macedonian"
+msgstr "Macedonio"
+
+msgid "Made with Slint"
+msgstr "Hecho con Slint"
+
+msgid "Malay"
+msgstr "Malayo"
+
+msgid "Maximum cache size"
+msgstr "Tamaño máximo de la caché"
+
+msgid "More info"
+msgstr "Más info"
+
+msgid "Most seeders"
+msgstr "Más semillas"
+
+msgid "Movies"
+msgstr "Películas"
+
+msgid "Multi audio"
+msgstr "Multi audio"
+
+msgid "My library"
+msgstr "Mi biblioteca"
+
+msgid "Next: {}"
+msgstr "Siguiente: {}"
+
+msgid "No audio tracks"
+msgstr "Sin pistas de audio"
+
+msgid "No catalogs. Install catalog addons from the Addons page."
+msgstr "No hay catálogos. Instalá complementos de catálogos desde la sección Complementos."
+
+msgid "No Chromecast found. It has to be on and on the same Wi-Fi network."
+msgstr "No se encontró ningún Chromecast. Tiene que estar prendido y en la misma red Wi-Fi."
+
+msgid "No language"
+msgstr "Sin idioma"
+
+msgid "No results."
+msgstr "Sin resultados."
+
+msgid "No streams found. Install stream addons from the Addons page."
+msgstr "No se encontraron fuentes. Instalá complementos de fuentes desde la sección Complementos."
+
+msgid "No subtitles for this video."
+msgstr "No hay subtítulos para este video."
+
+msgid "Normal"
+msgstr "Normal"
+
+msgid "Norwegian"
+msgstr "Noruego"
+
+msgid "nothing is playing"
+msgstr "no hay nada reproduciéndose"
+
+msgid "Off"
+msgstr "Desactivados"
+
+msgid "On macOS, Rustream Player has to be opened from the packaged app (.app)."
+msgstr "En macOS hace falta abrir Rustream Player desde la app empaquetada (.app)."
+
+msgid "Open stremio:// links with Rustream Player"
+msgstr "Abrir los enlaces stremio:// con Rustream Player"
+
+msgid "Open-source player (MIT license), compatible with Stremio addons. Not affiliated with Stremio, and it doesn't host any content."
+msgstr "Reproductor de código abierto (licencia MIT), compatible con los complementos de Stremio. No está afiliado a Stremio ni aloja contenido."
+
+msgid "Other"
+msgstr "Otras"
+
+msgid "Other Rust libraries"
+msgstr "Otras bibliotecas de Rust"
+
+msgid "Outline"
+msgstr "Contorno"
+
+msgid "Paste an addon's manifest URL (it ends in manifest.json). stremio:// links work too."
+msgstr "Pegá la URL del manifest de un complemento (termina en manifest.json). También sirven los enlaces stremio://."
+
+msgid "Paste the addon's manifest URL."
+msgstr "Pegá la URL del manifest del complemento."
+
+msgid "Persian"
+msgstr "Persa"
+
+msgid "Pick an episode to see its streams."
+msgstr "Elegí un episodio para ver sus fuentes."
+
+msgid "Play"
+msgstr "Reproducir"
+
+msgid "Play next"
+msgstr "Ver siguiente"
+
+msgid "Polish"
+msgstr "Polaco"
+
+msgid "Popular movies"
+msgstr "Películas populares"
+
+msgid "Popular series"
+msgstr "Series populares"
+
+msgid "Portuguese"
+msgstr "Portugués"
+
+msgid "Portuguese (Brazil)"
+msgstr "Portugués (Brasil)"
+
+msgid "Position"
+msgstr "Altura"
+
+msgid "Preparing…"
+msgstr "Preparando…"
+
+msgid "Quality"
+msgstr "Calidad"
+
+msgid "QUALITY"
+msgstr "CALIDAD"
+
+msgid "Recommended"
+msgstr "Recomendado"
+
+msgid "Remove from Continue watching"
+msgstr "Quitar de Seguir viendo"
+
+msgid "Reset"
+msgstr "Restablecer"
+
+msgid "Results for “{}”"
+msgstr "Resultados para “{}”"
+
+msgid "Resuming from {}"
+msgstr "Retomando desde {}"
+
+msgid "Romanian"
+msgstr "Rumano"
+
+msgid "Russian"
+msgstr "Ruso"
+
+msgid "Rustream checks for new versions shortly after it opens."
+msgstr "Rustream busca versiones nuevas un rato después de abrirse."
+
+msgid "Rustream Player has to be opened from the packaged app (.app)"
+msgstr "hace falta abrir Rustream Player desde la app empaquetada (.app)"
+
+msgid "Rustream {} available"
+msgstr "Rustream {} disponible"
+
+msgid "Rustream's interface is built with Slint, under its Royalty-free license."
+msgstr "La interfaz de Rustream está hecha con Slint, bajo su licencia Royalty-free."
+
+msgid "Saved. It takes effect the next time you open Rustream."
+msgstr "Guardado. Se aplica la próxima vez que abras Rustream."
+
+msgid "Saved. The default folder is used again the next time you open Rustream."
+msgstr "Guardado. Se vuelve a la carpeta de siempre la próxima vez que abras Rustream."
+
+msgid "Saved. The new folder is used the next time you open Rustream."
+msgstr "Guardado. La carpeta nueva se usa la próxima vez que abras Rustream."
+
+msgid "Search again"
+msgstr "Buscar de nuevo"
+
+msgid "Search movies and series…"
+msgstr "Buscar películas y series…"
+
+msgid "Searching the network…"
+msgstr "Buscando en la red…"
+
+msgid "Searching…"
+msgstr "Buscando…"
+
+msgid "Season {}"
+msgstr "Temporada {}"
+
+msgid "Season {} · Episode {}"
+msgstr "Temporada {} · Episodio {}"
+
+msgid "SEEDERS"
+msgstr "SEMILLAS"
+
+msgid "Serbian"
+msgstr "Serbio"
+
+msgid "Series"
+msgstr "Series"
+
+msgid "Settings"
+msgstr "Ajustes"
+
+msgid "Shadow"
+msgstr "Sombra"
+
+msgid "SIZE"
+msgstr "TAMAÑO"
+
+msgid "Size"
+msgstr "Tamaño"
+
+msgid "Slovak"
+msgstr "Eslovaco"
+
+msgid "Slovenian"
+msgstr "Esloveno"
+
+msgid "Smallest"
+msgstr "Menor tamaño"
+
+msgid "Sort"
+msgstr "Ordenar"
+
+msgid "SOURCE"
+msgstr "ORIGEN"
+
+msgid "Space used"
+msgstr "Espacio usado"
+
+msgid "Spanish"
+msgstr "Español"
+
+msgid "Spanish (Latin America)"
+msgstr "Español (Latino)"
+
+msgid "Specials"
+msgstr "Especiales"
+
+msgid "SPEED"
+msgstr "VELOCIDAD"
+
+msgid "Stop casting"
+msgstr "Dejar de transmitir"
+
+msgid "Stopped casting"
+msgstr "Se dejó de transmitir"
+
+msgid "Stream type not supported yet"
+msgstr "Tipo de fuente no soportado todavía"
+
+msgid "Streams"
+msgstr "Ver fuentes"
+
+msgid "Subtitle"
+msgstr "Subtítulo"
+
+msgid "Subtitle delay: {}"
+msgstr "Retraso de subtítulos: {}"
+
+msgid "Subtitle {}"
+msgstr "Subtítulo {}"
+
+msgid "Subtitles"
+msgstr "Subtítulos"
+
+msgid "Subtitles off"
+msgstr "Subtítulos desactivados"
+
+msgid "Subtitles: {} · {} ({})"
+msgstr "Subtítulos: {} · {} ({})"
+
+msgid "Swedish"
+msgstr "Sueco"
+
+msgid "S{} E{}"
+msgstr "T{} E{}"
+
+msgid "Tamil"
+msgstr "Tamil"
+
+msgid "Telugu"
+msgstr "Telugu"
+
+msgid "Thai"
+msgstr "Tailandés"
+
+msgid "The \"Install\" buttons on addon websites will open Rustream instead of Stremio, and you'll be asked to confirm. Turning this off restores the app that opened them before."
+msgstr "Los botones \"Install\" de los sitios de complementos van a abrir Rustream en lugar de Stremio, y vas a poder confirmar la instalación. Al desactivarlo se restaura el programa que los abría antes."
+
+msgid "the .dmg has no app"
+msgstr "el .dmg no tiene una app"
+
+msgid "The addon responded with an error ({}). Check the URL."
+msgstr "El complemento respondió con un error ({}). Revisá la URL."
+
+msgid "The cache is empty."
+msgstr "La caché está vacía."
+
+msgid "the Chromecast closed the connection"
+msgstr "el Chromecast cerró la conexión"
+
+msgid "the Chromecast couldn't open the video: it may be a format it can't play (for example HEVC, or MKV on older models) or it can't reach this computer"
+msgstr "el Chromecast no pudo abrir el video: puede ser un formato que no reproduce (por ejemplo HEVC o MKV en modelos viejos) o que no llega a la computadora"
+
+msgid "the Chromecast couldn't play this file"
+msgstr "el Chromecast no pudo reproducir este archivo"
+
+msgid "the Chromecast ended the session"
+msgstr "el Chromecast cerró la transmisión"
+
+msgid "the Chromecast switched to another app"
+msgstr "el Chromecast pasó a otra app"
+
+msgid "the connection to the Chromecast was lost: {}"
+msgstr "se cortó la conexión con el Chromecast: {}"
+
+msgid "the download responded {}"
+msgstr "la descarga respondió {}"
+
+msgid "the downloaded file doesn't match the release (SHA-256)"
+msgstr "el archivo bajado no coincide con el del release (SHA-256)"
+
+msgid "The full list, with versions, is in the repository's Cargo.lock file."
+msgstr "La lista completa, con sus versiones, está en el archivo Cargo.lock del repositorio."
+
+msgid "The order here is the order in which each addon's streams appear."
+msgstr "El orden define en qué orden aparecen las fuentes de cada complemento."
+
+msgid "the torrent server isn't running"
+msgstr "el servidor de torrents no está funcionando"
+
+msgid "The torrent server isn't running."
+msgstr "El servidor de torrents no está andando."
+
+msgid "The URL doesn't return a valid addon manifest."
+msgstr "La URL no devuelve un manifest de complemento válido."
+
+msgid "The URL has to start with https://, http:// or stremio://."
+msgstr "La URL tiene que empezar con https://, http:// o stremio://."
+
+msgid "The URL isn't valid."
+msgstr "La URL no es válida."
+
+msgid "the window was closed"
+msgstr "la ventana se cerró"
+
+msgid "There are no titles in this catalog."
+msgstr "No hay títulos en este catálogo."
+
+msgid "There are no titles of this type in your library."
+msgstr "No hay títulos de este tipo en tu biblioteca."
+
+msgid "There was nothing to delete."
+msgstr "No había nada para borrar."
+
+msgid "This app's code. Free to use, modify and share."
+msgstr "El código de esta app. Libre para usar, modificar y compartir."
+
+msgid "this stream can't be cast (it's on this computer)"
+msgstr "esta fuente no se puede enviar (está en esta computadora)"
+
+msgid "Top rated movies"
+msgstr "Películas mejor valoradas"
+
+msgid "Top rated series"
+msgstr "Series mejor valoradas"
+
+msgid "Torrent engine of the local server (includes a modified copy of librqbit-dht)."
+msgstr "Motor de torrents del servidor local (incluye una copia modificada de librqbit-dht)."
+
+msgid "Torrents are deleted when you quit (and when you open the app, in case it closed unexpectedly). If you watch something again, it's downloaded again."
+msgstr "Los torrents se borran al salir (y al abrir, por si la app se cerró de golpe). Si volvés a ver algo, se baja de nuevo."
+
+msgid "Track {}"
+msgstr "Pista {}"
+
+msgid "Trailer"
+msgstr "Tráiler"
+
+msgid "Translucent box"
+msgstr "Caja translúcida"
+
+msgid "Turkish"
+msgstr "Turco"
+
+msgid "Ukrainian"
+msgstr "Ucraniano"
+
+msgid "Uninstalled {}."
+msgstr "Se desinstaló {}."
+
+msgid "unknown app folder"
+msgstr "carpeta de la app desconocida"
+
+msgid "unknown version: {}"
+msgstr "versión desconocida: {}"
+
+msgid "unsupported stream type"
+msgstr "tipo de fuente no soportado"
+
+msgid "Update"
+msgstr "Actualizar"
+
+msgid "Update to {}"
+msgstr "Actualizar a {}"
+
+msgid "Updates"
+msgstr "Actualizaciones"
+
+msgid "Updates, licenses and credits."
+msgstr "Actualizaciones, licencias y créditos."
+
+msgid "Urdu"
+msgstr "Urdu"
+
+msgid "User interface toolkit."
+msgstr "Biblioteca de la interfaz gráfica."
+
+msgid "Version {}"
+msgstr "Versión {}"
+
+msgid "Video player, with FFmpeg, libass, libplacebo and other libraries. macOS and Linux use the GPL build; Windows uses the LGPL one."
+msgstr "Reproductor de video, con FFmpeg, libass, libplacebo y otras bibliotecas. En macOS y Linux se usa la versión GPL; en Windows, la LGPL."
+
+msgid "Vietnamese"
+msgstr "Vietnamita"
+
+msgid "View"
+msgstr "Ver"
+
+msgid "What's new"
+msgstr "Ver novedades"
+
+msgid "When it's full, the oldest torrents are deleted."
+msgstr "Cuando se llena, se borran los torrents más viejos."
+
+msgid "Where torrent files are stored while you watch. A change takes effect the next time you open Rustream."
+msgstr "Donde se guardan los archivos de los torrents mientras se ven. El cambio se aplica la próxima vez que abras Rustream."
+
+msgid "While it's open, it keeps downloading and sharing."
+msgstr "Mientras está abierto se sigue bajando y compartiendo."
+
+msgid "White"
+msgstr "Blanco"
+
+msgid "Yellow"
+msgstr "Amarillo"
+
+msgid "You have the latest version ({})."
+msgstr "Tenés la última versión ({})."
+
+msgid "Your library is empty. Add titles with the \"My library\" button on their page."
+msgstr "Tu biblioteca está vacía. Agregá títulos con el botón \"Mi biblioteca\" del detalle."
+
+msgid "YouTube videos can't be cast from Rustream"
+msgstr "los videos de YouTube no se pueden enviar desde Rustream"
+
+msgid "{n} stream"
+msgid_plural "{n} streams"
+msgstr[0] "{n} fuente"
+msgstr[1] "{n} fuentes"
+
+msgid "{} (is the app folder read-only?)"
+msgstr "{} (¿la carpeta de la app no se puede escribir?)"
+
+msgid "{} available"
+msgstr "{} disponibles"
+
+msgid "{} didn't respond in time"
+msgstr "{} no respondió a tiempo"
+
+msgid "{} in stored torrents."
+msgstr "{} en torrents guardados."
+
+msgid "{} needs to be configured before it's installed."
+msgstr "{} necesita configurarse antes de instalarse."
+
+msgid "{} was already installed: it was updated."
+msgstr "{} ya estaba instalado: se actualizó."
+
+msgid "· built-in"
+msgstr "· del sistema"

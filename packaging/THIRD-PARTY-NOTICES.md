@@ -1,13 +1,14 @@
-# Avisos de terceros
+# Third-party notices
 
-Rustream Player se distribuye bajo la licencia MIT (ver `LICENSE`). Incluye o usa estos componentes, cada uno con su propia licencia:
+Rustream Player is distributed under the MIT License (see `LICENSE`). It includes or uses these components, each under its own license:
 
-- **stremio-core** (https://github.com/Stremio/stremio-core): licencia MIT. Copyright (c) Smart Code OOD.
-- **Slint** (https://slint.dev): licencia Royalty-free de Slint. Hecho con Slint.
-- **librqbit** (https://github.com/ikatson/rqbit): licencia Apache-2.0. Rustream incluye una copia modificada de `librqbit-dht` (ver `vendor/README.md` en el repositorio). Texto de la licencia: https://www.apache.org/licenses/LICENSE-2.0
-- **mpv / libmpv** (https://mpv.io) y sus dependencias (FFmpeg, libass, libplacebo y otras): según cómo se compilaron, licencias GPL-2.0 o posterior o LGPL-2.1 o posterior. Las versiones para Linux y macOS usan el libmpv de la distribución o de Homebrew (GPL); la de Windows usa la compilación LGPL de https://github.com/zhongfly/mpv-winbuild. El código fuente de mpv está en https://github.com/mpv-player/mpv y el de Rustream en https://github.com/drnagel/rustream-player.
-- **mdns-sd** (https://github.com/keepsimple1/mdns-sd): licencia MIT o Apache-2.0. Búsqueda de Chromecast en la red local.
-- **rustls** (https://github.com/rustls/rustls): licencia MIT, Apache-2.0 o ISC. Conexión TLS con los Chromecast.
-- Las demás bibliotecas de Rust que usa Rustream tienen licencias MIT, Apache-2.0 o similares; la lista completa está en `Cargo.lock` del repositorio.
+- **stremio-core** (https://github.com/Stremio/stremio-core): MIT License. Copyright (c) Smart Code OOD.
+- **Slint** (https://slint.dev): Slint Royalty-free License. Made with Slint.
+- **librqbit** (https://github.com/ikatson/rqbit): Apache-2.0 License. Rustream includes a modified copy of `librqbit-dht` (see `vendor/README.md` in the repository). License text: https://www.apache.org/licenses/LICENSE-2.0
+- **mpv / libmpv** (https://mpv.io) and its dependencies (FFmpeg, libass, libplacebo and others): GPL-2.0-or-later or LGPL-2.1-or-later, depending on how they were built. The Linux and macOS builds use libmpv from the distribution or Homebrew (GPL); the Windows build uses the LGPL build from https://github.com/zhongfly/mpv-winbuild. The mpv source code is at https://github.com/mpv-player/mpv and Rustream's at https://github.com/drnagel/rustream-player.
+- **mdns-sd** (https://github.com/keepsimple1/mdns-sd): MIT or Apache-2.0 License. Finds Chromecast devices on the local network.
+- **rustls** (https://github.com/rustls/rustls): MIT, Apache-2.0 or ISC License. TLS connection to Chromecast devices.
+- **rfd** (https://github.com/PolyMeilex/rfd): MIT License. Native folder picker.
+- The other Rust libraries Rustream uses are under MIT, Apache-2.0 or similar licenses; the full list is in the repository's `Cargo.lock`.
 
-Rustream no está afiliado a Stremio ni respaldado por Stremio. "Stremio" es una marca de sus respectivos dueños. Rustream no aloja ni provee contenido.
+Rustream is not affiliated with or endorsed by Stremio. "Stremio" is a trademark of its respective owners. Rustream does not host or provide any content.

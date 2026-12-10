@@ -125,3 +125,59 @@ export component Chip inherits Rectangle {
         clicked => { root.clicked(); }
     }
 }
+
+/// Página con desplazamiento vertical y una barra a la derecha: se arrastra, o un clic en la
+/// guía salta una pantalla. Reemplaza a `Flickable` en las páginas (`inherits ScrollPage`).
+export component ScrollPage inherits Rectangle {
+    flick := Flickable {
+        @children
+    }
+    property <length> range: max(0px, flick.content-height - flick.height);
+    if root.range > 1px: Rectangle {
+        property <length> thumb-height: max(40px, self.height * flick.height / flick.content-height);
+        property <length> travel: self.height - self.thumb-height;
+        property <length> thumb-y: self.travel * (-flick.content-y / root.range);
+        // Al apretar sobre la barra: posición del contenido y si se agarró la barra.
+        property <length> start-viewport;
+        property <bool> dragging;
+        x: parent.width - 14px;
+        y: 6px;
+        width: 10px;
+        height: parent.height - 12px;
+        border-radius: 5px;
+        background: track-ta.has-hover || self.dragging ? #ffffff12 : transparent;
+        Rectangle {
+            x: 2px;
+            y: parent.thumb-y;
+            width: parent.width - 4px;
+            height: parent.thumb-height;
+            border-radius: 3px;
+            background: parent.dragging ? #ffffffa8 : (track-ta.has-hover ? #ffffff70 : #ffffff36);
+        }
+        track-ta := TouchArea {
+            mouse-cursor: default;
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down) {
+                    if (self.mouse-y >= parent.thumb-y && self.mouse-y <= parent.thumb-y + parent.thumb-height) {
+                        parent.dragging = true;
+                        parent.start-viewport = flick.content-y;
+                    } else {
+                        // Un clic arriba o abajo de la barra salta una pantalla.
+                        flick.content-y = clamp(
+                            flick.content-y + (self.mouse-y < parent.thumb-y ? 1 : -1) * flick.height * 0.9,
+                            -root.range, 0px);
+                    }
+                } else if (event.kind == PointerEventKind.up) {
+                    parent.dragging = false;
+                }
+            }
+            moved => {
+                if (parent.dragging && parent.travel > 0) {
+                    flick.content-y = clamp(
+                        parent.start-viewport - (self.mouse-y - self.pressed-y) * root.range / parent.travel,
+                        -root.range, 0px);
+                }
+            }
+        }
+    }
+}

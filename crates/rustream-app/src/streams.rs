@@ -11,6 +11,8 @@
 //! Se sacan la calidad, el archivo, el tamaño, los seeders, el origen, los idiomas (de las
 //! banderas), etiquetas técnicas (HDR, HEVC…) y si está en la caché de un servicio debrid.
 
+use crate::i18n::tr;
+
 /// Calidad aproximada de una fuente.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Quality {
@@ -54,7 +56,7 @@ impl Quality {
             Quality::FullHd => "1080p",
             Quality::Hd => "720p",
             Quality::Sd => "SD",
-            Quality::Other => "Otras",
+            Quality::Other => tr("Other"),
         }
     }
 }
@@ -171,7 +173,7 @@ fn size_after(text: &str) -> Option<(String, u64)> {
 pub fn format_size(bytes: u64) -> String {
     let gb = bytes as f64 / 1024f64.powi(3);
     if gb >= 1.0 {
-        format!("{gb:.1} GB")
+        crate::i18n::decimal(format!("{gb:.1} GB"))
     } else {
         format!("{:.0} MB", bytes as f64 / 1024f64.powi(2))
     }
@@ -192,7 +194,8 @@ fn is_emoji_modifier(c: char) -> bool {
     matches!(c as u32, 0xFE00..=0xFE0F | 0x200D)
 }
 
-/// Idiomas a partir de las banderas (🇪🇸 → Español) y de algunas palabras.
+/// Idiomas a partir de las banderas (🇪🇸 → Spanish) y de algunas palabras, ya traducidos al
+/// idioma de la interfaz.
 fn languages(text: &str) -> Vec<String> {
     let mut found: Vec<String> = vec![];
     let mut push = |name: &str| {
@@ -207,7 +210,7 @@ fn languages(text: &str) -> Vec<String> {
             let letter = |c: char| (b'A' + (c as u32 - 0x1F1E6) as u8) as char;
             let country: String = [letter(chars[i]), letter(chars[i + 1])].iter().collect();
             if let Some(name) = country_language(&country) {
-                push(name);
+                push(tr(name));
             }
             i += 2;
         } else {
@@ -216,48 +219,48 @@ fn languages(text: &str) -> Vec<String> {
     }
     let lower = text.to_lowercase();
     if lower.contains("latino") {
-        push("Español (Latino)");
+        push(tr("Spanish (Latin America)"));
     }
     if lower.contains("multi audio") || lower.contains("multi-audio") {
-        push("Multi audio");
+        push(tr("Multi audio"));
     } else if lower.contains("dual audio") {
-        push("Dual audio");
+        push(tr("Dual audio"));
     }
     found
 }
 
 fn country_language(country: &str) -> Option<&'static str> {
     Some(match country {
-        "GB" | "US" | "AU" | "CA" => "Inglés",
-        "ES" => "Español",
-        "MX" | "AR" | "CO" | "CL" | "PE" => "Español (Latino)",
-        "FR" => "Francés",
-        "DE" | "AT" => "Alemán",
-        "IT" => "Italiano",
-        "PT" => "Portugués",
-        "BR" => "Portugués (Brasil)",
-        "RU" => "Ruso",
-        "UA" => "Ucraniano",
-        "PL" => "Polaco",
-        "NL" => "Neerlandés",
-        "JP" => "Japonés",
-        "KR" => "Coreano",
-        "CN" | "TW" | "HK" => "Chino",
+        "GB" | "US" | "AU" | "CA" => "English",
+        "ES" => "Spanish",
+        "MX" | "AR" | "CO" | "CL" | "PE" => "Spanish (Latin America)",
+        "FR" => "French",
+        "DE" | "AT" => "German",
+        "IT" => "Italian",
+        "PT" => "Portuguese",
+        "BR" => "Portuguese (Brazil)",
+        "RU" => "Russian",
+        "UA" => "Ukrainian",
+        "PL" => "Polish",
+        "NL" => "Dutch",
+        "JP" => "Japanese",
+        "KR" => "Korean",
+        "CN" | "TW" | "HK" => "Chinese",
         "IN" => "Hindi",
-        "TR" => "Turco",
-        "SE" => "Sueco",
-        "NO" => "Noruego",
-        "DK" => "Danés",
-        "FI" => "Finés",
-        "GR" => "Griego",
-        "HU" => "Húngaro",
-        "CZ" => "Checo",
-        "RO" => "Rumano",
-        "IL" => "Hebreo",
-        "SA" | "AE" | "EG" => "Árabe",
-        "TH" => "Tailandés",
-        "VN" => "Vietnamita",
-        "ID" => "Indonesio",
+        "TR" => "Turkish",
+        "SE" => "Swedish",
+        "NO" => "Norwegian",
+        "DK" => "Danish",
+        "FI" => "Finnish",
+        "GR" => "Greek",
+        "HU" => "Hungarian",
+        "CZ" => "Czech",
+        "RO" => "Romanian",
+        "IL" => "Hebrew",
+        "SA" | "AE" | "EG" => "Arabic",
+        "TH" => "Thai",
+        "VN" => "Vietnamese",
+        "ID" => "Indonesian",
         _ => return None,
     })
 }
@@ -326,7 +329,12 @@ mod tests {
         assert_eq!(d.origin.as_deref(), Some("ThePirateBay"));
         assert_eq!(
             d.languages,
-            ["Inglés", "Español", "Español (Latino)", "Multi audio"]
+            [
+                "English",
+                "Spanish",
+                "Spanish (Latin America)",
+                "Multi audio"
+            ]
         );
         assert_eq!(d.tags, ["BluRay", "HEVC"]);
         assert!(!d.instant);

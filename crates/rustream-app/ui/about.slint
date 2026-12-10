@@ -2,7 +2,7 @@
 
 import { AboutSlint } from "std-widgets.slint";
 import { Theme, Icons, Icon } from "theme.slint";
-import { PillButton, SectionTitle } from "widgets.slint";
+import { PillButton, SectionTitle, ScrollPage } from "widgets.slint";
 
 component Card inherits Rectangle {
     background: Theme.card;
@@ -72,7 +72,7 @@ component LicenseRow inherits Rectangle {
     }
 }
 
-export component AboutPage inherits Flickable {
+export component AboutPage inherits ScrollPage {
     in property <string> version;
     // Actualizaciones: 0 nada, 1 buscando, 2 hay una nueva, 3 bajando, 4 al día, 5 error.
     in property <int> update-state;
@@ -108,7 +108,7 @@ export component AboutPage inherits Flickable {
                 }
             }
             Text {
-                text: "Acerca de";
+                text: @tr("About");
                 color: Theme.text;
                 font-size: 26px;
                 font-weight: 800;
@@ -135,13 +135,13 @@ export component AboutPage inherits Flickable {
                         font-weight: 800;
                     }
                     Text {
-                        text: "Versión " + root.version;
+                        text: @tr("Version {}", root.version);
                         color: Theme.accent;
                         font-size: 14px;
                         font-weight: 600;
                     }
                     Text {
-                        text: "Reproductor de código abierto (licencia MIT), compatible con los addons de Stremio. No está afiliado a Stremio ni aloja contenido.";
+                        text: @tr("Open-source player (MIT license), compatible with Stremio addons. Not affiliated with Stremio, and it doesn't host any content.");
                         color: Theme.muted;
                         font-size: 12px;
                         wrap: word-wrap;
@@ -150,13 +150,13 @@ export component AboutPage inherits Flickable {
             }
         }
 
-        SectionTitle { text: "Actualizaciones"; }
+        SectionTitle { text: @tr("Updates"); }
         Card {
             VerticalLayout {
                 padding: 18px;
                 spacing: 14px;
                 Text {
-                    text: root.update-message != "" ? root.update-message : "Rustream busca versiones nuevas un rato después de abrirse.";
+                    text: root.update-message != "" ? root.update-message : @tr("Rustream checks for new versions shortly after it opens.");
                     color: root.update-state == 5 ? #ff6b6b : root.update-state == 2 ? Theme.accent : Theme.text;
                     font-size: 14px;
                     wrap: word-wrap;
@@ -165,16 +165,16 @@ export component AboutPage inherits Flickable {
                     spacing: 10px;
                     alignment: start;
                     if root.update-state == 2 && root.update-can-install: PillButton {
-                        label: "Actualizar a " + root.update-version;
+                        label: @tr("Update to {}", root.update-version);
                         clicked => { root.install-update(); }
                     }
                     if root.update-state == 2: PillButton {
-                        label: root.update-can-install ? "Ver novedades" : "Bajar desde GitHub";
+                        label: root.update-can-install ? @tr("What's new") : @tr("Download from GitHub");
                         primary: !root.update-can-install;
                         clicked => { root.open-release-page(); }
                     }
                     if root.update-state != 2 && root.update-state != 3 && root.update-state != 1: PillButton {
-                        label: "Buscar actualizaciones";
+                        label: @tr("Check for updates");
                         primary: false;
                         clicked => { root.check-for-updates(); }
                     }
@@ -183,7 +183,7 @@ export component AboutPage inherits Flickable {
                     spacing: 12px;
                     Text {
                         horizontal-stretch: 1;
-                        text: "Buscar actualizaciones al abrir la app";
+                        text: @tr("Check for updates when the app opens");
                         color: Theme.muted;
                         font-size: 13px;
                         vertical-alignment: center;
@@ -211,7 +211,7 @@ export component AboutPage inherits Flickable {
             }
         }
 
-        SectionTitle { text: "Hecho con Slint"; }
+        SectionTitle { text: @tr("Made with Slint"); }
         Card {
             HorizontalLayout {
                 padding: 18px;
@@ -223,7 +223,7 @@ export component AboutPage inherits Flickable {
                     alignment: center;
                     spacing: 6px;
                     Text {
-                        text: "La interfaz de Rustream está hecha con Slint, bajo su licencia Royalty-free.";
+                        text: @tr("Rustream's interface is built with Slint, under its Royalty-free license.");
                         color: Theme.text;
                         font-size: 13px;
                         wrap: word-wrap;
@@ -241,7 +241,7 @@ export component AboutPage inherits Flickable {
             }
         }
 
-        SectionTitle { text: "Licencias"; }
+        SectionTitle { text: @tr("Licenses"); }
         Card {
             VerticalLayout {
                 padding-left: 18px;
@@ -251,49 +251,49 @@ export component AboutPage inherits Flickable {
                 LicenseRow {
                     name: "Rustream Player";
                     license: "MIT";
-                    detail: "El código de esta app. Libre para usar, modificar y compartir.";
+                    detail: @tr("This app's code. Free to use, modify and share.");
                     url: "https://github.com/drnagel/rustream-player/blob/main/LICENSE";
                     open(u) => { root.open-url(u); }
                 }
                 LicenseRow {
                     name: "stremio-core";
                     license: "MIT";
-                    detail: "Núcleo de addons, catálogos, biblioteca y progreso. Copyright (c) Smart Code OOD.";
+                    detail: @tr("Core for addons, catalogs, library and progress. Copyright (c) Smart Code OOD.");
                     url: "https://github.com/Stremio/stremio-core/blob/development/LICENSE.md";
                     open(u) => { root.open-url(u); }
                 }
                 LicenseRow {
                     name: "Slint";
                     license: "Royalty-free";
-                    detail: "Biblioteca de la interfaz gráfica.";
+                    detail: @tr("User interface toolkit.");
                     url: "https://slint.dev/terms-and-conditions#royalty-free";
                     open(u) => { root.open-url(u); }
                 }
                 LicenseRow {
                     name: "librqbit";
                     license: "Apache-2.0";
-                    detail: "Motor de torrents del servidor local (incluye una copia modificada de librqbit-dht).";
+                    detail: @tr("Torrent engine of the local server (includes a modified copy of librqbit-dht).");
                     url: "https://github.com/ikatson/rqbit/blob/main/LICENSE";
                     open(u) => { root.open-url(u); }
                 }
                 LicenseRow {
                     name: "mpv / libmpv";
                     license: "GPL-2.0+ / LGPL-2.1+";
-                    detail: "Reproductor de video, con FFmpeg, libass, libplacebo y otras bibliotecas. En macOS y Linux se usa la versión GPL; en Windows, la LGPL.";
+                    detail: @tr("Video player, with FFmpeg, libass, libplacebo and other libraries. macOS and Linux use the GPL build; Windows uses the LGPL one.");
                     url: "https://github.com/mpv-player/mpv/blob/master/Copyright";
                     open(u) => { root.open-url(u); }
                 }
                 LicenseRow {
                     name: "mdns-sd";
                     license: "MIT / Apache-2.0";
-                    detail: "Búsqueda de Chromecast en la red local.";
+                    detail: @tr("Finds Chromecast devices on the local network.");
                     url: "https://github.com/keepsimple1/mdns-sd/blob/main/LICENSE-MIT";
                     open(u) => { root.open-url(u); }
                 }
                 LicenseRow {
-                    name: "Otras bibliotecas de Rust";
+                    name: @tr("Other Rust libraries");
                     license: "MIT / Apache-2.0";
-                    detail: "La lista completa, con sus versiones, está en el archivo Cargo.lock del repositorio.";
+                    detail: @tr("The full list, with versions, is in the repository's Cargo.lock file.");
                     url: "https://github.com/drnagel/rustream-player/blob/main/packaging/THIRD-PARTY-NOTICES.md";
                     open(u) => { root.open-url(u); }
                 }
@@ -301,7 +301,7 @@ export component AboutPage inherits Flickable {
         }
 
         Text {
-            text: "\"Stremio\" es una marca de sus respectivos dueños. Rustream no aloja ni provee contenido: reproduce lo que entregan los addons que instalás.";
+            text: @tr("\"Stremio\" is a trademark of its respective owners. Rustream doesn't host or provide content: it plays what the addons you install deliver.");
             color: Theme.muted;
             font-size: 11px;
             wrap: word-wrap;

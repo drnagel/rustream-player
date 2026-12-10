@@ -17,6 +17,8 @@ rustream-env.workspace = true
 rustream-player.workspace = true
 rustream-server.workspace = true
 dirs = "6"
+# Idioma del sistema, para elegir el de la interfaz (i18n.rs).
+sys-locale = "0.3"
 futures = "0.3"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 tokio = { version = "1", features = ["sync", "fs", "rt"] }
@@ -25,6 +27,8 @@ url = "2"
 # Búsqueda e instalación de actualizaciones (updates.rs).
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "blocking"] }
 semver = "1"
+# Elegir la carpeta de la caché en Ajustes. En Linux, por el portal de escritorio (sin GTK).
+rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
 sha2 = "0.10"
 # Chromecast (cast.rs): búsqueda en la red y TLS (los Chromecast usan certificados propios).
 mdns-sd = { version = "0.22", default-features = false }

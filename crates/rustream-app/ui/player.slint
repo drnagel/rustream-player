@@ -42,7 +42,7 @@ export global PlayerState {
     in property <float> sub-scale: 1;
     in property <int> sub-pos: 100;
     /// Nombres del color y del fondo de los subtítulos, y si son los de siempre.
-    in property <string> sub-color: "Blanco";
+    in property <string> sub-color: @tr("White");
     in property <string> sub-background: "Contorno";
     in property <bool> sub-style-default: true;
     callback start();
@@ -283,7 +283,7 @@ component SubtitlesPanel inherits Rectangle {
         HorizontalLayout {
             spacing: 10px;
             Text {
-                text: "Subtítulos";
+                text: @tr("Subtitles");
                 color: white;
                 font-size: 16px;
                 font-weight: 700;
@@ -298,7 +298,7 @@ component SubtitlesPanel inherits Rectangle {
         }
 
         if PlayerState.sub-languages.length == 0: Text {
-            text: "No hay subtítulos para este video.";
+            text: @tr("No subtitles for this video.");
             color: #ffffff80;
             font-size: 13px;
         }
@@ -307,7 +307,7 @@ component SubtitlesPanel inherits Rectangle {
             height: language-row.preferred-height;
             language-row := SettingRow {
                 width: parent.width;
-                label: "Idioma";
+                label: @tr("Language");
                 value: PlayerState.sub-language;
                 dim: PlayerState.subs-off;
                 arrows: true;
@@ -346,9 +346,9 @@ component SubtitlesPanel inherits Rectangle {
             }
         }
         if PlayerState.sub-languages.length > 0: SettingRow {
-            label: "Subtítulo";
-            value: PlayerState.sub-loading ? "Cargando…" : PlayerState.sub-variant;
-            detail: PlayerState.subs-off ? PlayerState.sub-language-count + " disponibles"
+            label: @tr("Subtitle");
+            value: PlayerState.sub-loading ? @tr("Loading…") : PlayerState.sub-variant;
+            detail: PlayerState.subs-off ? @tr("{} available", PlayerState.sub-language-count)
                 : PlayerState.sub-variant-position + (PlayerState.sub-variant-detail != "" ? "  ·  " + PlayerState.sub-variant-detail : "");
             dim: PlayerState.subs-off || PlayerState.sub-loading;
             arrows: true;
@@ -361,32 +361,32 @@ component SubtitlesPanel inherits Rectangle {
             background: #ffffff14;
         }
         SettingRow {
-            label: "Retraso";
+            label: @tr("Delay");
             value: PlayerState.sub-delay-label;
             minus => { PlayerState.change-sub-delay(-0.1); }
             plus => { PlayerState.change-sub-delay(0.1); }
         }
         SettingRow {
-            label: "Tamaño";
+            label: @tr("Size");
             value: Math.round(PlayerState.sub-scale * 100) + " %";
             minus => { PlayerState.change-sub-scale(-0.1); }
             plus => { PlayerState.change-sub-scale(0.1); }
         }
         SettingRow {
-            label: "Altura";
+            label: @tr("Position");
             value: (100 - PlayerState.sub-pos) + "";
             minus => { PlayerState.change-sub-pos(5); }
             plus => { PlayerState.change-sub-pos(-5); }
         }
         SettingRow {
-            label: "Color";
+            label: @tr("Color");
             value: PlayerState.sub-color;
             arrows: true;
             minus => { PlayerState.step-sub-color(-1); }
             plus => { PlayerState.step-sub-color(1); }
         }
         SettingRow {
-            label: "Fondo";
+            label: @tr("Background");
             value: PlayerState.sub-background;
             arrows: true;
             minus => { PlayerState.step-sub-background(-1); }
@@ -395,7 +395,7 @@ component SubtitlesPanel inherits Rectangle {
         HorizontalLayout {
             spacing: 10px;
             Text {
-                text: "j cambia · v prende/apaga · z / x retraso";
+                text: @tr("j next · v on/off · z / x delay");
                 color: #ffffff60;
                 font-size: 11px;
                 vertical-alignment: center;
@@ -403,7 +403,7 @@ component SubtitlesPanel inherits Rectangle {
                 overflow: elide;
             }
             if Math.abs(PlayerState.sub-delay) > 0.001 || Math.abs(PlayerState.sub-scale - 1) > 0.001 || PlayerState.sub-pos != 100 || !PlayerState.sub-style-default: Text {
-                text: "Restablecer";
+                text: @tr("Reset");
                 color: Theme.accent;
                 font-size: 13px;
                 font-weight: 600;
@@ -422,7 +422,26 @@ export component PlayerPage inherits Rectangle {
     callback back();
     // 0 = ninguno, 1 = subtítulos, 2 = audio, 3 = velocidad, 4 = Chromecast
     property <int> menu: 0;
-    property <bool> show-controls: hover.has-hover || !PlayerState.playing || root.menu != 0 || PlayerState.ended || PlayerState.error != "" || PlayerState.casting;
+    // Los controles se ven al mover el mouse y se ocultan solos a los 3 s; sobre las barras de
+    // arriba y de abajo quedan visibles.
+    property <bool> active: true;
+    property <int> idle-ticks: 0;
+    property <bool> over-bars: top-ta.has-hover || bottom-ta.has-hover;
+    property <bool> show-controls: root.active || root.over-bars || !PlayerState.playing || root.menu != 0 || PlayerState.ended || PlayerState.error != "" || PlayerState.casting;
+    function poke() {
+        root.active = true;
+        root.idle-ticks = 0;
+    }
+    Timer {
+        interval: 1s;
+        running: root.active && !root.over-bars;
+        triggered => {
+            root.idle-ticks += 1;
+            if (root.idle-ticks >= 3) {
+                root.active = false;
+            }
+        }
+    }
     changed show-controls => { PlayerState.controls-changed(self.show-controls); }
     // Fondo transparente: el video de mpv se dibuja debajo de la interfaz.
     background: transparent;
@@ -431,7 +450,7 @@ export component PlayerPage inherits Rectangle {
         alignment: center;
         spacing: 8px;
         Text {
-            text: "Cargando…";
+            text: @tr("Loading…");
             color: #ffffffb0;
             font-size: 16px;
             horizontal-alignment: center;
@@ -516,11 +535,17 @@ export component PlayerPage inherits Rectangle {
             reject
         }
         hover := TouchArea {
+            // Con los controles ocultos tampoco se ve el cursor.
+            mouse-cursor: root.show-controls ? default : none;
+            changed mouse-x => { root.poke(); }
+            changed mouse-y => { root.poke(); }
             clicked => {
+                root.poke();
                 keys.focus();
                 if (root.menu != 0) {
                     root.menu = 0;
-                } else {
+                } else if (!PlayerState.casting) {
+                    // Transmitiendo, el fondo es solo un aviso: se pausa con el botón.
                     PlayerState.toggle-play();
                 }
             }
@@ -547,7 +572,7 @@ export component PlayerPage inherits Rectangle {
                 }
             }
             Text {
-                text: "Transmitiendo a " + PlayerState.cast-device;
+                text: @tr("Casting to {}", PlayerState.cast-device);
                 color: white;
                 font-size: 22px;
                 font-weight: 700;
@@ -568,7 +593,7 @@ export component PlayerPage inherits Rectangle {
                 alignment: center;
                 padding-top: 6px;
                 PillButton {
-                    label: "Dejar de transmitir";
+                    label: @tr("Stop casting");
                     primary: false;
                     clicked => { PlayerState.stop-cast(); }
                 }
@@ -604,7 +629,7 @@ export component PlayerPage inherits Rectangle {
             spacing: 14px;
             alignment: center;
             Text {
-                text: PlayerState.has-next ? "Siguiente: " + PlayerState.next-label : "Terminó";
+                text: PlayerState.has-next ? @tr("Next: {}", PlayerState.next-label) : @tr("Finished");
                 color: white;
                 font-size: 15px;
                 font-weight: 600;
@@ -615,12 +640,12 @@ export component PlayerPage inherits Rectangle {
                 alignment: center;
                 spacing: 10px;
                 if PlayerState.has-next: PillButton {
-                    label: "Ver siguiente";
+                    label: @tr("Play next");
                     icon: Icons.next;
                     clicked => { PlayerState.next(); }
                 }
                 PillButton {
-                    label: "Volver";
+                    label: @tr("Back");
                     primary: !PlayerState.has-next;
                     clicked => { root.back(); }
                 }
@@ -631,23 +656,31 @@ export component PlayerPage inherits Rectangle {
     // Barra superior
     Rectangle {
         y: 0;
-        height: 90px;
+        height: 96px;
         background: @linear-gradient(180deg, #000000b0 0%, #00000000 100%);
         opacity: root.show-controls ? 1 : 0;
         animate opacity { duration: 250ms; }
-        HorizontalLayout {
-            padding: 20px;
-            spacing: 12px;
-            alignment: start;
-            IconButton { icon: Icons.arrow-left; y: 0; clicked => { root.back(); } }
-            VerticalLayout {
+        top-ta := TouchArea {
+            HorizontalLayout {
+                padding: 18px;
+                spacing: 14px;
                 alignment: start;
-                padding-top: 2px;
-                Text { text: root.item.name; color: white; font-size: 18px; font-weight: 700; }
-                Text {
-                    text: PlayerState.episode != "" ? PlayerState.episode : root.item.year + (root.item.genre != "" ? " · " + root.item.genre : "");
-                    color: #ffffffa0;
-                    font-size: 12px;
+                IconButton {
+                    icon: Icons.arrow-left;
+                    width: 52px;
+                    height: 52px;
+                    border-radius: 26px;
+                    size: 28px;
+                    clicked => { root.back(); }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Text { text: root.item.name; color: white; font-size: 20px; font-weight: 700; }
+                    Text {
+                        text: PlayerState.episode != "" ? PlayerState.episode : root.item.year + (root.item.genre != "" ? " · " + root.item.genre : "");
+                        color: #ffffffa0;
+                        font-size: 13px;
+                    }
                 }
             }
         }
@@ -677,9 +710,9 @@ export component PlayerPage inherits Rectangle {
             menu-list := VerticalLayout {
                 alignment: start;
                 if root.menu == 2: VerticalLayout {
-                    MenuTitle { text: "AUDIO"; }
+                    MenuTitle { text: @tr("AUDIO"); }
                     if PlayerState.audio-tracks.length == 0: Text {
-                        text: "Sin pistas de audio";
+                        text: @tr("No audio tracks");
                         color: #ffffff80;
                         font-size: 13px;
                         height: 30px;
@@ -691,7 +724,7 @@ export component PlayerPage inherits Rectangle {
                     }
                 }
                 if root.menu == 4: VerticalLayout {
-                    MenuTitle { text: "ENVIAR A UN CHROMECAST"; }
+                    MenuTitle { text: @tr("CAST TO A CHROMECAST"); }
                     for d in PlayerState.cast-devices: MenuItem {
                         label: d.label;
                         selected: d.selected;
@@ -703,7 +736,7 @@ export component PlayerPage inherits Rectangle {
                     if PlayerState.cast-searching: HorizontalLayout {
                         padding-left: 10px;
                         Text {
-                            text: "Buscando en la red…";
+                            text: @tr("Searching the network…");
                             color: #ffffff80;
                             font-size: 13px;
                             height: 34px;
@@ -715,18 +748,18 @@ export component PlayerPage inherits Rectangle {
                         padding-right: 10px;
                         padding-bottom: 4px;
                         Text {
-                            text: "No se encontró ningún Chromecast. Tiene que estar prendido y en la misma red Wi-Fi.";
+                            text: @tr("No Chromecast found. It has to be on and on the same Wi-Fi network.");
                             color: #ffffff80;
                             font-size: 13px;
                             wrap: word-wrap;
                         }
                     }
                     if !PlayerState.cast-searching: MenuItem {
-                        label: "Buscar de nuevo";
+                        label: @tr("Search again");
                         clicked => { PlayerState.open-cast-menu(); }
                     }
                     if PlayerState.casting: MenuItem {
-                        label: "Dejar de transmitir";
+                        label: @tr("Stop casting");
                         clicked => {
                             PlayerState.stop-cast();
                             root.menu = 0;
@@ -734,9 +767,9 @@ export component PlayerPage inherits Rectangle {
                     }
                 }
                 if root.menu == 3: VerticalLayout {
-                    MenuTitle { text: "VELOCIDAD"; }
+                    MenuTitle { text: @tr("SPEED"); }
                     for v in [0.5, 0.75, 1, 1.25, 1.5, 2]: MenuItem {
-                        label: v == 1 ? "Normal" : v + "×";
+                        label: v == 1 ? @tr("Normal") : v + "×";
                         selected: Math.abs(PlayerState.speed - v) < 0.01;
                         clicked => { PlayerState.set-speed(v); }
                     }
@@ -752,107 +785,109 @@ export component PlayerPage inherits Rectangle {
         background: @linear-gradient(0deg, #000000d0 0%, #00000000 100%);
         opacity: root.show-controls ? 1 : 0;
         animate opacity { duration: 250ms; }
-        VerticalLayout {
-            padding: 24px;
-            padding-top: 40px;
-            spacing: 10px;
-            // Barra de progreso
-            seek := Rectangle {
-                height: 18px;
-                Rectangle {
-                    y: (parent.height - self.height) / 2;
-                    height: seek-ta.has-hover ? 6px : 4px;
-                    border-radius: 3px;
-                    background: #ffffff40;
-                }
-                Rectangle {
-                    x: 0;
-                    y: (parent.height - self.height) / 2;
-                    width: parent.width * PlayerState.position;
-                    height: seek-ta.has-hover ? 6px : 4px;
-                    border-radius: 3px;
-                    background: Theme.accent-fill;
-                }
-                Rectangle {
-                    x: parent.width * PlayerState.position - self.width / 2;
-                    y: (parent.height - self.height) / 2;
-                    width: 14px;
-                    height: 14px;
-                    border-radius: 7px;
-                    background: white;
-                }
-                seek-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { PlayerState.seek(Math.clamp(self.mouse-x / self.width, 0, 1)); }
-                    moved => {
-                        if (self.pressed) {
-                            PlayerState.seek(Math.clamp(self.mouse-x / self.width, 0, 1));
-                        }
-                    }
-                }
-            }
-            HorizontalLayout {
-                spacing: 6px;
-                IconButton { icon: PlayerState.playing ? Icons.pause : Icons.play; size: 20px; clicked => { PlayerState.toggle-play(); } }
-                IconButton { icon: Icons.back10; clicked => { PlayerState.skip(-10); } }
-                IconButton { icon: Icons.fwd10; clicked => { PlayerState.skip(10); } }
-                if PlayerState.has-next: IconButton { icon: Icons.next; clicked => { PlayerState.next(); } }
-                IconButton {
-                    icon: PlayerState.muted || PlayerState.volume == 0 ? Icons.volume-off : Icons.volume;
-                    clicked => { PlayerState.toggle-mute(); }
-                }
-                // Volumen
-                Rectangle {
-                    width: 90px;
+        bottom-ta := TouchArea {
+            VerticalLayout {
+                padding: 24px;
+                padding-top: 40px;
+                spacing: 10px;
+                // Barra de progreso
+                seek := Rectangle {
+                    height: 18px;
                     Rectangle {
                         y: (parent.height - self.height) / 2;
-                        height: 4px;
-                        border-radius: 2px;
+                        height: seek-ta.has-hover ? 6px : 4px;
+                        border-radius: 3px;
                         background: #ffffff40;
                     }
                     Rectangle {
                         x: 0;
                         y: (parent.height - self.height) / 2;
-                        width: parent.width * (PlayerState.muted ? 0 : Math.min(PlayerState.volume, 1));
-                        height: 4px;
-                        border-radius: 2px;
+                        width: parent.width * PlayerState.position;
+                        height: seek-ta.has-hover ? 6px : 4px;
+                        border-radius: 3px;
+                        background: Theme.accent-fill;
+                    }
+                    Rectangle {
+                        x: parent.width * PlayerState.position - self.width / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: 14px;
+                        height: 14px;
+                        border-radius: 7px;
                         background: white;
                     }
-                    vol-ta := TouchArea {
+                    seek-ta := TouchArea {
                         mouse-cursor: pointer;
-                        clicked => { PlayerState.set-volume(Math.clamp(self.mouse-x / self.width, 0, 1)); }
+                        clicked => { PlayerState.seek(Math.clamp(self.mouse-x / self.width, 0, 1)); }
                         moved => {
                             if (self.pressed) {
-                                PlayerState.set-volume(Math.clamp(self.mouse-x / self.width, 0, 1));
+                                PlayerState.seek(Math.clamp(self.mouse-x / self.width, 0, 1));
                             }
                         }
                     }
                 }
-                Text {
-                    vertical-alignment: center;
-                    color: white;
-                    font-size: 13px;
-                    text: "   " + PlayerState.time-label;
-                }
-                Rectangle { horizontal-stretch: 1; }
-                IconButton {
-                    label: "CC";
-                    clicked => {
-                        root.menu = root.menu == 1 ? 0 : 1;
+                HorizontalLayout {
+                    spacing: 6px;
+                    IconButton { icon: PlayerState.playing ? Icons.pause : Icons.play; size: 20px; clicked => { PlayerState.toggle-play(); } }
+                    IconButton { icon: Icons.back10; clicked => { PlayerState.skip(-10); } }
+                    IconButton { icon: Icons.fwd10; clicked => { PlayerState.skip(10); } }
+                    if PlayerState.has-next: IconButton { icon: Icons.next; clicked => { PlayerState.next(); } }
+                    IconButton {
+                        icon: PlayerState.muted || PlayerState.volume == 0 ? Icons.volume-off : Icons.volume;
+                        clicked => { PlayerState.toggle-mute(); }
                     }
-                }
-                IconButton { icon: Icons.audio; clicked => { root.menu = root.menu == 2 ? 0 : 2; } }
-                IconButton {
-                    icon: Icons.cast;
-                    clicked => {
-                        if (root.menu != 4) {
-                            PlayerState.open-cast-menu();
+                    // Volumen
+                    Rectangle {
+                        width: 90px;
+                        Rectangle {
+                            y: (parent.height - self.height) / 2;
+                            height: 4px;
+                            border-radius: 2px;
+                            background: #ffffff40;
                         }
-                        root.menu = root.menu == 4 ? 0 : 4;
+                        Rectangle {
+                            x: 0;
+                            y: (parent.height - self.height) / 2;
+                            width: parent.width * (PlayerState.muted ? 0 : Math.min(PlayerState.volume, 1));
+                            height: 4px;
+                            border-radius: 2px;
+                            background: white;
+                        }
+                        vol-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { PlayerState.set-volume(Math.clamp(self.mouse-x / self.width, 0, 1)); }
+                            moved => {
+                                if (self.pressed) {
+                                    PlayerState.set-volume(Math.clamp(self.mouse-x / self.width, 0, 1));
+                                }
+                            }
+                        }
                     }
+                    Text {
+                        vertical-alignment: center;
+                        color: white;
+                        font-size: 13px;
+                        text: "   " + PlayerState.time-label;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    IconButton {
+                        label: "CC";
+                        clicked => {
+                            root.menu = root.menu == 1 ? 0 : 1;
+                        }
+                    }
+                    IconButton { icon: Icons.audio; clicked => { root.menu = root.menu == 2 ? 0 : 2; } }
+                    IconButton {
+                        icon: Icons.cast;
+                        clicked => {
+                            if (root.menu != 4) {
+                                PlayerState.open-cast-menu();
+                            }
+                            root.menu = root.menu == 4 ? 0 : 4;
+                        }
+                    }
+                    IconButton { icon: Icons.settings; clicked => { root.menu = root.menu == 3 ? 0 : 3; } }
+                    IconButton { icon: Icons.fullscreen; clicked => { PlayerState.toggle-fullscreen(); } }
                 }
-                IconButton { icon: Icons.settings; clicked => { root.menu = root.menu == 3 ? 0 : 3; } }
-                IconButton { icon: Icons.fullscreen; clicked => { PlayerState.toggle-fullscreen(); } }
             }
         }
     }

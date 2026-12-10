@@ -1,5 +1,11 @@
 fn main() {
-    slint_build::compile("ui/app.slint").expect("Slint build failed");
+    // Los textos de la interfaz están en inglés (`@tr`); las traducciones, en `lang/`. Sin
+    // contexto por componente, así el mismo .po sirve para los textos de Rust (`i18n.rs`).
+    println!("cargo:rerun-if-changed=lang");
+    let config = slint_build::CompilerConfiguration::new()
+        .with_bundled_translations("lang")
+        .with_default_translation_context(slint_build::DefaultTranslationContext::None);
+    slint_build::compile_with_config("ui/app.slint", config).expect("Slint build failed");
 
     // Windows: ícono y datos del programa dentro del .exe.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {

@@ -205,9 +205,9 @@ export component PosterCard inherits Rectangle {
                 drop-shadow-color: #00000090;
                 VerticalLayout {
                     padding: 6px;
-                    CardMenuItem { label: "Reproducir"; clicked => { root.resume(); } }
-                    CardMenuItem { label: "Detalles"; clicked => { root.clicked(); } }
-                    CardMenuItem { label: "Quitar de Seguir viendo"; danger: true; clicked => { root.dismiss(); } }
+                    CardMenuItem { label: @tr("Play"); clicked => { root.resume(); } }
+                    CardMenuItem { label: @tr("Details"); clicked => { root.clicked(); } }
+                    CardMenuItem { label: @tr("Remove from Continue watching"); danger: true; clicked => { root.dismiss(); } }
                 }
             }
         }
@@ -316,11 +316,11 @@ export component StreamHeader inherits HorizontalLayout {
     padding-right: 16px;
     spacing: 14px;
     height: 20px;
-    HeaderText { text: "CALIDAD"; width: StreamColumns.quality; horizontal-alignment: center; }
-    HeaderText { text: "ARCHIVO"; horizontal-stretch: 1; }
-    HeaderText { text: "TAMAÑO"; width: StreamColumns.size; horizontal-alignment: right; }
-    HeaderText { text: "SEMILLAS"; width: StreamColumns.seeds; horizontal-alignment: right; }
-    HeaderText { text: "ORIGEN"; width: StreamColumns.origin; }
+    HeaderText { text: @tr("QUALITY"); width: StreamColumns.quality; horizontal-alignment: center; }
+    HeaderText { text: @tr("FILE"); horizontal-stretch: 1; }
+    HeaderText { text: @tr("SIZE"); width: StreamColumns.size; horizontal-alignment: right; }
+    HeaderText { text: @tr("SEEDERS"); width: StreamColumns.seeds; horizontal-alignment: right; }
+    HeaderText { text: @tr("SOURCE"); width: StreamColumns.origin; }
     Rectangle { width: StreamColumns.play; }
 }
 
@@ -391,7 +391,7 @@ export component StreamRow inherits Rectangle {
                 spacing: 6px;
                 alignment: start;
                 height: 20px;
-                if root.source.instant: Tag { text: "Instantáneo"; tint: #51cf66; }
+                if root.source.instant: Tag { text: @tr("Instant"); tint: #51cf66; }
                 for t in root.source.tags: Tag { text: t; }
                 if root.source.languages != "": Text {
                     text: root.source.languages;

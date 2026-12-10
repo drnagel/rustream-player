@@ -24,6 +24,7 @@ use rustream_server::Server;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
 
 use crate::bridge::{self, PlayContext, PlayItem};
+use crate::i18n::{tr, trf};
 
 #[path = "playback_cast.rs"]
 mod cast_ui;
@@ -31,8 +32,14 @@ use crate::settings::{Settings, SUBTITLES_OFF, SUB_BACKGROUNDS, SUB_COLORS};
 use crate::{AppWindow, Episode, PlayerState, SubLanguage, SubOption, TrackItem};
 
 const DEVICE: &str = "rustream";
-/// Idiomas de subtítulos que se prefieren si nunca se eligió uno.
-const DEFAULT_SUB_LANGUAGES: [&str; 2] = ["Español", "Inglés"];
+/// Idiomas de subtítulos que se prefieren si nunca se eligió uno (claves de `LANGUAGES`): el de
+/// la interfaz primero.
+fn default_sub_languages() -> [&'static str; 2] {
+    match crate::i18n::current() {
+        crate::i18n::Language::Spanish => ["Spanish", "English"],
+        crate::i18n::Language::English => ["English", "Spanish"],
+    }
+}
 
 thread_local! {
     static PLAYBACK: RefCell<Option<Playback>> = const { RefCell::new(None) };
@@ -113,6 +120,41 @@ struct Session {
     opened: bool,
     /// Si ya se mostró un error de apertura.
     failed: bool,
+}
+
+impl Session {
+    fn new(
+        context: PlayContext,
+        core: bool,
+        pending_seek: Option<f64>,
+        torrent: Option<(String, Option<usize>)>,
+        hints: FileHints,
+    ) -> Self {
+        Session {
+            context,
+            core,
+            pending_seek,
+            sent_video_params: false,
+            last_paused: None,
+            ended: false,
+            tracks_key: String::new(),
+            next_key: String::new(),
+            added_subs: HashSet::new(),
+            addon_subs: vec![],
+            subtitles_chosen: false,
+            auto_sub_done: false,
+            sub_delay: 0.0,
+            sub_options: vec![],
+            sub_languages: vec![],
+            sub_loading: None,
+            last_sub_language: None,
+            toast_ticks: 0,
+            torrent,
+            hints,
+            opened: false,
+            failed: false,
+        }
+    }
 }
 
 fn with<R>(f: impl FnOnce(&mut Playback) -> R) -> Option<R> {
@@ -327,14 +369,39 @@ pub fn play(index: i32) {
 pub fn play_url(url: &str) {
     with(|p| {
         let server = p.server.as_ref().map(|s| s.url().to_string());
-        let url = &match server {
-            Some(server) => url.replace("{server}/", &server),
+        let url = &match &server {
+            Some(server) => url.replace("{server}/", server),
             None => url.to_string(),
         };
         p.stop_cast();
-        p.session = None;
+        // Una sesión sin core: así el menú CC ve los subtítulos que mpv carga solo (por
+        // ejemplo, un .srt al lado del archivo) y se muestra el estado del torrent.
+        let torrent = server
+            .as_deref()
+            .and_then(|server| url.strip_prefix(server))
+            .and_then(|path| {
+                let mut parts = path.split(['/', '?']);
+                let hash = parts.next().filter(|h| h.len() == 40)?;
+                let file = parts.next().and_then(|f| f.parse().ok());
+                Some((hash.to_ascii_lowercase(), file))
+            });
+        let context = PlayContext {
+            kind: String::new(),
+            meta_id: String::new(),
+            video_id: String::new(),
+            meta_request: None,
+        };
+        p.session = Some(Session::new(
+            context,
+            false,
+            None,
+            torrent,
+            FileHints::default(),
+        ));
         p.current_url = Some(url.to_string());
         p.player.set_active(true);
+        p.apply_subtitle_language(true);
+        let _ = p.player.set_subtitle_delay(0.0);
         let error = p.player.load(url).err().map(|e| e.to_string());
         p.show(error);
     });
@@ -360,10 +427,10 @@ fn stream_url(stream: &Stream, server: Option<&str>) -> Result<String, String> {
             announce,
             file_must_include,
         } => {
-            let server = server.ok_or("el servidor de torrents no está funcionando")?;
+            let server = server.ok_or(tr("the torrent server isn't running"))?;
             let mut url = url::Url::parse(server).map_err(|e| e.to_string())?;
             url.path_segments_mut()
-                .map_err(|_| "URL del servidor inválida")?
+                .map_err(|_| tr("invalid server URL"))?
                 .pop_if_empty()
                 .extend([
                     hex(info_hash),
@@ -380,14 +447,14 @@ fn stream_url(stream: &Stream, server: Option<&str>) -> Result<String, String> {
             }
             Ok(url.to_string().trim_end_matches('?').to_string())
         }
-        _ => Err("tipo de fuente no soportado".into()),
+        _ => Err(tr("unsupported stream type").into()),
     }
 }
 
-/// "12 peers · 2,4 MB/s · 3 %"
+/// "12 peers · 2.4 MB/s · 3 %"
 fn torrent_info(status: &rustream_server::TorrentStatus) -> String {
     if status.file_length == 0 {
-        return "Buscando el torrent…".into();
+        return tr("Looking for the torrent…").into();
     }
     let speed = status.download_speed / 1_000_000.0;
     let peers = match status.peers {
@@ -396,7 +463,7 @@ fn torrent_info(status: &rustream_server::TorrentStatus) -> String {
     };
     format!(
         "{peers} · {} MB/s · {} %",
-        format!("{speed:.1}").replace('.', ","),
+        crate::i18n::decimal(format!("{speed:.1}")),
         (status.file_progress * 100.0).floor()
     )
 }
@@ -456,30 +523,7 @@ fn start(item: PlayItem, context: PlayContext) {
         }));
     }
     with(|p| {
-        p.session = Some(Session {
-            context,
-            core,
-            pending_seek,
-            sent_video_params: false,
-            last_paused: None,
-            ended: false,
-            tracks_key: String::new(),
-            next_key: String::new(),
-            added_subs: HashSet::new(),
-            addon_subs: vec![],
-            subtitles_chosen: false,
-            auto_sub_done: false,
-            sub_delay: 0.0,
-            sub_options: vec![],
-            sub_languages: vec![],
-            sub_loading: None,
-            last_sub_language: None,
-            toast_ticks: 0,
-            torrent,
-            hints,
-            opened: false,
-            failed: false,
-        });
+        p.session = Some(Session::new(context, core, pending_seek, torrent, hints));
         p.stop_cast();
         p.current_url = Some(url.clone());
         p.player.set_active(true);
@@ -510,6 +554,24 @@ fn with_model<R>(f: impl FnOnce(&rustream_env::model::DesktopModel) -> R) -> Opt
     let runtime = bridge::with(|b| b.runtime().clone())?;
     let model = runtime.model().ok()?;
     Some(f(&model))
+}
+
+/// Carpeta que usa el servidor de torrents (si arrancó).
+pub fn torrent_cache_dir() -> Option<std::path::PathBuf> {
+    with(|p| p.server.as_ref().map(|s| s.cache_dir().to_path_buf())).flatten()
+}
+
+/// Libera la caché de torrents (menos lo que se está reproduciendo). `done` recibe los bytes
+/// liberados, en otro hilo. Devuelve `false` si el servidor no está andando.
+pub fn clear_torrent_cache(done: impl FnOnce(u64) + Send + 'static) -> bool {
+    with(|p| match &p.server {
+        Some(server) => {
+            server.clear_cache(done);
+            true
+        }
+        None => false,
+    })
+    .unwrap_or(false)
 }
 
 /// Al cerrar la app: si algo se estaba reproduciendo, guarda el progreso.
@@ -591,7 +653,7 @@ impl Playback {
         let state = app.global::<PlayerState>();
         state.set_error(
             error
-                .map(|e| format!("No se pudo reproducir: {e}"))
+                .map(|e| trf("Couldn't play: {}", &[&e]))
                 .unwrap_or_default()
                 .into(),
         );
@@ -676,7 +738,7 @@ impl Playback {
             let info = match (&session.torrent, &torrent_status) {
                 (Some(_), Some(status)) => torrent_info(status),
                 // Todavía buscando los datos del torrent (DHT y trackers).
-                (Some(_), None) => "Buscando peers…".to_string(),
+                (Some(_), None) => tr("Looking for peers…").to_string(),
                 _ => String::new(),
             };
             state.set_torrent_info(info.into());
@@ -690,12 +752,12 @@ impl Playback {
             session.failed = true;
             let message = match (&session.torrent, &torrent_status) {
                 (Some(_), None) => {
-                    "No se pudo reproducir: no se encontraron peers para este torrent. Probá con otra fuente (con más semillas)."
+                    tr("Couldn't play: no peers were found for this torrent. Try another stream (with more seeders).")
                 }
                 (Some(_), Some(_)) => {
-                    "No se pudo reproducir: el torrent no mandó datos a tiempo. Probá de nuevo o con otra fuente."
+                    tr("Couldn't play: the torrent didn't send data in time. Try again or try another stream.")
                 }
-                _ => "No se pudo reproducir: no se pudo abrir la fuente.",
+                _ => tr("Couldn't play: the stream couldn't be opened."),
             };
             state.set_error(message.into());
         }
@@ -704,7 +766,7 @@ impl Playback {
         if status.duration > 0.0 {
             if let Some(seconds) = session.pending_seek.take() {
                 let _ = self.player.seek_to(seconds);
-                state.set_toast(format!("Retomando desde {}", crate::format_time(seconds)).into());
+                state.set_toast(trf("Resuming from {}", &[&crate::format_time(seconds)]).into());
                 session.toast_ticks = 24;
             }
         }
@@ -798,7 +860,7 @@ impl Playback {
     /// Pistas de audio y subtítulos: los del archivo más los de los addons.
     fn refresh_tracks(&mut self, app: &AppWindow) {
         let tracks = self.player.tracks();
-        let preferred = self.settings.borrow().subtitle_language.clone();
+        let preferred = self.preferred_language();
         let Some(session) = self.session.as_mut() else {
             return;
         };
@@ -810,7 +872,7 @@ impl Playback {
             if arrived || since.elapsed() > SUB_LOADING_TIMEOUT {
                 if !arrived {
                     let state = app.global::<PlayerState>();
-                    state.set_toast("No se pudo cargar el subtítulo".into());
+                    state.set_toast(tr("Couldn't load the subtitle").into());
                     session.toast_ticks = 12;
                 }
                 session.sub_loading = None;
@@ -929,7 +991,7 @@ impl Playback {
                     format!(" · {}", video.title)
                 };
                 match &video.series_info {
-                    Some(info) => format!("T{} E{}{name}", info.season, info.episode),
+                    Some(info) => trf("S{} E{}", &[&info.season, &info.episode]) + &name,
                     None => name.trim_start_matches(" · ").to_string(),
                 }
             });
@@ -946,7 +1008,7 @@ impl Playback {
         for sub in &mut subs {
             let n = counts.entry(sub.language.clone()).or_default();
             *n += 1;
-            sub.label = format!("Subtítulo {n}");
+            sub.label = trf("Subtitle {}", &[&n]);
         }
         if subs != session.addon_subs {
             session.addon_subs = subs;
@@ -964,7 +1026,18 @@ impl Playback {
         }
     }
 
-    /// Guarda el idioma de subtítulos elegido y lo usa para los próximos videos.
+    /// El idioma de subtítulos preferido, como se muestra (o [`SUBTITLES_OFF`]).
+    fn preferred_language(&self) -> Option<String> {
+        let saved = self.settings.borrow().subtitle_language.clone()?;
+        Some(if saved == SUBTITLES_OFF {
+            saved
+        } else {
+            display_language(&saved)
+        })
+    }
+
+    /// Guarda el idioma de subtítulos elegido y lo usa para los próximos videos. Se guarda en
+    /// inglés, así no depende del idioma de la interfaz.
     fn remember_subtitle_language(&mut self, language: &str) {
         if let Some(session) = self.session.as_mut() {
             session.subtitles_chosen = true;
@@ -974,6 +1047,7 @@ impl Playback {
         }
         {
             let mut settings = self.settings.borrow_mut();
+            let language = language_key(language).unwrap_or(language);
             if settings.subtitle_language.as_deref() == Some(language) {
                 return;
             }
@@ -987,11 +1061,11 @@ impl Playback {
     /// `starting` (antes de abrir un video) también prende o apaga la elección automática; durante
     /// la reproducción no se toca `sid`, porque mpv volvería a elegir y pisaría lo que se eligió.
     fn apply_subtitle_language(&self, starting: bool) {
-        let preferred = self.settings.borrow().subtitle_language.clone();
+        let preferred = self.preferred_language();
         let off = preferred.as_deref() == Some(SUBTITLES_OFF);
         let names: Vec<&str> = match preferred.as_deref() {
             Some(name) if !off => vec![name],
-            _ => DEFAULT_SUB_LANGUAGES.to_vec(),
+            _ => default_sub_languages().to_vec(),
         };
         let codes: Vec<&str> = names.iter().flat_map(|n| language_codes(n)).collect();
         let _ = self.player.set_preferred_languages("", &codes.join(","));
@@ -1013,7 +1087,7 @@ impl Playback {
             let label = delay_label(session.sub_delay);
             state.set_sub_delay(session.sub_delay as f32);
             state.set_sub_delay_label(label.as_str().into());
-            state.set_toast(format!("Retraso de subtítulos: {label}").into());
+            state.set_toast(trf("Subtitle delay: {}", &[&label]).into());
             session.toast_ticks = 8;
         }
     }
@@ -1045,7 +1119,7 @@ impl Playback {
 
     /// Pasa al subtítulo anterior o siguiente del mismo idioma (da la vuelta).
     fn step_subtitle(&mut self, step: i32, toast: bool) {
-        let preferred = self.settings.borrow().subtitle_language.clone();
+        let preferred = self.preferred_language();
         let Some(session) = self.session.as_ref() else {
             return;
         };
@@ -1071,7 +1145,7 @@ impl Playback {
 
     /// Pasa al idioma anterior o siguiente y elige su primer subtítulo.
     fn step_sub_language(&mut self, step: i32) {
-        let preferred = self.settings.borrow().subtitle_language.clone();
+        let preferred = self.preferred_language();
         let Some(session) = self.session.as_ref() else {
             return;
         };
@@ -1135,13 +1209,15 @@ impl Playback {
         };
         let state = app.global::<PlayerState>();
         let text = if state.get_subs_off() {
-            "Subtítulos desactivados".to_string()
+            tr("Subtitles off").to_string()
         } else {
-            format!(
-                "Subtítulos: {} · {} ({})",
-                state.get_sub_language(),
-                state.get_sub_variant(),
-                state.get_sub_variant_position()
+            trf(
+                "Subtitles: {} · {} ({})",
+                &[
+                    &state.get_sub_language(),
+                    &state.get_sub_variant(),
+                    &state.get_sub_variant_position(),
+                ],
             )
         };
         state.set_toast(text.into());
@@ -1258,7 +1334,7 @@ fn episode_label(context: &PlayContext) -> Option<String> {
     let mut parts = context.video_id.rsplitn(3, ':');
     let episode: u32 = parts.next()?.parse().ok()?;
     let season: u32 = parts.next()?.parse().ok()?;
-    Some(format!("Temporada {season} · Episodio {episode}"))
+    Some(trf("Season {} · Episode {}", &[&season, &episode]))
 }
 
 fn track_label(track: &rustream_player::Track, n: usize) -> String {
@@ -1272,7 +1348,7 @@ fn track_label(track: &rustream_player::Track, n: usize) -> String {
         }
     }
     if parts.is_empty() {
-        parts.push(format!("Pista {n}"));
+        parts.push(trf("Track {}", &[&n]));
     }
     if let Some(codec) = &track.codec {
         parts.push(codec.to_uppercase());
@@ -1338,7 +1414,7 @@ fn show_subtitle_choice(state: &PlayerState, session: &Session, preferred: Optio
             state.set_sub_variant_position(format!("{position} / {}", same.len()).into());
         }
         None => {
-            state.set_sub_variant("Desactivados".into());
+            state.set_sub_variant(tr("Off").into());
             state.set_sub_variant_detail(SharedString::new());
             state.set_sub_variant_position(SharedString::new());
         }
@@ -1357,9 +1433,9 @@ fn subtitle_options(tracks: &[rustream_player::Track], addon_subs: &[AddonSub]) 
             continue;
         }
         let mut detail = vec![if track.external.is_some() {
-            "Externo".to_string()
+            tr("External").to_string()
         } else {
-            "Del archivo".to_string()
+            tr("From the file").to_string()
         }];
         detail.extend(track.codec.as_ref().map(|c| c.to_uppercase()));
         options.push(SubOption {
@@ -1367,12 +1443,12 @@ fn subtitle_options(tracks: &[rustream_player::Track], addon_subs: &[AddonSub]) 
                 .lang
                 .as_deref()
                 .map(language_name)
-                .unwrap_or_else(|| "Sin idioma".into())
+                .unwrap_or_else(|| tr("No language").into())
                 .into(),
             label: track
                 .title
                 .clone()
-                .unwrap_or_else(|| format!("Pista {}", n + 1))
+                .unwrap_or_else(|| trf("Track {}", &[&(n + 1)]))
                 .into(),
             detail: detail.join(" · ").into(),
             track_id: track.id as i32,
@@ -1401,101 +1477,118 @@ fn delay_label(seconds: f64) -> String {
     if seconds.abs() < 0.05 {
         "0 s".into()
     } else {
-        format!("{seconds:+.1} s")
-            .replace('.', ",")
-            .replace('-', "−")
+        crate::i18n::decimal(format!("{seconds:+.1} s")).replace('-', "−")
     }
 }
 
-/// Orden de los idiomas: el preferido, español, inglés, el resto y "Sin idioma" al final.
+/// Orden de los idiomas (por el nombre que se muestra): el preferido, los de
+/// [`default_sub_languages`], el resto y "No language" al final.
 fn language_rank(name: &str, preferred: Option<&str>) -> usize {
+    let defaults = default_sub_languages();
     if preferred == Some(name) {
         0
-    } else if let Some(i) = DEFAULT_SUB_LANGUAGES.iter().position(|l| *l == name) {
+    } else if let Some(i) = defaults.iter().position(|l| tr(l) == name) {
         1 + i
-    } else if name == "Sin idioma" {
-        DEFAULT_SUB_LANGUAGES.len() + 2
+    } else if name == tr("No language") {
+        defaults.len() + 2
     } else {
-        DEFAULT_SUB_LANGUAGES.len() + 1
+        defaults.len() + 1
     }
 }
 
-/// Idiomas comunes: nombre en español y sus códigos (ISO 639-1 y 639-2).
+/// Idiomas comunes: nombre en inglés (se traduce al mostrarlo) y sus códigos (ISO 639-1 y 639-2).
 const LANGUAGES: &[(&str, &[&str])] = &[
     (
-        "Español",
+        "Spanish",
         &["spa", "es", "spn", "es-419", "es-es", "es-mx", "ea"],
     ),
-    ("Inglés", &["eng", "en", "en-us", "en-gb"]),
-    ("Portugués", &["por", "pt", "pt-pt"]),
-    ("Portugués (Brasil)", &["pob", "pt-br", "pb"]),
-    ("Francés", &["fre", "fra", "fr"]),
-    ("Alemán", &["ger", "deu", "de"]),
-    ("Italiano", &["ita", "it"]),
-    ("Japonés", &["jpn", "ja"]),
-    ("Coreano", &["kor", "ko"]),
-    ("Chino", &["chi", "zho", "zh", "ze"]),
-    ("Ruso", &["rus", "ru"]),
-    ("Árabe", &["ara", "ar"]),
-    ("Neerlandés", &["dut", "nld", "nl"]),
-    ("Polaco", &["pol", "pl"]),
-    ("Turco", &["tur", "tr"]),
-    ("Sueco", &["swe", "sv"]),
-    ("Noruego", &["nor", "nob", "no", "nb"]),
-    ("Danés", &["dan", "da"]),
-    ("Finés", &["fin", "fi"]),
-    ("Checo", &["cze", "ces", "cs"]),
-    ("Húngaro", &["hun", "hu"]),
-    ("Hebreo", &["heb", "he"]),
+    ("English", &["eng", "en", "en-us", "en-gb"]),
+    ("Portuguese", &["por", "pt", "pt-pt"]),
+    ("Portuguese (Brazil)", &["pob", "pt-br", "pb"]),
+    ("French", &["fre", "fra", "fr"]),
+    ("German", &["ger", "deu", "de"]),
+    ("Italian", &["ita", "it"]),
+    ("Japanese", &["jpn", "ja"]),
+    ("Korean", &["kor", "ko"]),
+    ("Chinese", &["chi", "zho", "zh", "ze"]),
+    ("Russian", &["rus", "ru"]),
+    ("Arabic", &["ara", "ar"]),
+    ("Dutch", &["dut", "nld", "nl"]),
+    ("Polish", &["pol", "pl"]),
+    ("Turkish", &["tur", "tr"]),
+    ("Swedish", &["swe", "sv"]),
+    ("Norwegian", &["nor", "nob", "no", "nb"]),
+    ("Danish", &["dan", "da"]),
+    ("Finnish", &["fin", "fi"]),
+    ("Czech", &["cze", "ces", "cs"]),
+    ("Hungarian", &["hun", "hu"]),
+    ("Hebrew", &["heb", "he"]),
     ("Hindi", &["hin", "hi"]),
-    ("Ucraniano", &["ukr", "uk"]),
-    ("Catalán", &["cat", "ca"]),
-    ("Rumano", &["rum", "ron", "ro"]),
-    ("Griego", &["gre", "ell", "el"]),
-    ("Vietnamita", &["vie", "vi"]),
-    ("Tailandés", &["tha", "th"]),
-    ("Indonesio", &["ind", "id"]),
-    ("Búlgaro", &["bul", "bg"]),
-    ("Letón", &["lav", "lv"]),
-    ("Lituano", &["lit", "lt"]),
-    ("Estonio", &["est", "et"]),
-    ("Albanés", &["alb", "sqi", "sq"]),
-    ("Croata", &["hrv", "scr", "hr"]),
-    ("Serbio", &["srp", "scc", "sr"]),
-    ("Bosnio", &["bos", "bs"]),
-    ("Esloveno", &["slv", "sl"]),
-    ("Eslovaco", &["slo", "slk", "sk"]),
-    ("Macedonio", &["mac", "mkd", "mk"]),
-    ("Islandés", &["ice", "isl", "is"]),
-    ("Persa", &["per", "fas", "fa"]),
-    ("Malayo", &["may", "msa", "ms"]),
+    ("Ukrainian", &["ukr", "uk"]),
+    ("Catalan", &["cat", "ca"]),
+    ("Romanian", &["rum", "ron", "ro"]),
+    ("Greek", &["gre", "ell", "el"]),
+    ("Vietnamese", &["vie", "vi"]),
+    ("Thai", &["tha", "th"]),
+    ("Indonesian", &["ind", "id"]),
+    ("Bulgarian", &["bul", "bg"]),
+    ("Latvian", &["lav", "lv"]),
+    ("Lithuanian", &["lit", "lt"]),
+    ("Estonian", &["est", "et"]),
+    ("Albanian", &["alb", "sqi", "sq"]),
+    ("Croatian", &["hrv", "scr", "hr"]),
+    ("Serbian", &["srp", "scc", "sr"]),
+    ("Bosnian", &["bos", "bs"]),
+    ("Slovenian", &["slv", "sl"]),
+    ("Slovak", &["slo", "slk", "sk"]),
+    ("Macedonian", &["mac", "mkd", "mk"]),
+    ("Icelandic", &["ice", "isl", "is"]),
+    ("Persian", &["per", "fas", "fa"]),
+    ("Malay", &["may", "msa", "ms"]),
     ("Filipino", &["tgl", "fil", "tl"]),
-    ("Bengalí", &["ben", "bn"]),
+    ("Bengali", &["ben", "bn"]),
     ("Tamil", &["tam", "ta"]),
     ("Telugu", &["tel", "te"]),
     ("Urdu", &["urd", "ur"]),
-    ("Gallego", &["glg", "gl"]),
-    ("Euskera", &["baq", "eus", "eu"]),
-    ("Georgiano", &["geo", "kat", "ka"]),
-    ("Armenio", &["arm", "hye", "hy"]),
-    ("Sin idioma", &["und", ""]),
+    ("Galician", &["glg", "gl"]),
+    ("Basque", &["baq", "eus", "eu"]),
+    ("Georgian", &["geo", "kat", "ka"]),
+    ("Armenian", &["arm", "hye", "hy"]),
+    ("No language", &["und", ""]),
 ];
 
-/// Nombre en español de un código de idioma (o el código, si no se conoce).
+/// Nombre de un código de idioma, en el idioma de la interfaz (o el código, si no se conoce).
 pub fn language_name(code: &str) -> String {
     let code = code.to_ascii_lowercase();
     LANGUAGES
         .iter()
         .find(|(_, codes)| codes.contains(&code.as_str()))
         // Un código desconocido se muestra en mayúsculas ("XYZ").
-        .map_or(code.to_uppercase(), |(name, _)| name.to_string())
+        .map_or(code.to_uppercase(), |(name, _)| tr(name).to_string())
+}
+
+/// El nombre en inglés de un idioma (la clave de [`LANGUAGES`]), a partir del nombre que se
+/// muestra o de uno guardado en otro idioma (los ajustes de antes de 0.3.0 guardaban "Español").
+fn language_key(name: &str) -> Option<&'static str> {
+    LANGUAGES
+        .iter()
+        .map(|(key, _)| *key)
+        .find(|key| *key == name || tr(key) == name || crate::i18n::spanish(key) == Some(name))
+}
+
+/// Cómo se muestra un idioma guardado en los ajustes (en inglés o, antes de 0.3.0, en español).
+fn display_language(saved: &str) -> String {
+    language_key(saved).map_or(saved.to_string(), |key| tr(key).to_string())
 }
 
 /// Los códigos de un idioma, para mpv (`slang`).
 fn language_codes(name: &str) -> Vec<&'static str> {
+    let Some(key) = language_key(name) else {
+        return vec![];
+    };
     LANGUAGES
         .iter()
-        .find(|(n, _)| *n == name)
+        .find(|(n, _)| *n == key)
         .map(|(_, codes)| codes.iter().copied().filter(|c| !c.is_empty()).collect())
         .unwrap_or_default()
 }
@@ -1506,19 +1599,23 @@ mod tests {
 
     #[test]
     fn languages() {
-        assert_eq!(language_name("spa"), "Español");
-        assert_eq!(language_name("EN"), "Inglés");
+        assert_eq!(language_name("spa"), "Spanish");
+        assert_eq!(language_name("EN"), "English");
         assert_eq!(language_name("xyz"), "XYZ");
-        assert_eq!(language_name("bul"), "Búlgaro");
-        assert_eq!(delay_label(0.3), "+0,3 s");
-        assert_eq!(delay_label(-1.2), "−1,2 s");
+        assert_eq!(language_name("bul"), "Bulgarian");
+        assert_eq!(delay_label(0.3), "+0.3 s");
+        assert_eq!(delay_label(-1.2), "−1.2 s");
         assert_eq!(delay_label(0.0), "0 s");
-        assert_eq!(language_name("pob"), "Portugués (Brasil)");
+        assert_eq!(language_name("pob"), "Portuguese (Brazil)");
+        assert!(language_codes("Spanish").contains(&"spa"));
+        // Los ajustes de antes de 0.3.0 guardaban el nombre en español.
         assert!(language_codes("Español").contains(&"spa"));
-        assert!(language_rank("Español", None) < language_rank("Inglés", None));
-        assert!(language_rank("Inglés", None) < language_rank("Francés", None));
-        assert!(language_rank("Francés", None) < language_rank("Sin idioma", None));
-        assert_eq!(language_rank("Francés", Some("Francés")), 0);
+        assert_eq!(display_language("Español"), "Spanish");
+        assert_eq!(language_key("Inglés"), Some("English"));
+        assert!(language_rank("English", None) < language_rank("Spanish", None));
+        assert!(language_rank("Spanish", None) < language_rank("French", None));
+        assert!(language_rank("French", None) < language_rank("No language", None));
+        assert_eq!(language_rank("French", Some("French")), 0);
     }
 
     #[test]
@@ -1531,7 +1628,7 @@ mod tests {
         };
         assert_eq!(
             episode_label(&context("tt0903747:1:2")).as_deref(),
-            Some("Temporada 1 · Episodio 2")
+            Some("Season 1 · Episode 2")
         );
         assert_eq!(episode_label(&context("tt0133093")), None);
     }

@@ -22,7 +22,7 @@ mod lan;
 use std::{
     collections::{HashMap, HashSet},
     net::{Ipv4Addr, SocketAddr, TcpListener},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
@@ -150,6 +150,20 @@ impl Server {
         Ok(format!("{base}sub/{name}"))
     }
 
+    /// Carpeta de la caché de torrents.
+    pub fn cache_dir(&self) -> &Path {
+        &self.state.config.cache_dir
+    }
+
+    /// Libera la caché: cierra los torrents que no se están reproduciendo y borra sus carpetas.
+    /// Corre en segundo plano y al terminar llama a `done` con los bytes liberados.
+    pub fn clear_cache(&self, done: impl FnOnce(u64) + Send + 'static) {
+        let state = self.state.clone();
+        self.runtime.spawn(async move {
+            done(state.clear_cache().await);
+        });
+    }
+
     /// Cierra el puerto de la red local (al dejar de transmitir).
     pub fn stop_lan(&self) {
         self.lan.lock().unwrap().take();
@@ -188,6 +202,17 @@ impl Drop for Server {
     fn drop(&mut self) {
         self.shutdown_now();
     }
+}
+
+/// Lo que ocupan en disco los torrents guardados en `dir` (puede tardar con muchos archivos).
+pub fn cache_usage(dir: &Path) -> u64 {
+    files::cache_usage(dir)
+}
+
+/// Borra todos los torrents guardados en `dir` (con el servidor detenido, por ejemplo al cerrar
+/// o al abrir la app) y devuelve los bytes liberados. No toca otros archivos de esa carpeta.
+pub fn clear_cache_dir(dir: &Path) -> u64 {
+    files::clear_cache(dir, &HashSet::new()).unwrap_or(0)
 }
 
 /// Arranca el servidor en un hilo propio, con su runtime de tokio.
@@ -530,6 +555,42 @@ impl State {
             }
         }
         self.enforce_cache_limit().await;
+    }
+
+    /// Cierra los torrents sin reproducciones abiertas y borra de la caché todo lo que no está
+    /// en uso. Devuelve los bytes liberados.
+    async fn clear_cache(&self) -> u64 {
+        let unused: Vec<Id20> = {
+            let torrents = self.torrents.lock().unwrap();
+            torrents
+                .iter()
+                .filter(|(_, entry)| entry.active == 0)
+                .map(|(hash, _)| *hash)
+                .collect()
+        };
+        for hash in unused {
+            self.torrents.lock().unwrap().remove(&hash);
+            self.adding.lock().unwrap().remove(&hash);
+            if let Err(error) = self.session.delete(hash.into(), false).await {
+                eprintln!("[server] no se pudo cerrar {}: {error}", hash.as_string());
+            }
+        }
+        let open: HashSet<String> = self
+            .torrents
+            .lock()
+            .unwrap()
+            .keys()
+            .map(|hash| hash.as_string())
+            .collect();
+        let dir = self.config.cache_dir.clone();
+        match tokio::task::spawn_blocking(move || files::clear_cache(&dir, &open)).await {
+            Ok(Ok(freed)) => freed,
+            Ok(Err(error)) => {
+                eprintln!("[server] error al vaciar la caché: {error}");
+                0
+            }
+            Err(_) => 0,
+        }
     }
 
     async fn enforce_cache_limit(&self) {

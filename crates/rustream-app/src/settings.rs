@@ -20,7 +20,7 @@ impl Settings {
             .iter()
             .find(|(key, ..)| *key == self.subtitle_color)
             .unwrap_or(&SUB_COLORS[0]);
-        (hex, name)
+        (hex, crate::i18n::tr(name))
     }
 
     /// Fondo de los subtítulos elegido y su nombre.
@@ -31,24 +31,24 @@ impl Settings {
             .position(|(key, _)| *key == self.subtitle_background)
             .unwrap_or(0);
         let background = [B::Outline, B::Shadow, B::Box, B::Solid][index];
-        (background, SUB_BACKGROUNDS[index].1)
+        (background, crate::i18n::tr(SUB_BACKGROUNDS[index].1))
     }
 }
 
-/// Colores de los subtítulos que se ofrecen: (clave guardada, nombre, color de mpv).
+/// Colores de los subtítulos que se ofrecen: (clave guardada, nombre en inglés, color de mpv).
 pub const SUB_COLORS: [(&str, &str, &str); 5] = [
-    ("white", "Blanco", "#FFFFFF"),
-    ("yellow", "Amarillo", "#FFE14D"),
-    ("cyan", "Celeste", "#7FD8FF"),
-    ("green", "Verde", "#8CF08C"),
-    ("gray", "Gris", "#C8C8C8"),
+    ("white", "White", "#FFFFFF"),
+    ("yellow", "Yellow", "#FFE14D"),
+    ("cyan", "Light blue", "#7FD8FF"),
+    ("green", "Green", "#8CF08C"),
+    ("gray", "Gray", "#C8C8C8"),
 ];
-/// Fondos de los subtítulos que se ofrecen: (clave guardada, nombre).
+/// Fondos de los subtítulos que se ofrecen: (clave guardada, nombre en inglés).
 pub const SUB_BACKGROUNDS: [(&str, &str); 4] = [
-    ("outline", "Contorno"),
-    ("shadow", "Sombra"),
-    ("box", "Caja translúcida"),
-    ("solid", "Caja negra"),
+    ("outline", "Outline"),
+    ("shadow", "Shadow"),
+    ("box", "Translucent box"),
+    ("solid", "Black box"),
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -61,6 +61,10 @@ pub struct Settings {
     pub cache_limit_gb: u64,
     /// Minutos sin reproducir antes de cerrar un torrent.
     pub idle_minutes: u64,
+    /// Carpeta elegida para la caché de torrents (`None`: la de siempre).
+    pub torrent_dir: Option<PathBuf>,
+    /// Borrar la caché de torrents al cerrar la app (y al abrirla).
+    pub clear_cache_on_exit: bool,
     /// Último idioma de subtítulos elegido ("Español", "Inglés"…), o [`SUBTITLES_OFF`] si se
     /// desactivaron. `None`: nunca se eligió.
     pub subtitle_language: Option<String>,
@@ -74,6 +78,8 @@ pub struct Settings {
     pub subtitle_background: String,
     /// Buscar una versión nueva en GitHub un rato después de abrir la app.
     pub check_updates: bool,
+    /// Idioma de la interfaz: `auto` (el del sistema), `en` o `es` (ver `i18n.rs`).
+    pub language: String,
     path: PathBuf,
 }
 
@@ -96,6 +102,11 @@ impl Settings {
                 .as_u64()
                 .filter(|v| *v > 0)
                 .unwrap_or(3),
+            torrent_dir: value["torrentDir"]
+                .as_str()
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from),
+            clear_cache_on_exit: value["clearCacheOnExit"].as_bool().unwrap_or(false),
             subtitle_language: value["subtitleLanguage"].as_str().map(str::to_string),
             subtitle_scale: value["subtitleScale"]
                 .as_f64()
@@ -116,6 +127,11 @@ impl Settings {
                 .unwrap_or(SUB_BACKGROUNDS[0].0)
                 .to_string(),
             check_updates: value["checkUpdates"].as_bool().unwrap_or(true),
+            language: value["language"]
+                .as_str()
+                .filter(|v| crate::i18n::CHOICES.contains(v))
+                .unwrap_or(crate::i18n::AUTO)
+                .to_string(),
             path,
         }
     }
@@ -127,12 +143,15 @@ impl Settings {
             "previousStremioHandler": self.previous_stremio_handler,
             "cacheLimitGb": self.cache_limit_gb,
             "idleMinutes": self.idle_minutes,
+            "torrentDir": self.torrent_dir.as_ref().map(|d| d.to_string_lossy()),
+            "clearCacheOnExit": self.clear_cache_on_exit,
             "subtitleLanguage": self.subtitle_language,
             "subtitleScale": self.subtitle_scale,
             "subtitlePosition": self.subtitle_position,
             "subtitleColor": self.subtitle_color,
             "subtitleBackground": self.subtitle_background,
             "checkUpdates": self.check_updates,
+            "language": self.language,
         });
         let tmp = self.path.with_extension("tmp");
         std::fs::write(&tmp, serde_json::to_vec_pretty(&value)?)?;
@@ -162,6 +181,11 @@ mod tests {
         settings.subtitle_color = "yellow".into();
         settings.subtitle_background = "box".into();
         settings.check_updates = false;
+        assert_eq!(settings.language, "auto");
+        settings.language = "es".into();
+        assert!(settings.torrent_dir.is_none() && !settings.clear_cache_on_exit);
+        settings.torrent_dir = Some(PathBuf::from("/tmp/Rustream torrents"));
+        settings.clear_cache_on_exit = true;
         settings.previous_stremio_handler = Some("stremio.desktop".into());
         settings.save().unwrap();
         assert_eq!(Settings::load(&dir), settings);

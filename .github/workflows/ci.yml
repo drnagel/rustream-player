@@ -17,7 +17,7 @@ env:
 
 jobs:
   fmt:
-    name: Formato
+    name: Format
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -27,7 +27,7 @@ jobs:
       - run: cargo fmt --all --check
 
   build:
-    name: Compilar (${{ matrix.name }})
+    name: Build (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
@@ -42,7 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Dependencias de sistema (Linux)
+      - name: System dependencies (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
@@ -53,7 +53,7 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install mpv
 
-      - name: Herramientas de MSVC (Windows)
+      - name: MSVC tools (Windows)
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
 
@@ -91,5 +91,5 @@ jobs:
       - name: Tests
         run: cargo test --workspace
 
-      - name: Compilar release
+      - name: Release build
         run: cargo build --workspace --release

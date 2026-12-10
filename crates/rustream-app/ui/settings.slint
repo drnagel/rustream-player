@@ -1,7 +1,7 @@
 // Pantalla de ajustes y "Acerca de".
 
 import { Theme, Icons, Icon } from "theme.slint";
-import { SectionTitle, Chip } from "widgets.slint";
+import { SectionTitle, Chip, PillButton, ScrollPage } from "widgets.slint";
 
 component Switch inherits Rectangle {
     in-out property <bool> checked;
@@ -37,7 +37,7 @@ component Card inherits Rectangle {
     border-radius: 12px;
 }
 
-export component SettingsPage inherits Flickable {
+export component SettingsPage inherits ScrollPage {
     in property <string> version;
     in property <bool> stremio-links;
     in property <bool> links-supported;
@@ -45,23 +45,67 @@ export component SettingsPage inherits Flickable {
     in property <bool> status-error;
     in property <int> cache-size;
     in property <int> idle-time;
+    // Caché de torrents: carpeta, espacio usado y vaciado al cerrar.
+    in property <string> cache-dir;
+    in property <bool> cache-dir-custom;
+    in property <string> cache-usage;
+    in property <bool> cache-clearing;
+    in property <bool> clear-on-exit;
+    // Idioma: 0 = el del sistema, 1 = inglés, 2 = español.
+    in property <int> language;
+    callback select-language(int);
     callback set-stremio-links(bool);
     callback select-cache-size(int);
     callback select-idle-time(int);
+    callback choose-cache-dir();
+    callback reset-cache-dir();
+    callback clear-cache();
+    callback set-clear-on-exit(bool);
+    callback refresh-cache-usage();
     callback open-about();
+    init => { root.refresh-cache-usage(); }
     VerticalLayout {
         padding: 28px;
         padding-top: 8px;
         spacing: 20px;
         alignment: start;
         Text {
-            text: "Ajustes";
+            text: @tr("Settings");
             color: Theme.text;
             font-size: 26px;
             font-weight: 800;
         }
 
-        SectionTitle { text: "Enlaces de addons"; }
+        SectionTitle { text: @tr("Language"); }
+        Card {
+            VerticalLayout {
+                padding: 18px;
+                spacing: 8px;
+                Text {
+                    text: @tr("Interface language");
+                    color: Theme.text;
+                    font-size: 14px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: @tr("Automatic uses your system's language.");
+                    color: Theme.muted;
+                    font-size: 12px;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    // Los nombres de los idiomas van en su propio idioma, sin traducir.
+                    for label[i] in [@tr("Automatic"), "English", "Español"]: Chip {
+                        label: label;
+                        active: i == root.language;
+                        clicked => { root.select-language(i); }
+                    }
+                }
+            }
+        }
+
+        SectionTitle { text: @tr("Addon links"); }
         Card {
             HorizontalLayout {
                 padding: 18px;
@@ -70,19 +114,19 @@ export component SettingsPage inherits Flickable {
                     horizontal-stretch: 1;
                     spacing: 4px;
                     Text {
-                        text: "Abrir los enlaces stremio:// con Rustream Player";
+                        text: @tr("Open stremio:// links with Rustream Player");
                         color: Theme.text;
                         font-size: 14px;
                         font-weight: 600;
                     }
                     Text {
-                        text: "Los botones \"Install\" de los sitios de addons van a abrir Rustream en lugar de Stremio, y vas a poder confirmar la instalación. Al desactivarlo se restaura el programa que los abría antes.";
+                        text: @tr("The \"Install\" buttons on addon websites will open Rustream instead of Stremio, and you'll be asked to confirm. Turning this off restores the app that opened them before.");
                         color: Theme.muted;
                         font-size: 12px;
                         wrap: word-wrap;
                     }
                     if !root.links-supported: Text {
-                        text: "En macOS hace falta abrir Rustream Player desde la app empaquetada (.app).";
+                        text: @tr("On macOS, Rustream Player has to be opened from the packaged app (.app).");
                         color: Theme.accent;
                         font-size: 12px;
                         wrap: word-wrap;
@@ -106,13 +150,13 @@ export component SettingsPage inherits Flickable {
                 VerticalLayout {
                     spacing: 8px;
                     Text {
-                        text: "Tamaño máximo de la caché";
+                        text: @tr("Maximum cache size");
                         color: Theme.text;
                         font-size: 14px;
                         font-weight: 600;
                     }
                     Text {
-                        text: "Cuando se llena, se borran los torrents más viejos.";
+                        text: @tr("When it's full, the oldest torrents are deleted.");
                         color: Theme.muted;
                         font-size: 12px;
                     }
@@ -129,13 +173,121 @@ export component SettingsPage inherits Flickable {
                 VerticalLayout {
                     spacing: 8px;
                     Text {
-                        text: "Cerrar un torrent después de dejar de verlo";
+                        text: @tr("Cache folder");
                         color: Theme.text;
                         font-size: 14px;
                         font-weight: 600;
                     }
                     Text {
-                        text: "Mientras está abierto se sigue bajando y compartiendo.";
+                        text: @tr("Where torrent files are stored while you watch. A change takes effect the next time you open Rustream.");
+                        color: Theme.muted;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 42px;
+                            border-radius: 10px;
+                            background: #ffffff0f;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 8px;
+                                Icon {
+                                    d: Icons.folder;
+                                    size: 16px;
+                                    tint: Theme.muted;
+                                    y: (parent.height - self.height) / 2;
+                                }
+                                Text {
+                                    text: root.cache-dir;
+                                    color: Theme.text;
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                            }
+                        }
+                        PillButton {
+                            label: @tr("Change…");
+                            primary: false;
+                            clicked => { root.choose-cache-dir(); }
+                        }
+                        if root.cache-dir-custom: PillButton {
+                            label: @tr("Reset");
+                            primary: false;
+                            clicked => { root.reset-cache-dir(); }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 16px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+                        alignment: center;
+                        Text {
+                            text: @tr("Space used");
+                            color: Theme.text;
+                            font-size: 14px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: root.cache-usage;
+                            color: Theme.muted;
+                            font-size: 12px;
+                        }
+                    }
+                    PillButton {
+                        label: root.cache-clearing ? @tr("Freeing…") : @tr("Free up space");
+                        icon: Icons.trash;
+                        primary: false;
+                        y: (parent.height - self.height) / 2;
+                        clicked => {
+                            if (!root.cache-clearing) {
+                                root.clear-cache();
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 16px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+                        Text {
+                            text: @tr("Empty the cache when Rustream closes");
+                            color: Theme.text;
+                            font-size: 14px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: @tr("Torrents are deleted when you quit (and when you open the app, in case it closed unexpectedly). If you watch something again, it's downloaded again.");
+                            color: Theme.muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                    }
+                    Switch {
+                        horizontal-stretch: 0;
+                        y: (parent.height - self.height) / 2;
+                        checked: root.clear-on-exit;
+                        toggled(on) => { root.set-clear-on-exit(on); }
+                    }
+                }
+                VerticalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: @tr("Close a torrent after you stop watching");
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: @tr("While it's open, it keeps downloading and sharing.");
                         color: Theme.muted;
                         font-size: 12px;
                     }
@@ -159,7 +311,7 @@ export component SettingsPage inherits Flickable {
             wrap: word-wrap;
         }
 
-        SectionTitle { text: "Acerca de"; }
+        SectionTitle { text: @tr("About"); }
         Card {
             height: about-row.preferred-height;
             background: about-ta.has-hover ? #1d2230 : Theme.card;
@@ -176,7 +328,7 @@ export component SettingsPage inherits Flickable {
                         font-weight: 600;
                     }
                     Text {
-                        text: "Actualizaciones, licencias y créditos.";
+                        text: @tr("Updates, licenses and credits.");
                         color: Theme.muted;
                         font-size: 12px;
                     }

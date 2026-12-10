@@ -17,6 +17,7 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 use slint::ComponentHandle;
 
+use crate::i18n::{tr, trf};
 use crate::settings::Settings;
 use crate::AppWindow;
 
@@ -122,7 +123,7 @@ fn set_state(weak: &slint::Weak<AppWindow>, state: i32, message: String) {
 /// no hay nada nuevo o si falla).
 fn check(weak: slint::Weak<AppWindow>, manual: bool) {
     if manual {
-        set_state(&weak, CHECKING, "Buscando actualizaciones…".into());
+        set_state(&weak, CHECKING, tr("Checking for updates…").into());
     }
     std::thread::spawn(move || {
         let result = latest_release();
@@ -136,22 +137,26 @@ fn check(weak: slint::Weak<AppWindow>, manual: bool) {
                     app.set_update_can_install(can_install);
                     app.set_update_state(AVAILABLE);
                     app.set_update_message(
-                        format!("Hay una versión nueva: {version} (tenés {current}).").into(),
+                        trf(
+                            "A new version is available: {} (you have {}).",
+                            &[&version, &current],
+                        )
+                        .into(),
                     );
                     app.set_update_banner(true);
                     FOUND.with(|f| *f.borrow_mut() = Some(release));
                 } else if manual {
                     app.set_update_state(UP_TO_DATE);
-                    app.set_update_message(format!("Tenés la última versión ({current}).").into());
+                    app.set_update_message(
+                        trf("You have the latest version ({}).", &[&current]).into(),
+                    );
                 }
             }
             Err(error) => {
                 eprintln!("[updates] {error}");
                 if manual {
                     app.set_update_state(FAILED);
-                    app.set_update_message(
-                        format!("No se pudo buscar actualizaciones: {error}").into(),
-                    );
+                    app.set_update_message(trf("Couldn't check for updates: {}", &[&error]).into());
                 }
             }
         });
@@ -180,7 +185,7 @@ fn latest_release() -> Result<Release, String> {
         .send()
         .map_err(|e| e.to_string())?;
     if !response.status().is_success() {
-        return Err(format!("GitHub respondió {}", response.status()));
+        return Err(trf("GitHub responded {}", &[&response.status()]));
     }
     let json: serde_json::Value = response.json().map_err(|e| e.to_string())?;
     parse_release(&json, &asset_suffix())
@@ -189,7 +194,7 @@ fn latest_release() -> Result<Release, String> {
 fn parse_release(json: &serde_json::Value, suffix: &str) -> Result<Release, String> {
     let tag = json["tag_name"].as_str().ok_or("release sin tag")?;
     let version = semver::Version::parse(tag.trim_start_matches('v'))
-        .map_err(|_| format!("versión desconocida: {tag}"))?;
+        .map_err(|_| trf("unknown version: {}", &[&tag]))?;
     let page = json["html_url"]
         .as_str()
         .unwrap_or(RELEASES_PAGE)
@@ -269,7 +274,7 @@ fn install_found(weak: slint::Weak<AppWindow>) {
         let _ = crate::addons::open_in_browser(&release.page);
         return;
     };
-    set_state(&weak, DOWNLOADING, format!("Bajando {}…", asset.name));
+    set_state(&weak, DOWNLOADING, trf("Downloading {}…", &[&asset.name]));
     std::thread::spawn(move || {
         let result = download(&asset, &weak).and_then(|file| apply(&method, &file));
         match result {
@@ -277,7 +282,7 @@ fn install_found(weak: slint::Weak<AppWindow>) {
                 set_state(
                     &weak,
                     DOWNLOADING,
-                    "Listo. Rustream se va a cerrar y volver a abrir…".into(),
+                    tr("Done. Rustream will close and open again…").into(),
                 );
                 std::thread::sleep(Duration::from_millis(800));
                 relaunch_after_exit(relaunch);
@@ -287,7 +292,7 @@ fn install_found(weak: slint::Weak<AppWindow>) {
             }
             Err(error) => {
                 eprintln!("[updates] {error}");
-                set_state(&weak, FAILED, format!("No se pudo actualizar: {error}"));
+                set_state(&weak, FAILED, trf("Couldn't update: {}", &[&error]));
             }
         }
     });
@@ -304,7 +309,7 @@ fn download(asset: &Asset, weak: &slint::Weak<AppWindow>) -> Result<PathBuf, Str
         .send()
         .map_err(|e| e.to_string())?;
     if !response.status().is_success() {
-        return Err(format!("la descarga respondió {}", response.status()));
+        return Err(trf("the download responded {}", &[&response.status()]));
     }
     let total = response.content_length().unwrap_or(asset.size).max(1);
     let mut file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
@@ -325,7 +330,7 @@ fn download(asset: &Asset, weak: &slint::Weak<AppWindow>) -> Result<PathBuf, Str
             set_state(
                 weak,
                 DOWNLOADING,
-                format!("Bajando la actualización… {}%", percent.min(100)),
+                trf("Downloading the update… {}%", &[&percent.min(100)]),
             );
         }
     }
@@ -338,7 +343,7 @@ fn download(asset: &Asset, weak: &slint::Weak<AppWindow>) -> Result<PathBuf, Str
             .collect();
         if &actual != expected {
             let _ = std::fs::remove_file(&path);
-            return Err("el archivo bajado no coincide con el del release (SHA-256)".into());
+            return Err(tr("the downloaded file doesn't match the release (SHA-256)").into());
         }
     }
     Ok(path)
@@ -408,32 +413,52 @@ fn replace_mac_bundle(bundle: &Path, dmg: &Path) -> Result<Relaunch, String> {
     };
     let mount = dmg.with_extension("mount");
     std::fs::create_dir_all(&mount).map_err(|e| e.to_string())?;
-    run(
-        "hdiutil",
-        &[
-            "attach".as_ref(),
-            "-nobrowse".as_ref(),
-            "-readonly".as_ref(),
-            "-mountpoint".as_ref(),
-            mount.as_os_str(),
-            dmg.as_os_str(),
-        ],
-    )?;
+    // `diskutil image` reemplaza a `hdiutil` (obsoleto desde macOS 26); antes no existe.
+    let has_diskutil_image = std::process::Command::new("diskutil")
+        .args(["image", "--help"])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if has_diskutil_image {
+        run(
+            "diskutil",
+            &[
+                "image".as_ref(),
+                "attach".as_ref(),
+                "--readOnly".as_ref(),
+                "--nobrowse".as_ref(),
+                "--mountPoint".as_ref(),
+                mount.as_os_str(),
+                dmg.as_os_str(),
+            ],
+        )?;
+    } else {
+        run(
+            "hdiutil",
+            &[
+                "attach".as_ref(),
+                "-nobrowse".as_ref(),
+                "-readonly".as_ref(),
+                "-mountpoint".as_ref(),
+                mount.as_os_str(),
+                dmg.as_os_str(),
+            ],
+        )?;
+    }
     let result = (|| {
         let new_app = std::fs::read_dir(&mount)
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok)
             .map(|e| e.path())
             .find(|p| p.extension().is_some_and(|e| e == "app"))
-            .ok_or("el .dmg no tiene una app")?;
-        let parent = bundle.parent().ok_or("carpeta de la app desconocida")?;
+            .ok_or(tr("the .dmg has no app"))?;
+        let parent = bundle.parent().ok_or(tr("unknown app folder"))?;
         let staged = parent.join(".Rustream Player.app.new");
         let old = parent.join(".Rustream Player.app.old");
         let _ = std::fs::remove_dir_all(&staged);
         let _ = std::fs::remove_dir_all(&old);
         // ditto conserva enlaces, permisos y la firma.
         run("ditto", &[new_app.as_os_str(), staged.as_os_str()])
-            .map_err(|e| format!("{e} (¿la carpeta de la app no se puede escribir?)"))?;
+            .map_err(|e| trf("{} (is the app folder read-only?)", &[&e]))?;
         std::fs::rename(bundle, &old).map_err(|e| e.to_string())?;
         if let Err(e) = std::fs::rename(&staged, bundle) {
             let _ = std::fs::rename(&old, bundle);
@@ -452,7 +477,7 @@ fn replace_mac_bundle(bundle: &Path, dmg: &Path) -> Result<Relaunch, String> {
             args,
         })
     })();
-    let _ = run("hdiutil", &["detach".as_ref(), mount.as_os_str()]);
+    let _ = run("diskutil", &["eject".as_ref(), mount.as_os_str()]);
     result
 }
 

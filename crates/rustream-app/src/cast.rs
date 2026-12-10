@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use crate::i18n::{tr, trf};
+
 const SENDER: &str = "sender-0";
 const RECEIVER: &str = "receiver-0";
 const NS_CONNECTION: &str = "urn:x-cast:com.google.cast.tp.connection";
@@ -45,13 +47,13 @@ pub fn discover(
     std::thread::spawn(move || {
         let daemon = match mdns_sd::ServiceDaemon::new() {
             Ok(daemon) => daemon,
-            Err(e) => return done(Some(format!("no se pudo buscar en la red: {e}"))),
+            Err(e) => return done(Some(trf("couldn't search the network: {}", &[&e]))),
         };
         let receiver = match daemon.browse("_googlecast._tcp.local.") {
             Ok(receiver) => receiver,
             Err(e) => {
                 let _ = daemon.shutdown();
-                return done(Some(format!("no se pudo buscar en la red: {e}")));
+                return done(Some(trf("couldn't search the network: {}", &[&e])));
             }
         };
         let deadline = Instant::now() + duration;
@@ -212,7 +214,7 @@ impl Connection {
     fn open(device: &Device) -> Result<Self, String> {
         let address = SocketAddr::from((device.ip, device.port));
         let tcp = TcpStream::connect_timeout(&address, Duration::from_secs(5))
-            .map_err(|e| format!("no se pudo conectar con {}: {e}", device.name))?;
+            .map_err(|e| trf("couldn't connect to {}: {}", &[&device.name, &e]))?;
         tcp.set_read_timeout(Some(Duration::from_millis(200)))
             .map_err(|e| e.to_string())?;
         let _ = tcp.set_nodelay(true);
@@ -244,23 +246,23 @@ impl Connection {
         self.tls
             .write_all(&frame)
             .and_then(|()| self.tls.flush())
-            .map_err(|e| format!("se cortó la conexión con el Chromecast: {e}"))
+            .map_err(|e| trf("the connection to the Chromecast was lost: {}", &[&e]))
     }
 
     /// Lee lo que haya llegado (espera hasta 200 ms) y devuelve los mensajes completos.
     fn receive(&mut self) -> Result<Vec<Message>, String> {
         let mut chunk = [0u8; 16 * 1024];
         match self.tls.read(&mut chunk) {
-            Ok(0) => return Err("el Chromecast cerró la conexión".into()),
+            Ok(0) => return Err(tr("the Chromecast closed the connection").into()),
             Ok(n) => self.buffer.extend_from_slice(&chunk[..n]),
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
-            Err(e) => return Err(format!("se cortó la conexión con el Chromecast: {e}")),
+            Err(e) => return Err(trf("the connection to the Chromecast was lost: {}", &[&e])),
         }
         let mut messages = Vec::new();
         while self.buffer.len() >= 4 {
             let len = u32::from_be_bytes(self.buffer[..4].try_into().unwrap()) as usize;
             if len > 1 << 20 {
-                return Err("mensaje inválido del Chromecast".into());
+                return Err(tr("invalid message from the Chromecast").into());
             }
             if self.buffer.len() < 4 + len {
                 break;
@@ -365,7 +367,7 @@ fn run(
             }
         }
         if !loaded && started.elapsed() > Duration::from_secs(25) {
-            return Err(format!("{} no respondió a tiempo", device.name));
+            return Err(trf("{} didn't respond in time", &[&device.name]));
         }
 
         for message in conn.receive()? {
@@ -378,7 +380,7 @@ fn run(
                     if transport.as_deref() == Some(message.source.as_str())
                         || message.source == RECEIVER
                     {
-                        return Err("el Chromecast cerró la transmisión".into());
+                        return Err(tr("the Chromecast ended the session").into());
                     }
                 }
                 (NS_RECEIVER, "RECEIVER_STATUS") => {
@@ -402,14 +404,14 @@ fn run(
                         }
                         // Otra app (u otro dispositivo) tomó el Chromecast.
                         None if loaded => {
-                            return Err("el Chromecast pasó a otra app".into());
+                            return Err(tr("the Chromecast switched to another app").into());
                         }
                         _ => {}
                     }
                 }
                 (NS_RECEIVER, "LAUNCH_ERROR") => {
                     let reason = message.payload["reason"].as_str().unwrap_or("desconocido");
-                    return Err(format!("no se pudo abrir el reproductor ({reason})"));
+                    return Err(trf("couldn't open the player ({})", &[&reason]));
                 }
                 (NS_MEDIA, "MEDIA_STATUS") => {
                     let Some(entry) = message.payload["status"].as_array().and_then(|s| s.first())
@@ -437,7 +439,7 @@ fn run(
                     }
                     if state == "IDLE" && idle_reason == "ERROR" {
                         events(Event::Failed(
-                            "el Chromecast no pudo reproducir este archivo".into(),
+                            tr("the Chromecast couldn't play this file").into(),
                         ));
                     }
                     status.finished = state == "IDLE" && idle_reason == "FINISHED";
@@ -448,7 +450,7 @@ fn run(
                 }
                 (NS_MEDIA, "LOAD_FAILED") | (NS_MEDIA, "LOAD_CANCELLED") => {
                     events(Event::Failed(
-                        "el Chromecast no pudo abrir el video: puede ser un formato que no reproduce (por ejemplo HEVC o MKV en modelos viejos) o que no llega a la computadora".into(),
+                        tr("the Chromecast couldn't open the video: it may be a format it can't play (for example HEVC, or MKV on older models) or it can't reach this computer").into(),
                     ));
                 }
                 (NS_MEDIA, "INVALID_REQUEST") => {

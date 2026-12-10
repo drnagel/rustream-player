@@ -41,7 +41,7 @@ component SearchBox inherits Rectangle {
             Text {
                 visible: input.text == "";
                 x: 0;
-                text: "Buscar películas y series…";
+                text: @tr("Search movies and series…");
                 color: Theme.muted;
                 font-size: 14px;
                 vertical-alignment: center;
@@ -72,7 +72,7 @@ export component AppWindow inherits Window {
     in property <Title> hero;
     in property <bool> has-hero;
     in property <[CatalogRow]> rows;
-    in property <string> home-status: "Cargando catálogos…";
+    in property <string> home-status: @tr("Loading catalogs…");
 
     // Búsqueda
     in-out property <string> search-query;
@@ -154,6 +154,18 @@ export component AppWindow inherits Window {
     callback set-stremio-links(bool);
     callback select-cache-size(int);
     callback select-idle-time(int);
+    in property <string> cache-dir;
+    in property <bool> cache-dir-custom;
+    in property <string> cache-usage;
+    in property <bool> cache-clearing;
+    in property <bool> clear-on-exit;
+    in property <int> language;
+    callback select-language(int);
+    callback choose-cache-dir();
+    callback reset-cache-dir();
+    callback clear-cache();
+    callback set-clear-on-exit(bool);
+    callback refresh-cache-usage();
 
     // Actualizaciones y "Acerca de"
     in property <int> update-state;
@@ -219,7 +231,7 @@ export component AppWindow inherits Window {
                             padding-right: 6px;
                             spacing: 10px;
                             Text {
-                                text: root.update-state == 3 || root.update-state == 5 ? root.update-message : "Rustream " + root.update-version + " disponible";
+                                text: root.update-state == 3 || root.update-state == 5 ? root.update-message : @tr("Rustream {} available", root.update-version);
                                 color: root.update-state == 5 ? #ff6b6b : Theme.text;
                                 font-size: 13px;
                                 vertical-alignment: center;
@@ -231,7 +243,7 @@ export component AppWindow inherits Window {
                                 border-radius: 14px;
                                 background: banner-ta.has-hover ? Theme.accent-fill-hover : Theme.accent-fill;
                                 banner-btn := Text {
-                                    text: root.update-can-install ? "Actualizar" : "Ver";
+                                    text: root.update-can-install ? @tr("Update") : @tr("View");
                                     color: white;
                                     font-size: 13px;
                                     font-weight: 600;
@@ -348,6 +360,18 @@ export component AppWindow inherits Window {
                         idle-time: root.idle-time;
                         select-cache-size(i) => { root.select-cache-size(i); }
                         select-idle-time(i) => { root.select-idle-time(i); }
+                        cache-dir: root.cache-dir;
+                        cache-dir-custom: root.cache-dir-custom;
+                        cache-usage: root.cache-usage;
+                        cache-clearing: root.cache-clearing;
+                        clear-on-exit: root.clear-on-exit;
+                        language: root.language;
+                        select-language(i) => { root.select-language(i); }
+                        choose-cache-dir => { root.choose-cache-dir(); }
+                        reset-cache-dir => { root.reset-cache-dir(); }
+                        clear-cache => { root.clear-cache(); }
+                        set-clear-on-exit(on) => { root.set-clear-on-exit(on); }
+                        refresh-cache-usage => { root.refresh-cache-usage(); }
                         open-about => { root.page = 8; }
                     }
                     if root.page == 8: AboutPage {

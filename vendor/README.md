@@ -1,15 +1,15 @@
-# Dependencias modificadas
+# Patched dependencies
 
 ## librqbit-dht 9.1.0
 
-Copia de [`librqbit-dht`](https://crates.io/crates/librqbit-dht) 9.1.0, del proyecto
-[rqbit](https://github.com/ikatson/rqbit) de Igor Katson, con licencia Apache-2.0
-(ver `librqbit-dht/Cargo.toml`). Se usa con `[patch.crates-io]` en el `Cargo.toml` raíz.
+A copy of [`librqbit-dht`](https://crates.io/crates/librqbit-dht) 9.1.0, from Igor Katson's
+[rqbit](https://github.com/ikatson/rqbit) project, under the Apache-2.0 License
+(see `librqbit-dht/Cargo.toml`). It is used through `[patch.crates-io]` in the root `Cargo.toml`.
 
-**Cambio:** en `src/dht.rs`, `is_datagram_error` también ignora en macOS y Linux los errores
-de un envío anterior que el sistema informa al recibir (por ejemplo `EADDRNOTAVAIL`,
-"Can't assign requested address"). Sin el cambio, en macOS la DHT se detiene a los pocos
-segundos de arrancar y los torrents sin trackers (como los de Torrentio) no encuentran peers.
-El código original solo ignoraba esos errores en Windows.
+**Change:** in `src/dht.rs`, `is_datagram_error` also ignores, on macOS and Linux, errors from an
+earlier send that the system reports on the next receive (for example `EADDRNOTAVAIL`,
+"Can't assign requested address"). Without this change the DHT stops a few seconds after
+starting on macOS, and torrents without trackers (like Torrentio's) find no peers. The original
+code only ignored these errors on Windows.
 
-Cuando una versión nueva de librqbit lo resuelva, borrar esta carpeta y el `[patch.crates-io]`.
+When a new librqbit release fixes this, delete this folder and the `[patch.crates-io]` entry.

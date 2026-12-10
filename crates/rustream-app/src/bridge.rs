@@ -26,6 +26,7 @@ use rustream_env::stremio_core::types::streams::StreamsItemKey;
 use rustream_env::DesktopEnv;
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
 
+use crate::i18n::{tr, trf};
 use crate::images::{self, Kind};
 use crate::streams::{self, Quality};
 use crate::{AppWindow, CatalogRow, Episode, StreamGroup, StreamSource, Title};
@@ -243,7 +244,7 @@ pub fn first_playable() -> Option<StreamSource> {
         b.streams
             .iter()
             .filter(|s| s.playable)
-            .min_by_key(|s| s.addon == "Tráiler")
+            .min_by_key(|s| s.addon == tr("Trailer"))
             .cloned()
     })
     .flatten()
@@ -267,6 +268,27 @@ pub(crate) fn dispatch(action: RuntimeAction<DesktopEnv, DesktopModel>) {
     if let Some(runtime) = with(|b| b.runtime.clone()) {
         runtime.dispatch(action);
     }
+}
+
+/// Cambió el idioma: se rearman todas las pantallas con los textos nuevos.
+pub(crate) fn language_changed() {
+    with(|b| {
+        // Claves en blanco (sin cambiar cuántas hay: tienen que seguir al modelo de filas).
+        b.row_keys.iter_mut().for_each(String::clear);
+        b.search_keys.iter_mut().for_each(String::clear);
+        for key in [
+            &mut b.hero_key,
+            &mut b.detail_key,
+            &mut b.episodes_key,
+            &mut b.streams_key,
+            &mut b.addons_key,
+            &mut b.library_key,
+            &mut b.discover_key,
+        ] {
+            key.clear();
+        }
+    });
+    schedule_refresh();
 }
 
 fn schedule_refresh() {
@@ -303,7 +325,7 @@ fn open_title(title: Title) {
             app.set_selected_episode(SharedString::new());
             app.set_show_sources(false);
             app.set_stream_groups(ModelRc::default());
-            app.set_streams_status("Buscando fuentes…".into());
+            app.set_streams_status(tr("Looking for streams…").into());
             app.set_can_play(false);
         }
         actions::load_meta_details(&title.kind, &title.id)
@@ -323,7 +345,7 @@ fn search(query: SharedString) {
         b.search_keys.clear();
         b.search_rows.set_vec(vec![]);
         if let Some(app) = b.app.upgrade() {
-            app.set_search_status("Buscando…".into());
+            app.set_search_status(tr("Searching…").into());
         }
     });
     dispatch(actions::search(&query));
@@ -415,7 +437,7 @@ fn select_episode(episode: Episode) {
             app.set_selected_episode(episode.id.clone());
             app.set_show_sources(true);
             app.set_stream_groups(ModelRc::default());
-            app.set_streams_status("Buscando fuentes…".into());
+            app.set_streams_status(tr("Looking for streams…").into());
             app.set_can_play(false);
         }
         Some(actions::load_video_streams(&kind, &meta_id, &episode.id))
@@ -497,8 +519,8 @@ impl Bridge {
         app.set_home_status(
             match catalogs_state(&model.board) {
                 _ if !rows.is_empty() => "",
-                CatalogsState::Loading => "Cargando catálogos…",
-                _ => "No se pudieron cargar los catálogos. Revisá la conexión a internet.",
+                CatalogsState::Loading => tr("Loading catalogs…"),
+                _ => tr("Couldn't load the catalogs. Check your internet connection."),
             }
             .into(),
         );
@@ -510,8 +532,8 @@ impl Bridge {
             app.set_search_status(
                 match catalogs_state(&model.search) {
                     _ if !rows.is_empty() => "",
-                    CatalogsState::Loading => "Buscando…",
-                    _ => "Sin resultados.",
+                    CatalogsState::Loading => tr("Searching…"),
+                    _ => tr("No results."),
                 }
                 .into(),
             );
@@ -544,9 +566,9 @@ impl Bridge {
         let discover = &model.discover;
         if discover.selected.is_none() && discover.catalog.is_empty() {
             app.set_discover_status(if discover.selectable.catalogs.is_empty() {
-                "No hay catálogos. Instalá addons de catálogos desde la sección Addons.".into()
+                tr("No catalogs. Install catalog addons from the Addons page.").into()
             } else {
-                "Cargando…".into()
+                tr("Loading…").into()
             });
             return;
         }
@@ -586,7 +608,7 @@ impl Bridge {
             .collect();
         let selected_catalog = catalogs.iter().position(|c| c.selected);
 
-        // Géneros (opcional): "Todos" es la opción sin valor.
+        // Géneros (opcional): "All genres" es la opción sin valor.
         let genres: Vec<_> = selectable
             .extra
             .iter()
@@ -595,7 +617,11 @@ impl Bridge {
             .unwrap_or_default();
         let genre_labels: Vec<String> = genres
             .iter()
-            .map(|o| o.value.as_deref().map_or("Todos".into(), clean_text))
+            .map(|o| {
+                o.value
+                    .as_deref()
+                    .map_or(tr("All genres").into(), clean_text)
+            })
             .collect();
         let selected_genre = genres.iter().position(|o| o.selected);
 
@@ -614,9 +640,9 @@ impl Bridge {
         let loading = matches!(last, None | Some(Loadable::Loading));
         let status = match last {
             _ if !titles.is_empty() => "",
-            Some(Loadable::Err(_)) => "No se pudo cargar este catálogo.",
-            Some(Loadable::Ready(_)) => "No hay títulos en este catálogo.",
-            _ => "Cargando…",
+            Some(Loadable::Err(_)) => tr("Couldn't load this catalog."),
+            Some(Loadable::Ready(_)) => tr("There are no titles in this catalog."),
+            _ => tr("Loading…"),
         };
         app.set_discover_status(status.into());
         app.set_discover_loading_more(loading && !titles.is_empty());
@@ -686,9 +712,9 @@ impl Bridge {
             if !titles.is_empty() {
                 ""
             } else if kind.is_some() {
-                "No hay títulos de este tipo en tu biblioteca."
+                tr("There are no titles of this type in your library.")
             } else {
-                "Tu biblioteca está vacía. Agregá títulos con el botón \"Mi biblioteca\" del detalle."
+                tr("Your library is empty. Add titles with the \"My library\" button on their page.")
             }
             .into(),
         );
@@ -828,7 +854,7 @@ impl Bridge {
                         .iter()
                         .all(|m| matches!(m.content, Some(Loadable::Err(_))));
                 app.set_detail_status(if failed {
-                    "No se pudo cargar la información de este título.".into()
+                    tr("Couldn't load this title's information.").into()
                 } else {
                     SharedString::new()
                 });
@@ -859,8 +885,8 @@ impl Bridge {
             let labels: Vec<SharedString> = seasons
                 .iter()
                 .map(|s| match s {
-                    0 => "Especiales".into(),
-                    n => format!("Temporada {n}").into(),
+                    0 => tr("Specials").into(),
+                    n => trf("Season {}", &[&n]).into(),
                 })
                 .collect();
             app.set_seasons(ModelRc::new(VecModel::from(labels)));
@@ -934,9 +960,9 @@ impl Bridge {
                     .preview
                     .trailer_streams
                     .iter()
-                    .map(|s| register("Tráiler", s, None))
+                    .map(|s| register(tr("Trailer"), s, None))
                     .collect();
-                push_group(&mut groups, "Tráiler", trailers);
+                push_group(&mut groups, tr("Trailer"), trailers);
             }
         }
         // Dentro de cada addon. Recomendado: calidad, después las instantáneas (debrid), los
@@ -958,14 +984,14 @@ impl Bridge {
             }
         }
 
-        // Filtro por calidad: "Todas" más las calidades que aparecen.
+        // Filtro por calidad: "Any" más las calidades que aparecen.
         let mut present: Vec<Quality> = groups
             .iter()
             .flat_map(|(_, streams)| streams.iter().map(quality_of))
             .collect();
         present.sort();
         present.dedup();
-        let mut qualities = vec!["Todas".to_string()];
+        let mut qualities = vec![tr("Any").to_string()];
         qualities.extend(present.iter().map(|q| q.label().to_string()));
         let filter = self
             .selected_quality
@@ -993,11 +1019,11 @@ impl Bridge {
             .iter()
             .any(|l| matches!(l.content, None | Some(Loadable::Loading)));
         let status = if is_series && stream_video.is_none() {
-            "Elegí un episodio para ver sus fuentes."
+            tr("Pick an episode to see its streams.")
         } else if loading && total == 0 {
-            "Buscando fuentes…"
+            tr("Looking for streams…")
         } else if total == 0 {
-            "No se encontraron fuentes. Instalá addons de fuentes desde la sección Addons."
+            tr("No streams found. Install stream addons from the Addons page.")
         } else {
             ""
         };
@@ -1071,7 +1097,7 @@ impl Bridge {
         Some((
             key,
             CatalogRow {
-                title: "Seguir viendo".into(),
+                title: tr("Continue watching").into(),
                 items: ModelRc::new(VecModel::from(titles)),
                 resumable: true,
             },
@@ -1202,16 +1228,16 @@ fn sync_rows(
 
 fn type_label(kind: &str) -> &str {
     match kind {
-        "movie" => "Películas",
-        "series" => "Series",
+        "movie" => tr("Movies"),
+        "series" => tr("Series"),
         other => other,
     }
 }
 
 fn catalog_title(addon: Option<&Descriptor>, id: &str, kind: &str, search: bool) -> String {
     let kind_label = match kind {
-        "movie" => "Películas",
-        "series" => "Series",
+        "movie" => tr("Movies"),
+        "series" => tr("Series"),
         other => other,
     };
     let addon_name = addon.map(|a| a.manifest.name.as_str()).unwrap_or("Addon");
@@ -1219,10 +1245,10 @@ fn catalog_title(addon: Option<&Descriptor>, id: &str, kind: &str, search: bool)
         return format!("{kind_label} · {addon_name}");
     }
     match (id, kind) {
-        ("top", "movie") => "Películas populares".into(),
-        ("top", "series") => "Series populares".into(),
-        ("imdbRating", "movie") => "Películas mejor valoradas".into(),
-        ("imdbRating", "series") => "Series mejor valoradas".into(),
+        ("top", "movie") => tr("Popular movies").into(),
+        ("top", "series") => tr("Popular series").into(),
+        ("imdbRating", "movie") => tr("Top rated movies").into(),
+        ("imdbRating", "series") => tr("Top rated series").into(),
         _ => {
             let name = addon
                 .and_then(|a| {
@@ -1241,7 +1267,7 @@ fn catalog_title(addon: Option<&Descriptor>, id: &str, kind: &str, search: bool)
 fn episode(video: &Video) -> Episode {
     let number = video.series_info.as_ref().map(|s| s.episode).unwrap_or(0);
     let name = if video.title.trim().is_empty() {
-        format!("Episodio {number}")
+        trf("Episode {}", &[&number])
     } else {
         video.title.clone()
     };
@@ -1257,7 +1283,8 @@ fn episode(video: &Video) -> Episode {
             .into(),
         released: video
             .released
-            .map(|d| d.format("%d/%m/%Y").to_string())
+            // El formato de fecha también se traduce: "Jan 21, 2008" / "21/01/2008".
+            .map(|d| d.format(tr("%b %-d, %Y")).to_string())
             .unwrap_or_default()
             .into(),
         ..Default::default()
@@ -1365,7 +1392,7 @@ fn stream_source(addon: &str, stream: &Stream) -> StreamSource {
             true,
         ),
         _ => {
-            info = join_info("Tipo de fuente no soportado todavía", &info);
+            info = join_info(tr("Stream type not supported yet"), &info);
             (String::new(), false)
         }
     };
@@ -1385,8 +1412,8 @@ fn stream_source(addon: &str, stream: &Stream) -> StreamSource {
         size: details
             .size
             .clone()
+            .map(crate::i18n::decimal)
             .unwrap_or_default()
-            .replace('.', ",")
             .into(),
         origin: origin.into(),
         has_seeders: details.seeders.is_some(),
@@ -1443,17 +1470,14 @@ mod tests {
 
     #[test]
     fn catalog_titles() {
-        assert_eq!(
-            catalog_title(None, "top", "movie", false),
-            "Películas populares"
-        );
+        assert_eq!(catalog_title(None, "top", "movie", false), "Popular movies");
         assert_eq!(
             catalog_title(None, "imdbRating", "series", false),
-            "Series mejor valoradas"
+            "Top rated series"
         );
         assert_eq!(
             catalog_title(None, "other", "movie", false),
-            "other · Películas"
+            "other · Movies"
         );
         assert_eq!(catalog_title(None, "top", "series", true), "Series · Addon");
     }

@@ -1,7 +1,7 @@
 // Pantallas de inicio, búsqueda y detalle.
 
 import { Theme, Icons, Icon } from "theme.slint";
-import { PillButton, SectionTitle, Chip } from "widgets.slint";
+import { PillButton, SectionTitle, Chip, ScrollPage } from "widgets.slint";
 import { Title, CatalogRow, StreamSource, StreamGroup, Episode } from "types.slint";
 import { PosterCard, PosterArt, CatalogRowView, StreamRow, StreamHeader, EpisodeRow } from "cards.slint";
 
@@ -40,7 +40,7 @@ component HeroBanner inherits Rectangle {
         spacing: 14px;
         alignment: end;
         Text {
-            text: "DESTACADO";
+            text: @tr("FEATURED");
             color: Theme.accent;
             font-size: 11px;
             font-weight: 700;
@@ -74,13 +74,13 @@ component HeroBanner inherits Rectangle {
             spacing: 12px;
             alignment: start;
             padding-top: 6px;
-            PillButton { label: "Ver fuentes"; icon: Icons.play; clicked => { root.open(); } }
-            PillButton { label: "Más info"; icon: Icons.info; primary: false; clicked => { root.open(); } }
+            PillButton { label: @tr("Streams"); icon: Icons.play; clicked => { root.open(); } }
+            PillButton { label: @tr("More info"); icon: Icons.info; primary: false; clicked => { root.open(); } }
         }
     }
 }
 
-export component HomePage inherits Flickable {
+export component HomePage inherits ScrollPage {
     in property <Title> hero;
     in property <bool> has-hero;
     in property <[CatalogRow]> rows;
@@ -107,7 +107,7 @@ export component HomePage inherits Flickable {
     }
 }
 
-export component SearchPage inherits Flickable {
+export component SearchPage inherits ScrollPage {
     in property <string> query;
     in property <[CatalogRow]> rows;
     in property <string> status;
@@ -118,7 +118,7 @@ export component SearchPage inherits Flickable {
         spacing: 30px;
         alignment: start;
         Text {
-            text: "Resultados para “" + root.query + "”";
+            text: @tr("Results for “{}”", root.query);
             color: Theme.text;
             font-size: 26px;
             font-weight: 800;
@@ -170,7 +170,7 @@ component ChipRow inherits Flickable {
 }
 
 /// Descubrir: un catálogo con filtros de tipo, catálogo y género.
-export component DiscoverPage inherits Flickable {
+export component DiscoverPage inherits ScrollPage {
     in property <[string]> types;
     in property <int> selected-type;
     in property <[string]> catalogs;
@@ -192,7 +192,7 @@ export component DiscoverPage inherits Flickable {
         spacing: 16px;
         alignment: start;
         Text {
-            text: "Descubrir";
+            text: @tr("Discover");
             color: Theme.text;
             font-size: 26px;
             font-weight: 800;
@@ -223,7 +223,7 @@ export component DiscoverPage inherits Flickable {
             alignment: center;
             padding-top: 8px;
             PillButton {
-                label: root.loading-more ? "Cargando…" : "Cargar más";
+                label: root.loading-more ? @tr("Loading…") : @tr("Load more");
                 primary: false;
                 clicked => {
                     if (!root.loading-more) {
@@ -236,7 +236,7 @@ export component DiscoverPage inherits Flickable {
 }
 
 /// Biblioteca: los títulos agregados, en una grilla, con filtro por tipo.
-export component LibraryPage inherits Flickable {
+export component LibraryPage inherits ScrollPage {
     in property <[Title]> items;
     in property <int> filter;
     in property <string> status;
@@ -248,13 +248,13 @@ export component LibraryPage inherits Flickable {
         spacing: 20px;
         alignment: start;
         Text {
-            text: "Biblioteca";
+            text: @tr("Library");
             color: Theme.text;
             font-size: 26px;
             font-weight: 800;
         }
         ChipRow {
-            labels: ["Todo", "Películas", "Series"];
+            labels: [@tr("All"), @tr("Movies"), @tr("Series")];
             selected: root.filter;
             select(i) => { root.select-filter(i); }
         }
@@ -268,7 +268,7 @@ export component LibraryPage inherits Flickable {
 }
 
 
-export component DetailPage inherits Flickable {
+export component DetailPage inherits ScrollPage {
     in property <Title> item;
     in property <string> status;
     in property <bool> is-series;
@@ -296,8 +296,46 @@ export component DetailPage inherits Flickable {
     VerticalLayout {
         padding: 28px;
         padding-top: 8px;
-        spacing: 24px;
+        spacing: 18px;
         alignment: start;
+        // Atrás: desde las fuentes de un episodio, a la lista de episodios; si no, a la
+        // pantalla anterior.
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            Rectangle {
+                width: 44px;
+                height: 44px;
+                border-radius: 22px;
+                background: back-ta.has-hover ? Theme.border : Theme.card;
+                Icon {
+                    d: Icons.arrow-left;
+                    size: 22px;
+                    tint: Theme.text;
+                }
+                back-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        if (root.is-series && root.show-sources) {
+                            root.show-sources = false;
+                        } else {
+                            root.back();
+                        }
+                    }
+                }
+            }
+            Text {
+                text: root.is-series && root.show-sources ? @tr("Episodes") : @tr("Back");
+                color: Theme.muted;
+                font-size: 14px;
+                font-weight: 600;
+                vertical-alignment: center;
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { back-ta.clicked(); }
+                }
+            }
+        }
         Rectangle {
             height: 340px;
             border-radius: 16px;
@@ -323,15 +361,6 @@ export component DetailPage inherits Flickable {
                 VerticalLayout {
                     alignment: end;
                     spacing: 10px;
-                    Text {
-                        text: "← Volver";
-                        color: #ffffffb0;
-                        font-size: 13px;
-                        TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.back(); }
-                        }
-                    }
                     Rectangle { vertical-stretch: 1; }
                     Text {
                         text: root.item.name;
@@ -361,9 +390,9 @@ export component DetailPage inherits Flickable {
                         spacing: 12px;
                         alignment: start;
                         padding-top: 4px;
-                        if root.can-play: PillButton { label: "Reproducir"; icon: Icons.play; clicked => { root.play-first(); } }
+                        if root.can-play: PillButton { label: @tr("Play"); icon: Icons.play; clicked => { root.play-first(); } }
                         PillButton {
-                            label: root.in-library ? "En mi biblioteca" : "Mi biblioteca";
+                            label: root.in-library ? @tr("In my library") : @tr("My library");
                             icon: root.in-library ? Icons.check : Icons.plus;
                             primary: false;
                             clicked => { root.toggle-library(); }
@@ -376,7 +405,7 @@ export component DetailPage inherits Flickable {
 
         if root.is-series && root.seasons.length > 0 && !root.show-sources: VerticalLayout {
             spacing: 12px;
-            SectionTitle { text: "Episodios"; }
+            SectionTitle { text: @tr("Episodes"); }
             Flickable {
                 height: 32px;
                 HorizontalLayout {
@@ -406,28 +435,13 @@ export component DetailPage inherits Flickable {
         if root.is-series && root.show-sources: HorizontalLayout {
             spacing: 14px;
             alignment: start;
-            Rectangle {
-                width: 36px;
-                height: 36px;
-                border-radius: 18px;
-                background: back-ta.has-hover ? Theme.border : Theme.card;
-                Icon {
-                    d: Icons.arrow-left;
-                    size: 18px;
-                    tint: Theme.text;
-                }
-                back-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.show-sources = false; }
-                }
-            }
             for ep in root.episodes: VerticalLayout {
                 if ep.id == root.selected-episode: VerticalLayout {
                     alignment: center;
                     spacing: 2px;
                     Text {
                         text: (root.selected-season < root.seasons.length ? root.seasons[root.selected-season] + "  ·  " : "")
-                            + "Episodio " + ep.number;
+                            + @tr("Episode {}", ep.number);
                         color: Theme.muted;
                         font-size: 12px;
                         font-weight: 600;
@@ -441,7 +455,7 @@ export component DetailPage inherits Flickable {
                 }
             }
         }
-        if !root.is-series: SectionTitle { text: "Fuentes disponibles"; }
+        if !root.is-series: SectionTitle { text: @tr("Available streams"); }
         if !root.is-series || root.show-sources: VerticalLayout {
         spacing: 24px;
         // Filtro por calidad y orden
@@ -451,7 +465,7 @@ export component DetailPage inherits Flickable {
             if root.qualities.length > 1: HorizontalLayout {
                 spacing: 8px;
                 alignment: start;
-                FilterLabel { text: "Calidad"; }
+                FilterLabel { text: @tr("Quality"); }
                 for q[i] in root.qualities: Chip {
                     label: q;
                     active: i == root.selected-quality;
@@ -461,8 +475,8 @@ export component DetailPage inherits Flickable {
             HorizontalLayout {
                 spacing: 8px;
                 alignment: start;
-                FilterLabel { text: "Ordenar"; }
-                for o[i] in ["Recomendado", "Más semillas", "Menor tamaño", "Mayor tamaño"]: Chip {
+                FilterLabel { text: @tr("Sort"); }
+                for o[i] in [@tr("Recommended"), @tr("Most seeders"), @tr("Smallest"), @tr("Largest")]: Chip {
                     label: o;
                     active: i == root.stream-sort;
                     clicked => { root.select-sort(i); }
@@ -474,7 +488,7 @@ export component DetailPage inherits Flickable {
             spacing: 8px;
             HorizontalLayout {
                 Text {
-                    text: g.addon + "  ·  " + g.streams.length + " fuentes";
+                    text: g.addon + "  ·  " + @tr("{n} stream" | "{n} streams" % g.streams.length);
                     color: Theme.text;
                     font-size: 14px;
                     font-weight: 700;

@@ -1,25 +1,25 @@
-## Cómo instalar
+## How to install
 
-| Sistema | Archivo |
+| System | File |
 |---|---|
-| macOS con Apple Silicon (M1 o más nuevo) | `Rustream-Player-{{VERSION}}-macos-arm64.dmg` |
-| macOS con Intel | `Rustream-Player-{{VERSION}}-macos-x86_64.dmg` |
-| Windows 10/11 (instalador) | `Rustream-Player-{{VERSION}}-windows-x64-setup.exe` |
-| Windows (portable, sin instalar) | `Rustream-Player-{{VERSION}}-windows-x64-portable.zip` |
+| macOS with Apple Silicon (M1 or newer) | `Rustream-Player-{{VERSION}}-macos-arm64.dmg` |
+| macOS with Intel | `Rustream-Player-{{VERSION}}-macos-x86_64.dmg` |
+| Windows 10/11 (installer) | `Rustream-Player-{{VERSION}}-windows-x64-setup.exe` |
+| Windows (portable, no install) | `Rustream-Player-{{VERSION}}-windows-x64-portable.zip` |
 | Linux x86_64 | `Rustream-Player-{{VERSION}}-linux-x86_64.AppImage` |
 
-### macOS (macOS 15 Sequoia o más nuevo)
+### macOS (macOS 15 Sequoia or later)
 
-1. Abrí el `.dmg` y arrastrá **Rustream Player** a **Aplicaciones**.
-2. La app no tiene firma de desarrollador de Apple, así que **la primera vez** macOS no la deja abrir con doble clic:
-   - hacé **clic derecho (o Control + clic) sobre la app > Abrir** y confirmá con **Abrir**; o
-   - si macOS dice que "no se puede abrir", andá a **Ajustes del Sistema > Privacidad y seguridad**, bajá hasta el aviso de Rustream Player y tocá **Abrir de todos modos**.
-3. Desde la segunda vez se abre normalmente.
+1. Open the `.dmg` and drag **Rustream Player** to **Applications**.
+2. The app is not signed by an Apple developer, so **the first time** macOS won't open it with a double-click:
+   - **right-click (or Control-click) the app > Open** and confirm with **Open**; or
+   - if macOS says it "can't be opened", go to **System Settings > Privacy & Security**, scroll down to the Rustream Player notice and click **Open Anyway**.
+3. From then on it opens normally.
 
 ### Windows
 
-- **Instalador:** ejecutá el `-setup.exe`. Si Windows SmartScreen muestra "Windows protegió su PC", tocá **Más información > Ejecutar de todas formas**. No pide permisos de administrador.
-- **Portable:** descomprimí el `.zip` en una carpeta y abrí `rustream-player.exe`.
+- **Installer:** run the `-setup.exe`. If Windows SmartScreen shows "Windows protected your PC", click **More info > Run anyway**. It doesn't need administrator rights.
+- **Portable:** unzip the `.zip` into a folder and open `rustream-player.exe`.
 
 ### Linux
 
@@ -28,7 +28,7 @@ chmod +x Rustream-Player-{{VERSION}}-linux-x86_64.AppImage
 ./Rustream-Player-{{VERSION}}-linux-x86_64.AppImage
 ```
 
-Si no arranca, puede faltar FUSE 2 (en Ubuntu: `sudo apt install libfuse2t64`).
+If it doesn't start, FUSE 2 may be missing (on Ubuntu: `sudo apt install libfuse2t64`).
 
 ---
 

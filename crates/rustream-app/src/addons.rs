@@ -10,6 +10,7 @@ use slint::{ComponentHandle, SharedString};
 use url::Url;
 
 use crate::bridge::{self, with};
+use crate::i18n::{tr, trf};
 use crate::{AddonInfo, AppWindow};
 
 /// Conecta los callbacks de la pantalla de addons.
@@ -19,7 +20,7 @@ pub fn connect(app: &AppWindow) {
         if let Some(addon) = find(&url) {
             if !addon.flags.protected {
                 bridge::dispatch(ctx(ActionCtx::UninstallAddon(addon.clone())));
-                set_status(&format!("Se desinstaló {}.", addon.manifest.name), false);
+                set_status(&trf("Uninstalled {}.", &[&addon.manifest.name]), false);
                 bridge::reload_board();
             }
         }
@@ -28,7 +29,7 @@ pub fn connect(app: &AppWindow) {
     app.on_configure_addon(|url| {
         if let Some(url) = configure_url(&url) {
             if let Err(e) = open_in_browser(&url) {
-                set_status(&format!("No se pudo abrir el navegador: {e}"), true);
+                set_status(&trf("Couldn't open the browser: {}", &[&e]), true);
             }
         }
     });
@@ -46,7 +47,7 @@ pub fn offer_link(link: &str) {
             app.set_page(4);
             app.set_addon_url(url.into());
             app.set_addon_status(
-                "Un sitio pidió instalar este addon. Revisá la URL y tocá Instalar para confirmar."
+                tr("A website asked to install this addon. Check the URL and click Install to confirm.")
                     .into(),
             );
             app.set_addon_status_error(false);
@@ -90,9 +91,9 @@ fn types_label(types: &[String]) -> String {
     types
         .iter()
         .map(|t| match t.as_str() {
-            "movie" => "Películas",
-            "series" => "Series",
-            "channel" => "Canales",
+            "movie" => tr("Movies"),
+            "series" => tr("Series"),
+            "channel" => tr("Channels"),
             "tv" => "TV",
             other => other,
         })
@@ -137,16 +138,16 @@ fn find(url: &str) -> Option<Descriptor> {
 pub fn normalize_manifest_url(input: &str) -> Result<Url, String> {
     let input = input.trim();
     if input.is_empty() {
-        return Err("Pegá la URL del manifest del addon.".into());
+        return Err(tr("Paste the addon's manifest URL.").into());
     }
     let text = match input.strip_prefix("stremio://") {
         Some(rest) => format!("https://{rest}"),
         None if !input.contains("://") => format!("https://{input}"),
         None => input.to_string(),
     };
-    let mut url = Url::parse(&text).map_err(|_| "La URL no es válida.".to_string())?;
+    let mut url = Url::parse(&text).map_err(|_| tr("The URL isn't valid.").to_string())?;
     if !matches!(url.scheme(), "http" | "https") {
-        return Err("La URL tiene que empezar con https://, http:// o stremio://.".into());
+        return Err(tr("The URL has to start with https://, http:// or stremio://.").into());
     }
     if !url.path().ends_with("manifest.json") {
         let path = format!("{}/manifest.json", url.path().trim_end_matches('/'));
@@ -186,13 +187,13 @@ fn install(input: SharedString) {
             };
             if manifest.behavior_hints.configuration_required {
                 let hint = configure_url(url.as_str())
-                    .map(|c| format!(" Abrí {c}, generá tu URL y pegala acá."))
+                    .map(|c| trf(" Open {}, create your URL and paste it here.", &[&c]))
                     .unwrap_or_default();
                 return set_status(
-                    &format!(
-                        "{} necesita configurarse antes de instalarse.{hint}",
-                        manifest.name
-                    ),
+                    &(trf(
+                        "{} needs to be configured before it's installed.",
+                        &[&manifest.name],
+                    ) + &hint),
                     true,
                 );
             }
@@ -206,9 +207,9 @@ fn install(input: SharedString) {
             bridge::dispatch(ctx(ActionCtx::InstallAddon(descriptor)));
             set_status(
                 &if updated {
-                    format!("{name} ya estaba instalado: se actualizó.")
+                    trf("{} was already installed: it was updated.", &[&name])
                 } else {
-                    format!("Se instaló {name}.")
+                    trf("Installed {}.", &[&name])
                 },
                 false,
             );
@@ -227,19 +228,19 @@ async fn fetch_manifest(url: &Url) -> Result<Manifest, String> {
         .get(url.as_str())
         .send()
         .await
-        .map_err(|e| format!("No se pudo conectar con el addon: {e}"))?;
+        .map_err(|e| trf("Couldn't connect to the addon: {}", &[&e]))?;
     if !response.status().is_success() {
-        return Err(format!(
-            "El addon respondió con un error ({}). Revisá la URL.",
-            response.status()
+        return Err(trf(
+            "The addon responded with an error ({}). Check the URL.",
+            &[&response.status()],
         ));
     }
     let text = response
         .text()
         .await
-        .map_err(|e| format!("No se pudo leer el manifest: {e}"))?;
+        .map_err(|e| trf("Couldn't read the manifest: {}", &[&e]))?;
     serde_json::from_str::<Manifest>(&text)
-        .map_err(|_| "La URL no devuelve un manifest de addon válido.".to_string())
+        .map_err(|_| tr("The URL doesn't return a valid addon manifest.").to_string())
 }
 
 /// Mueve un addon del usuario una posición. stremio-core no tiene una acción para ordenar, así

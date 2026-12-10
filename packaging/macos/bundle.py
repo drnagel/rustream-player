@@ -219,8 +219,14 @@ def main():
         staging.mkdir()
         shutil.copytree(app, staging / app.name, symlinks=True)
         os.symlink("/Applications", staging / "Applications")
-        run("hdiutil", "create", "-volname", APP_NAME, "-srcfolder", str(staging),
-            "-ov", "-format", "UDZO", str(dmg), capture=True)
+        # `diskutil image` reemplaza a `hdiutil` (obsoleto desde macOS 26); en versiones
+        # anteriores no existe y se sigue usando hdiutil.
+        if subprocess.run(["diskutil", "image", "--help"], capture_output=True).returncode == 0:
+            run("diskutil", "image", "create", "from", "--format", "UDZO",
+                "--volumeName", APP_NAME, str(staging), str(dmg), capture=True)
+        else:
+            run("hdiutil", "create", "-volname", APP_NAME, "-srcfolder", str(staging),
+                "-ov", "-format", "UDZO", str(dmg), capture=True)
     print(f"Listo: {dmg}")
 
 

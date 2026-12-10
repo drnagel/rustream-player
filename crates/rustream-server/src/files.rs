@@ -79,6 +79,43 @@ pub(crate) fn trim_cache(dir: &Path, limit: u64, open: &HashSet<String>) -> std:
     Ok(())
 }
 
+/// Borra las carpetas de torrents que no están en `open` y devuelve cuánto espacio se liberó.
+/// Solo toca carpetas con nombre de infoHash: si la caché está en una carpeta elegida por el
+/// usuario (por ejemplo, Descargas), el resto de sus archivos no se tocan.
+pub(crate) fn clear_cache(dir: &Path, open: &HashSet<String>) -> std::io::Result<u64> {
+    let mut freed = 0;
+    for (name, path) in hash_dirs(dir)? {
+        if open.contains(&name) {
+            continue;
+        }
+        let (size, _) = dir_usage(&path);
+        if fs::remove_dir_all(&path).is_ok() {
+            freed += size;
+        }
+    }
+    Ok(freed)
+}
+
+/// Lo que ocupan en disco las carpetas de torrents de la caché.
+pub(crate) fn cache_usage(dir: &Path) -> u64 {
+    hash_dirs(dir)
+        .map(|dirs| dirs.iter().map(|(_, path)| dir_usage(path).0).sum())
+        .unwrap_or(0)
+}
+
+/// Las carpetas de torrents (con nombre de infoHash) de la caché.
+fn hash_dirs(dir: &Path) -> std::io::Result<Vec<(String, std::path::PathBuf)>> {
+    let mut dirs = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if entry.file_type()?.is_dir() && is_hash(&name) {
+            dirs.push((name, entry.path()));
+        }
+    }
+    Ok(dirs)
+}
+
 fn is_hash(name: &str) -> bool {
     name.len() == 40 && name.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -161,6 +198,29 @@ mod tests {
         trim_cache(&dir, 0, &open_set).unwrap();
         assert!(!dir.join(&new).exists());
         assert!(dir.join(&open).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clears_only_torrent_folders() {
+        let dir = std::env::temp_dir().join(format!("rustream-clear-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let closed = "d".repeat(40);
+        let open = "e".repeat(40);
+        for name in [&closed, &open, &"Mis fotos".to_string()] {
+            fs::create_dir_all(dir.join(name)).unwrap();
+            fs::write(dir.join(name).join("file"), vec![1u8; 64 * 1024]).unwrap();
+        }
+        fs::write(dir.join("notas.txt"), b"hola").unwrap();
+        assert!(cache_usage(&dir) >= 2 * 64 * 1024);
+
+        let freed = clear_cache(&dir, &HashSet::from([open.clone()])).unwrap();
+        assert!(freed >= 64 * 1024);
+        assert!(!dir.join(&closed).exists());
+        assert!(dir.join(&open).exists());
+        // Lo que no es de un torrent queda como estaba.
+        assert!(dir.join("Mis fotos").join("file").exists());
+        assert!(dir.join("notas.txt").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }

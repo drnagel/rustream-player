@@ -149,14 +149,14 @@ mod platform {
     fn applications_dir() -> Result<PathBuf, String> {
         dirs::data_dir()
             .map(|d| d.join("applications"))
-            .ok_or_else(|| "no se encontró la carpeta de aplicaciones".to_string())
+            .ok_or_else(|| crate::i18n::tr("couldn't find the applications folder").to_string())
     }
 
     fn xdg_mime(args: &[&str]) -> Result<String, String> {
         let output = Command::new("xdg-mime")
             .args(args)
             .output()
-            .map_err(|e| format!("no se pudo ejecutar xdg-mime: {e}"))?;
+            .map_err(|e| crate::i18n::trf("couldn't run xdg-mime: {}", &[&e]))?;
         if output.status.success() {
             Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
         } else {
