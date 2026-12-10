@@ -199,11 +199,17 @@ jobs:
           cp LICENSE packaging/THIRD-PARTY-NOTICES.md AppDir/usr/share/doc/rustream-player/
           cp packaging/icons/icon-256.png rustream-player.png
           # linuxdeploy copia libmpv y sus dependencias que no son parte de la base del sistema.
+          # libjack está en su lista de exclusión (se supone que viene con el sistema), pero
+          # Ubuntu no lo instala por defecto y libmpv no carga sin él: se incluye a la fuerza.
+          libjack=$(ldconfig -p | awk '/libjack\.so\.0 /{print $NF; exit}')
+          test -n "$libjack"
           ./linuxdeploy --appdir AppDir \
             --executable target/release/rustream-player \
+            --library "$libjack" \
             --desktop-file packaging/linux/rustream-player.desktop \
             --icon-file rustream-player.png \
             --output appimage
+          test -e AppDir/usr/lib/libjack.so.0 || { echo "::error::libjack.so.0 is not in the AppImage"; exit 1; }
           mv Rustream_Player*.AppImage "dist/Rustream-Player-$VERSION-linux-${{ matrix.arch }}.AppImage"
 
       - uses: actions/upload-artifact@v7
