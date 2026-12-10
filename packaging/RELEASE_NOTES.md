@@ -20,7 +20,6 @@
 
 - **Installer:** run the `-setup.exe`. If Windows SmartScreen shows "Windows protected your PC", click **More info > Run anyway**. It doesn't need administrator rights.
 - **Portable:** unzip the `.zip` into a folder and open `rustream-player.exe`.
-- [Code signing policy](https://github.com/drnagel/rustream-player#code-signing-policy): free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
 ### Linux
 

@@ -1,5 +1,8 @@
 # Signing the Windows installer with SignPath (free)
 
+> **Status:** the application to SignPath Foundation was declined in December 2026, so releases
+> are not signed. The workflow steps stay in place in case signing is set up later.
+
 Without a signature, Windows SmartScreen warns "Windows protected your PC" when the installer is
 opened. [SignPath Foundation](https://signpath.org) signs open-source projects for free with its
 own certificate. The release workflow (`.github/workflows/release.yml`) already has the steps:
