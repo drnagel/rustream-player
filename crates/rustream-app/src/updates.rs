@@ -413,25 +413,21 @@ fn replace_mac_bundle(bundle: &Path, dmg: &Path) -> Result<Relaunch, String> {
     };
     let mount = dmg.with_extension("mount");
     std::fs::create_dir_all(&mount).map_err(|e| e.to_string())?;
-    // `diskutil image` reemplaza a `hdiutil` (obsoleto desde macOS 26); antes no existe.
-    let has_diskutil_image = std::process::Command::new("diskutil")
-        .args(["image", "--help"])
-        .output()
-        .is_ok_and(|o| o.status.success());
-    if has_diskutil_image {
-        run(
-            "diskutil",
-            &[
-                "image".as_ref(),
-                "attach".as_ref(),
-                "--readOnly".as_ref(),
-                "--nobrowse".as_ref(),
-                "--mountPoint".as_ref(),
-                mount.as_os_str(),
-                dmg.as_os_str(),
-            ],
-        )?;
-    } else {
+    // `diskutil image` reemplaza a `hdiutil` (obsoleto desde macOS 26). En macOS 15 existe pero
+    // con otras opciones, así que si falla se usa hdiutil.
+    let attached = run(
+        "diskutil",
+        &[
+            "image".as_ref(),
+            "attach".as_ref(),
+            "--readOnly".as_ref(),
+            "--nobrowse".as_ref(),
+            "--mountPoint".as_ref(),
+            mount.as_os_str(),
+            dmg.as_os_str(),
+        ],
+    );
+    if attached.is_err() {
         run(
             "hdiutil",
             &[
