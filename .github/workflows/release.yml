@@ -77,6 +77,21 @@ jobs:
           "MPV_LIB_DIR=$dir" | Out-File $env:GITHUB_ENV -Append
           $dir | Out-File $env:GITHUB_PATH -Append
 
+      # libmpv carga vulkan-1.dll, que no viene con Windows sino con los drivers de video (puede
+      # faltar en una máquina virtual o con algunos drivers). Se compila el cargador oficial de
+      # Khronos (Apache-2.0) con el runtime de C estático y se incluye al lado del .exe.
+      - name: Vulkan loader (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = "$env:RUNNER_TEMP\vulkan-loader"
+          git clone --quiet --depth 1 --branch vulkan-sdk-1.4.363.0 https://github.com/KhronosGroup/Vulkan-Loader.git $dir
+          cmake -S $dir -B "$dir\build" -A x64 -DUPDATE_DEPS=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DBUILD_TESTS=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build "$dir\build" --config Release --target vulkan
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "VULKAN_DLL=$dir\build\loader\Release\vulkan-1.dll" | Out-File $env:GITHUB_ENV -Append
+
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
@@ -89,10 +104,10 @@ jobs:
         shell: pwsh
         run: |
           # Un Windows recién instalado no trae el Visual C++ Redistributable: ni el .exe ni
-          # libmpv pueden depender de él (ver .cargo/config.toml).
+          # libmpv ni vulkan-1.dll pueden depender de él (ver .cargo/config.toml).
           $bad = $false
-          foreach ($f in "target\release\rustream-player.exe", "$env:MPV_LIB_DIR\libmpv-2.dll") {
-            $deps = dumpbin /nologo /dependents $f | Select-String '\.dll' | ForEach-Object { $_.Line.Trim() }
+          foreach ($f in "target\release\rustream-player.exe", "$env:MPV_LIB_DIR\libmpv-2.dll", $env:VULKAN_DLL) {
+            $deps = dumpbin /nologo /dependents $f | Select-String '\.dll|dependencies' | ForEach-Object { $_.Line.Trim() }
             Write-Host "$f`n  $($deps -join "`n  ")"
             if ($deps -match '^(vcruntime|msvcp)') { Write-Host "::error::$f needs the Visual C++ runtime"; $bad = $true }
           }
@@ -114,7 +129,7 @@ jobs:
         run: |
           $src = "dist\windows"
           New-Item -ItemType Directory -Force $src | Out-Null
-          Copy-Item target\release\rustream-player.exe, "$env:MPV_LIB_DIR\libmpv-2.dll", LICENSE, packaging\THIRD-PARTY-NOTICES.md $src
+          Copy-Item target\release\rustream-player.exe, "$env:MPV_LIB_DIR\libmpv-2.dll", $env:VULKAN_DLL, LICENSE, packaging\THIRD-PARTY-NOTICES.md $src
 
       # Firma con SignPath (gratis para proyectos de código abierto, ver packaging/windows/SIGNING.md).
       # Solo corre si el repositorio tiene la variable SIGNPATH_ORGANIZATION_ID y el secreto

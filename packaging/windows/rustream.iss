@@ -1,6 +1,6 @@
 ; Instalador de Rustream Player para Windows (Inno Setup 6).
 ; Lo usa la CI de releases: iscc /DAppVersion=x.y.z /DSourceDir=carpeta /DOutputDir=carpeta rustream.iss
-; SourceDir tiene que contener rustream-player.exe, libmpv-2.dll, LICENSE y THIRD-PARTY-NOTICES.md.
+; SourceDir tiene que contener rustream-player.exe, libmpv-2.dll, vulkan-1.dll, LICENSE y THIRD-PARTY-NOTICES.md.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -45,6 +45,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "{#SourceDir}\rustream-player.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\libmpv-2.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\vulkan-1.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\icons\icon.ico"; DestDir: "{app}"; Flags: ignoreversion

@@ -102,7 +102,7 @@ jobs:
           # libmpv pueden depender de él (ver .cargo/config.toml).
           $bad = $false
           foreach ($f in "target\release\rustream-player.exe", "$env:MPV_LIB_DIR\libmpv-2.dll") {
-            $deps = dumpbin /nologo /dependents $f | Select-String '\.dll' | ForEach-Object { $_.Line.Trim() }
+            $deps = dumpbin /nologo /dependents $f | Select-String '\.dll|dependencies' | ForEach-Object { $_.Line.Trim() }
             Write-Host "$f`n  $($deps -join "`n  ")"
             if ($deps -match '^(vcruntime|msvcp)') { Write-Host "::error::$f needs the Visual C++ runtime"; $bad = $true }
           }
