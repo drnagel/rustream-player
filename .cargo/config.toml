@@ -1,0 +1,5 @@
+# Windows: el runtime de C de MSVC (VCRUNTIME140.dll) va dentro del .exe. Un Windows recién
+# instalado no trae el "Visual C++ Redistributable" y sin esto la app no arranca. Suma unos
+# 100 KB al ejecutable y sirve igual para el instalador y para el zip portable.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
