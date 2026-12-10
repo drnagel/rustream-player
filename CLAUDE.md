@@ -34,7 +34,7 @@ Idioma de trabajo con el usuario: español.
 
 Nada de esto está pedido todavía: al empezar una conversación nueva, mostrarle al usuario esta lista y que elija (así se trabajaron 0.2.0 y 0.3.0).
 
-1. **SignPath (lo próximo que va a pedir el usuario):** cuando tenga el alta (`packaging/windows/SIGNING.md`), cargar la variable y el secreto en GitHub, agregar al README el texto de la política de firma y probar la firma en un release.
+1. **SignPath:** el usuario mandó el formulario de alta el 2026-12-10 y la sección "Code signing policy" ya está en el README. Cuando llegue la aprobación (`packaging/windows/SIGNING.md`), configurar el proyecto en SignPath (incluye las restricciones de metadatos del `.exe`: nombre de producto y versión), cargar la variable y el secreto en GitHub y probar la firma en un release.
 2. **Resultados de las pruebas del usuario:** Windows (un conocido ya la usa; confirmar instalador, zip portable, video dentro de la ventana y la actualización 0.2.0 → 0.3.0 desde la app) y Linux en una VM (AppImage). Arreglar lo que aparezca.
 3. **Chromecast:** probar con un equipo real (solo se probó con un receptor simulado; el arreglo del clic en el fondo de "Transmitiendo a…" tampoco se probó); enviar también los subtítulos que vienen dentro del archivo (extraerlos con mpv o ffmpeg); enviar archivos locales; avisar antes si el formato probablemente no anda (HEVC, DTS, MKV en modelos viejos).
 4. **Abrir un torrent o magnet pegándolo** (en la búsqueda o con `rustream://`), para probar torrents sin un complemento. Hoy solo se puede con `RUSTREAM_VIDEO={server}/infoHash/archivo` o con el complemento Public Domain Movies.

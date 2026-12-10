@@ -38,16 +38,11 @@ until they are configured, packages are built unsigned as before.
 
 ## 3. Code signing policy in the README
 
-SignPath asks for a text like this in the README:
-
-> Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
-> [SignPath Foundation](https://signpath.org).
-> Committers and reviewers: [drnagel](https://github.com/drnagel). Approvers: [drnagel](https://github.com/drnagel).
-> This program will not transfer any information to other networked systems unless
-> specifically requested by the user or the person installing or operating it.
-
-(Rustream only connects to the addons the user installs, the torrents they play and GitHub to
-check for updates; the README's Privacy section already says so.)
+SignPath requires a "Code signing policy" section (linked from the top of the README) with the
+SignPath line, the team roles and a privacy statement. It is already in the README, and the
+release notes (`packaging/RELEASE_NOTES.md`) link to it from the download page. The privacy
+statement points to the README's Privacy section instead of SignPath's standard sentence,
+because Rustream checks GitHub for updates by default (it can be turned off).
 
 ## 4. Turn it on in GitHub
 

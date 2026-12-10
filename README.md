@@ -16,7 +16,8 @@ Native UI built with [Slint](https://slint.dev) · playback by [mpv](https://mpv
 [**Download**](https://github.com/drnagel/rustream-player/releases/latest) ·
 [Features](#features) ·
 [Screenshots](#screenshots) ·
-[Build from source](#build-from-source)
+[Build from source](#build-from-source) ·
+[Code signing policy](#code-signing-policy)
 
 <img src="docs/screenshots/home.jpg" alt="Rustream Player home screen" width="900">
 
@@ -136,6 +137,17 @@ The mouse's back and forward buttons move between pages. In lists, the middle bu
 ## Privacy
 
 Rustream only connects to the addons you install, the torrent peers and stream URLs of what you play, and GitHub to check for updates (you can turn that off). There is no account, no analytics and no tracking.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+This applies to the Windows installer and executable, which are built from this repository by [GitHub Actions](.github/workflows/release.yml). Each release is approved for signing by hand.
+
+- Committers and reviewers: [drnagel](https://github.com/drnagel)
+- Approvers: [drnagel](https://github.com/drnagel)
+
+Privacy: see [Privacy](#privacy). Rustream only connects to the systems listed there; it sends no personal data and has no analytics.
 
 ## License and credits
 
