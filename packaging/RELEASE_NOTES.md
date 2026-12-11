@@ -3,7 +3,6 @@
 | System | File |
 |---|---|
 | macOS with Apple Silicon (M1 or newer) | `Rustream-Player-{{VERSION}}-macos-arm64.dmg` |
-| macOS with Intel | `Rustream-Player-{{VERSION}}-macos-x86_64.dmg` |
 | Windows 10/11 (installer) | `Rustream-Player-{{VERSION}}-windows-x64-setup.exe` |
 | Windows (portable, no install) | `Rustream-Player-{{VERSION}}-windows-x64-portable.zip` |
 | Linux x86_64 | `Rustream-Player-{{VERSION}}-linux-x86_64.AppImage` |

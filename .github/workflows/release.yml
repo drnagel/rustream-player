@@ -27,9 +27,8 @@ jobs:
           - name: macOS
             artifact: macos-arm64
             os: macos-15
-          - name: macOS Intel
-            artifact: macos-x86_64
-            os: macos-15-intel
+          # Sin Mac Intel desde 0.4.0: Homebrew dejó de dar mpv precompilado para Intel y
+          # compilarlo desde el código fuente falla (gobject-introspection).
           - name: Windows
             artifact: windows
             os: windows-latest

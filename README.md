@@ -58,7 +58,6 @@ Get the latest version from the [Releases page](https://github.com/drnagel/rustr
 | System | File |
 |---|---|
 | macOS 15 or later, Apple Silicon | `Rustream-Player-…-macos-arm64.dmg` |
-| macOS 15 or later, Intel | `Rustream-Player-…-macos-x86_64.dmg` |
 | Windows 10/11 | `…-windows-x64-setup.exe` (installer) or `…-windows-x64-portable.zip` |
 | Linux x86_64 | `…-linux-x86_64.AppImage` |
 | Linux ARM64 | `…-linux-aarch64.AppImage` |
