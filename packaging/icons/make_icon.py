@@ -2,8 +2,8 @@
 
 Uso: python3 packaging/icons/make_icon.py packaging/icons   (macOS, requiere Pillow)
 
-icon.svg es el logo de 0.5.0 (generado con Recraft en `prototypes/logos-0.5`, sin el fondo
-blanco, encuadrado con el margen de los íconos de macOS y con un borde claro sutil para que
+icon.svg es el logo de 0.5.0 (generado con Recraft; los conceptos quedan en la carpeta local
+`prototypes/logos-0.5`, que no está en el repositorio), sin el fondo blanco, encuadrado con el margen de los íconos de macOS y con un borde claro sutil para que
 se vea sobre fondos oscuros). Se rasteriza con AppKit (svg2png.swift) para conservar la
 transparencia.
 """
