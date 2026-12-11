@@ -6,7 +6,7 @@ use std::rc::Rc;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::i18n::{tr, trf};
-use crate::settings::{Settings, SUBTITLES_OFF, SUB_BACKGROUNDS, SUB_COLORS};
+use crate::settings::{Settings, SUBTITLES_OFF, SUB_BACKGROUNDS, SUB_COLORS, WATCHED_PERCENTS};
 use crate::{playback, zoom, AppWindow};
 
 /// Tamaños de subtítulos que se ofrecen (1 = normal).
@@ -101,6 +101,15 @@ pub fn show(app: &AppWindow, settings: &Settings) {
             .position(|(key, _)| *key == settings.subtitle_background)
             .unwrap_or(0) as i32,
     );
+    app.set_watched_percent_options(model(
+        WATCHED_PERCENTS.iter().map(|p| format!("{p} %")).collect(),
+    ));
+    app.set_watched_percent_index(
+        WATCHED_PERCENTS
+            .iter()
+            .position(|p| *p == settings.watched_percent)
+            .unwrap_or(0) as i32,
+    );
 }
 
 pub fn connect(app: &AppWindow, settings: Rc<RefCell<Settings>>) {
@@ -181,9 +190,17 @@ pub fn connect(app: &AppWindow, settings: Rc<RefCell<Settings>>) {
             }
         }
     });
-    app.on_select_sub_background(move |index| {
-        if let Some((key, _)) = SUB_BACKGROUNDS.get(index as usize) {
-            change(&|s| s.subtitle_background = key.to_string());
+    app.on_select_sub_background({
+        let change = change.clone();
+        move |index| {
+            if let Some((key, _)) = SUB_BACKGROUNDS.get(index as usize) {
+                change(&|s| s.subtitle_background = key.to_string());
+            }
+        }
+    });
+    app.on_select_watched_percent(move |index| {
+        if let Some(&percent) = WATCHED_PERCENTS.get(index as usize) {
+            change(&|s| s.watched_percent = percent);
         }
     });
 }

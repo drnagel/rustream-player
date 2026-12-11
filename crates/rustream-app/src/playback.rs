@@ -15,7 +15,8 @@ use std::time::{Duration, Instant};
 use rustream_env::model::actions;
 use rustream_env::stremio_core::models::common::Loadable;
 use rustream_env::stremio_core::models::player::Selected;
-use rustream_env::stremio_core::runtime::msg::ActionPlayer;
+use rustream_env::stremio_core::runtime::msg::{Action, ActionCtx, ActionPlayer};
+use rustream_env::stremio_core::runtime::RuntimeAction;
 use rustream_env::stremio_core::types::addon::ResourcePath;
 use rustream_env::stremio_core::types::player::VideoParams;
 use rustream_env::stremio_core::types::resource::{Stream, StreamSource as CoreSource};
@@ -124,6 +125,8 @@ struct Session {
     failed: bool,
     /// Enlace magnet, si es un torrent de un addon.
     magnet: Option<String>,
+    /// Si ya se marcó como visto al pasar el porcentaje de Ajustes.
+    marked_watched: bool,
 }
 
 impl Session {
@@ -158,6 +161,7 @@ impl Session {
             opened: false,
             failed: false,
             magnet: None,
+            marked_watched: false,
         }
     }
 }
@@ -593,6 +597,65 @@ fn resume_position(context: &PlayContext) -> Option<f64> {
     .flatten()
 }
 
+/// La acción que marca como visto el video que se está reproduciendo, si no lo está ya. Un
+/// episodio se marca en el modelo Player (así "Seguir viendo" pasa al siguiente); una película,
+/// en la biblioteca.
+fn watched_action(
+    context: &PlayContext,
+) -> Option<RuntimeAction<rustream_env::DesktopEnv, rustream_env::model::DesktopModel>> {
+    with_model(|model| {
+        let player = &model.player;
+        if context.kind == "series" {
+            if player
+                .watched
+                .as_ref()
+                .is_some_and(|w| w.get_video(&context.video_id))
+            {
+                return None;
+            }
+            let video = player
+                .meta_item
+                .as_ref()
+                .and_then(|m| match &m.content {
+                    Some(Loadable::Ready(meta)) => Some(meta),
+                    _ => None,
+                })?
+                .videos
+                .iter()
+                .find(|v| v.id == context.video_id)?
+                .clone();
+            return Some(actions::player(ActionPlayer::MarkVideoAsWatched(
+                video, true,
+            )));
+        }
+        let item = model.ctx.library.items.get(&context.meta_id);
+        if item.is_some_and(|i| i.state.times_watched > 0) {
+            return None;
+        }
+        let action = match item {
+            Some(_) => ActionCtx::LibraryItemMarkAsWatched {
+                id: context.meta_id.clone(),
+                is_watched: true,
+            },
+            None => {
+                let meta = player.meta_item.as_ref().and_then(|m| match &m.content {
+                    Some(Loadable::Ready(meta)) => Some(meta),
+                    _ => None,
+                })?;
+                ActionCtx::MetaItemMarkAsWatched {
+                    meta_item: meta.preview.clone(),
+                    is_watched: true,
+                }
+            }
+        };
+        Some(RuntimeAction {
+            field: None,
+            action: Action::Ctx(action),
+        })
+    })
+    .flatten()
+}
+
 fn with_model<R>(f: impl FnOnce(&rustream_env::model::DesktopModel) -> R) -> Option<R> {
     let runtime = bridge::with(|b| b.runtime().clone())?;
     let model = runtime.model().ok()?;
@@ -874,6 +937,20 @@ impl Playback {
                     duration: (status.duration * 1000.0) as u64,
                     device: DEVICE.into(),
                 }));
+            }
+            // Visto al pasar el porcentaje de Ajustes (por los créditos), aunque se haya adelantado.
+            let percent = self.settings.borrow().watched_percent as f64;
+            if let Some(session) = self
+                .session
+                .as_mut()
+                .filter(|s| s.core && !s.marked_watched)
+            {
+                if status.duration > 0.0 && status.position / status.duration * 100.0 >= percent {
+                    session.marked_watched = true;
+                    if let Some(action) = watched_action(&session.context) {
+                        bridge::dispatch(action);
+                    }
+                }
             }
             self.refresh_tracks(&app);
             if core {

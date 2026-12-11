@@ -172,7 +172,7 @@ component MenuItem inherits Rectangle {
             if root.selected: Icon {
                 d: Icons.check;
                 size: 14px;
-                tint: Theme.accent;
+                tint: white;
                 y: (parent.height - self.height) / 2;
             }
         }
@@ -181,7 +181,8 @@ component MenuItem inherits Rectangle {
             spacing: 1px;
             Text {
                 text: root.label;
-                color: root.selected ? Theme.accent : white;
+                color: white;
+                font-weight: root.selected ? 600 : 400;
                 font-size: 13px;
                 overflow: elide;
             }
@@ -313,7 +314,7 @@ component Switch inherits Rectangle {
     width: 42px;
     height: 24px;
     border-radius: 12px;
-    background: root.on ? Theme.accent-fill : #ffffff2a;
+    background: root.on ? Theme.toggle-on : #ffffff2a;
     Rectangle {
         x: root.on ? parent.width - self.width - 3px : 3px;
         y: 3px;

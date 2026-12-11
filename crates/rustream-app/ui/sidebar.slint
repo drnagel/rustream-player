@@ -16,10 +16,15 @@ export component Sidebar inherits Rectangle {
             spacing: 10px;
             padding-bottom: 22px;
             padding-left: 6px;
+            // Sin el margen transparente que llevan los íconos de macOS (23 px de 256).
             Image {
-                width: 38px;
-                height: 38px;
+                width: 36px;
+                height: 36px;
                 source: @image-url("../../../packaging/icons/icon-256.png");
+                source-clip-x: 23;
+                source-clip-y: 23;
+                source-clip-width: 210;
+                source-clip-height: 210;
             }
             VerticalLayout {
                 alignment: center;

@@ -56,6 +56,16 @@ export component PosterArt inherits Rectangle {
         source: root.item.poster;
         image-fit: cover;
     }
+    // Ya vista
+    if root.item.watched: Rectangle {
+        x: parent.width - self.width - 8px;
+        y: 8px;
+        width: 28px;
+        height: 28px;
+        border-radius: 14px;
+        background: #000000b8;
+        Icon { d: Icons.eye; size: 15px; tint: white; }
+    }
     // Progreso (en "Seguir viendo")
     if root.item.progress > 0: Rectangle {
         y: parent.height - 5px;
@@ -70,7 +80,7 @@ export component PosterArt inherits Rectangle {
     Rectangle {
         border-radius: 10px;
         border-width: ta.has-hover || root.highlight ? 2px : 0px;
-        border-color: Theme.accent;
+        border-color: Theme.focus;
         background: ta.has-hover || root.highlight ? #ffffff12 : transparent;
         animate background { duration: 120ms; }
     }
@@ -232,26 +242,116 @@ export component PosterCard inherits Rectangle {
     }
 }
 
-/// Una fila con título y pósters que se desplazan en horizontal.
+/// Flecha redonda a un costado de una fila, para pasar de página.
+component RowArrow inherits Rectangle {
+    in property <string> icon;
+    callback clicked;
+    width: 46px;
+    height: 46px;
+    border-radius: 23px;
+    background: ta.has-hover ? #2a2e3a : #1a1d25e6;
+    border-width: 1px;
+    border-color: #ffffff26;
+    drop-shadow-blur: 14px;
+    drop-shadow-color: #000000a0;
+    Icon { d: root.icon; size: 22px; tint: Theme.text; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// Una fila con título y pósters que se desplazan en horizontal. Al pasar el mouse
+/// aparecen flechas a los costados que avanzan o vuelven una página de pósters.
 export component CatalogRowView inherits VerticalLayout {
     in property <CatalogRow> data;
     callback open(Title);
     callback resume(Title);
     callback dismiss(Title);
+    callback see-all();
+    // Ancho de un póster más el espacio entre pósters.
+    property <length> step: 154px + 34px;
+    property <length> max-x: max(0px, fl.content-width - fl.width);
+    // Desplazamiento animado de las flechas (con un Timer: animar content-x haría lento
+    // también el desplazamiento con el trackpad).
+    property <length> from-x;
+    property <length> to-x;
+    property <duration> started;
+    property <bool> sliding;
+    function slide(pages: int) {
+        // Una página = los pósters que entran enteros (al menos uno).
+        let per-page = max(1, floor(fl.width / root.step));
+        let target = round(-fl.content-x / root.step + pages * per-page) * root.step;
+        root.from-x = fl.content-x;
+        root.to-x = -clamp(target, 0px, root.max-x);
+        root.started = animation-tick();
+        root.sliding = true;
+    }
     spacing: 12px;
-    SectionTitle { text: root.data.title; }
-    Flickable {
-        height: 231px + 56px;
-        HorizontalLayout {
-            spacing: 34px;
-            alignment: start;
-            for t in root.data.items: PosterCard {
-                item: t;
-                resumable: root.data.resumable;
-                clicked => { root.open(t); }
-                resume => { root.resume(t); }
-                dismiss => { root.dismiss(t); }
+    HorizontalLayout {
+        SectionTitle { text: root.data.title; vertical-alignment: center; }
+        if root.data.see-all: Rectangle {
+            width: see-all-row.preferred-width;
+            see-all-row := HorizontalLayout {
+                spacing: 4px;
+                Text {
+                    text: @tr("See all");
+                    color: see-all-ta.has-hover ? Theme.text : Theme.muted;
+                    font-size: 14px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                Icon {
+                    d: Icons.chevron-right;
+                    size: 16px;
+                    tint: see-all-ta.has-hover ? Theme.text : Theme.muted;
+                }
             }
+            see-all-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.see-all(); }
+            }
+        }
+    }
+    Timer {
+        interval: 16ms;
+        running: root.sliding;
+        triggered => {
+            let t = min(1, (animation-tick() - root.started) / 320ms);
+            // ease-out cúbico
+            let e = 1 - (1 - t) * (1 - t) * (1 - t);
+            fl.content-x = root.from-x + (root.to-x - root.from-x) * e;
+            if (t >= 1) {
+                root.sliding = false;
+            }
+        }
+    }
+    hover := TouchArea {
+        height: 231px + 56px;
+        fl := Flickable {
+            HorizontalLayout {
+                spacing: 34px;
+                alignment: start;
+                for t in root.data.items: PosterCard {
+                    item: t;
+                    resumable: root.data.resumable;
+                    clicked => { root.open(t); }
+                    resume => { root.resume(t); }
+                    dismiss => { root.dismiss(t); }
+                }
+            }
+        }
+        if hover.has-hover && fl.content-x < -1px: RowArrow {
+            x: 8px;
+            y: (231px - self.height) / 2;
+            icon: Icons.chevron-left;
+            clicked => { root.slide(-1); }
+        }
+        if hover.has-hover && -fl.content-x < root.max-x - 1px: RowArrow {
+            x: parent.width - self.width - 8px;
+            y: (231px - self.height) / 2;
+            icon: Icons.chevron-right;
+            clicked => { root.slide(1); }
         }
     }
 }
@@ -471,9 +571,10 @@ export component EpisodeRow inherits Rectangle {
     in property <Episode> episode;
     in property <bool> active;
     callback clicked;
+    callback toggle-watched();
     height: 96px;
     border-radius: 10px;
-    background: root.active ? Theme.accent-soft : ta.has-hover ? #ffffff0d : transparent;
+    background: root.active ? Theme.selected : ta.has-hover ? #ffffff0d : transparent;
     animate background { duration: 100ms; }
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -505,6 +606,8 @@ export component EpisodeRow inherits Rectangle {
                 background: #00000070;
                 Icon { d: Icons.play; size: 22px; tint: white; }
             }
+            // Visto: la miniatura más apagada.
+            if root.episode.watched && !ta.has-hover: Rectangle { background: #0000008c; }
         }
         VerticalLayout {
             alignment: center;
@@ -514,7 +617,7 @@ export component EpisodeRow inherits Rectangle {
                 spacing: 10px;
                 Text {
                     text: root.episode.number + ".  " + root.episode.name;
-                    color: root.active ? Theme.accent : Theme.text;
+                    color: root.episode.watched ? #9aa1b0 : Theme.text;
                     font-size: 16px;
                     font-weight: 600;
                     overflow: elide;
@@ -534,6 +637,28 @@ export component EpisodeRow inherits Rectangle {
                 wrap: word-wrap;
                 overflow: elide;
                 height: min(self.preferred-height, 36px);
+            }
+        }
+        // Visto / no visto
+        Rectangle {
+            width: 40px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: eye-ta.has-hover ? #ffffff2e : root.episode.watched ? #ffffff1f : transparent;
+                    Icon {
+                        d: Icons.eye;
+                        size: 18px;
+                        tint: root.episode.watched || eye-ta.has-hover ? Theme.text : #5b6273;
+                    }
+                    eye-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggle-watched(); }
+                    }
+                }
             }
         }
     }

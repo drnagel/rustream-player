@@ -11,6 +11,7 @@ Rustream Player is distributed under the MIT License (see `LICENSE`). It include
 - **rustls** (https://github.com/rustls/rustls): MIT, Apache-2.0 or ISC License. TLS connection to Chromecast devices.
 - **rfd** (https://github.com/PolyMeilex/rfd): MIT License. Native folder and save dialogs.
 - **arboard** (https://github.com/1Password/arboard): MIT or Apache-2.0 License. Copies stream links to the clipboard.
+- **Plus Jakarta Sans** (https://github.com/tokotype/PlusJakartaSans): SIL Open Font License 1.1. Copyright 2020 The Plus Jakarta Sans Project Authors. The interface font, embedded in the app; license text in `crates/rustream-app/ui/fonts/OFL.txt` and at https://openfontlicense.org
 - The other Rust libraries Rustream uses are under MIT, Apache-2.0 or similar licenses; the full list is in the repository's `Cargo.lock`.
 
 Rustream is not affiliated with or endorsed by Stremio. "Stremio" is a trademark of its respective owners. Rustream does not host or provide any content.

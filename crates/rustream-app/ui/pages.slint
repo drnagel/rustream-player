@@ -88,6 +88,7 @@ export component HomePage inherits ScrollPage {
     callback open(Title);
     callback resume(Title);
     callback dismiss(Title);
+    callback see-all(int);
     VerticalLayout {
         padding: 28px;
         padding-top: 8px;
@@ -98,11 +99,12 @@ export component HomePage inherits ScrollPage {
             open => { root.open(root.hero); }
         }
         if root.status != "": StatusText { text: root.status; }
-        for row in root.rows: CatalogRowView {
+        for row[i] in root.rows: CatalogRowView {
             data: row;
             open(t) => { root.open(t); }
             resume(t) => { root.resume(t); }
             dismiss(t) => { root.dismiss(t); }
+            see-all => { root.see-all(i); }
         }
     }
 }
@@ -300,6 +302,12 @@ export component DetailPage inherits ScrollPage {
     in property <bool> can-play;
     in property <bool> in-library;
     callback toggle-library();
+    // Visto: la película abierta, o todos los episodios de la temporada elegida.
+    in property <bool> watched;
+    in property <bool> season-watched;
+    callback toggle-watched();
+    callback toggle-episode-watched(Episode);
+    callback toggle-season-watched();
     callback back();
     callback play(StreamSource);
     callback play-first();
@@ -410,6 +418,12 @@ export component DetailPage inherits ScrollPage {
                             primary: false;
                             clicked => { root.toggle-library(); }
                         }
+                        if !root.is-series: PillButton {
+                            label: root.watched ? @tr("Watched") : @tr("Mark as watched");
+                            icon: Icons.eye;
+                            primary: false;
+                            clicked => { root.toggle-watched(); }
+                        }
                     }
                 }
             }
@@ -418,7 +432,36 @@ export component DetailPage inherits ScrollPage {
 
         if root.is-series && root.seasons.length > 0 && !root.show-sources: VerticalLayout {
             spacing: 12px;
-            SectionTitle { text: @tr("Episodes"); }
+            HorizontalLayout {
+                SectionTitle { text: @tr("Episodes"); vertical-alignment: center; }
+                Rectangle {
+                    width: season-row.preferred-width + 24px;
+                    height: 32px;
+                    border-radius: 16px;
+                    background: season-ta.has-hover ? #ffffff1c : transparent;
+                    season-row := HorizontalLayout {
+                        x: 12px;
+                        spacing: 6px;
+                        Icon {
+                            d: Icons.eye;
+                            size: 16px;
+                            tint: season-ta.has-hover ? Theme.text : Theme.muted;
+                            y: (parent.height - self.height) / 2;
+                        }
+                        Text {
+                            text: root.season-watched ? @tr("Mark season as unwatched") : @tr("Mark season as watched");
+                            color: season-ta.has-hover ? Theme.text : Theme.muted;
+                            font-size: 13px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                    season-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggle-season-watched(); }
+                    }
+                }
+            }
             Flickable {
                 height: 32px;
                 HorizontalLayout {
@@ -440,6 +483,7 @@ export component DetailPage inherits ScrollPage {
                         root.select-episode(ep);
                         root.show-sources = true;
                     }
+                    toggle-watched => { root.toggle-episode-watched(ep); }
                 }
             }
         }

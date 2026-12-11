@@ -1094,3 +1094,24 @@ msgstr "sáb"
 
 msgid "Sun"
 msgstr "dom"
+
+msgid "See all"
+msgstr "Ver todo"
+
+msgid "Mark as watched at"
+msgstr "Marcar como visto al llegar al"
+
+msgid "A movie or episode counts as watched once playback reaches this point, so the credits don't have to play to the end. It's also marked after watching 70% of it."
+msgstr "Una película o episodio se da por visto al llegar a este punto, así no hace falta ver los créditos hasta el final. También se marca después de mirar el 70 %."
+
+msgid "Watched"
+msgstr "Vista"
+
+msgid "Mark as watched"
+msgstr "Marcar como vista"
+
+msgid "Mark season as watched"
+msgstr "Marcar temporada como vista"
+
+msgid "Mark season as unwatched"
+msgstr "Marcar temporada como no vista"

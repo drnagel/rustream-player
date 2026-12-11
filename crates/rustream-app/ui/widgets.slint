@@ -9,14 +9,14 @@ export component NavItem inherits Rectangle {
     callback clicked;
     height: 42px;
     border-radius: 10px;
-    background: active ? Theme.accent-soft : ta.has-hover ? #ffffff0d : transparent;
+    background: active ? Theme.selected : ta.has-hover ? #ffffff0d : transparent;
     animate background { duration: 120ms; }
     HorizontalLayout {
         padding-left: 14px;
         spacing: 12px;
         Icon {
             d: root.icon;
-            tint: root.active ? Theme.accent : Theme.muted;
+            tint: root.active ? Theme.text : Theme.muted;
             y: (parent.height - self.height) / 2;
         }
         Text {
@@ -110,13 +110,13 @@ export component Chip inherits Rectangle {
     height: 32px;
     width: txt.preferred-width + 28px;
     border-radius: 16px;
-    background: active ? Theme.accent-soft : ta.has-hover ? #ffffff26 : #ffffff14;
+    background: active ? Theme.selected : ta.has-hover ? #ffffff1c : #ffffff0d;
     border-width: active ? 1px : 0px;
-    border-color: Theme.accent;
+    border-color: Theme.selected-border;
     animate background { duration: 100ms; }
     txt := Text {
         text: root.label;
-        color: root.active ? Theme.accent : Theme.text;
+        color: root.active ? Theme.text : #c3c8d4;
         font-size: 13px;
         font-weight: root.active ? 600 : 400;
     }
@@ -189,14 +189,14 @@ component DropdownItem inherits Rectangle {
     callback clicked;
     height: 36px;
     border-radius: 8px;
-    background: ta.has-hover ? #ffffff14 : root.selected ? Theme.accent-soft : transparent;
+    background: ta.has-hover ? #ffffff14 : root.selected ? Theme.selected : transparent;
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 10px;
         spacing: 8px;
         Text {
             text: root.label;
-            color: root.selected ? Theme.accent : Theme.text;
+            color: Theme.text;
             font-size: 14px;
             font-weight: root.selected ? 600 : 400;
             vertical-alignment: center;
@@ -206,7 +206,7 @@ component DropdownItem inherits Rectangle {
         if root.selected: Icon {
             d: Icons.check;
             size: 14px;
-            tint: Theme.accent;
+            tint: Theme.text;
             y: (parent.height - self.height) / 2;
         }
     }
@@ -231,7 +231,7 @@ export component Dropdown inherits Rectangle {
     border-radius: 20px;
     background: ta.has-hover || root.open ? #ffffff1f : #ffffff12;
     border-width: root.open ? 1px : 0px;
-    border-color: Theme.accent;
+    border-color: Theme.focus;
     animate background { duration: 100ms; }
     property <bool> open: popup.is-open;
     HorizontalLayout {

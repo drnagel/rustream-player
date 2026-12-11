@@ -11,7 +11,7 @@ component Switch inherits Rectangle {
     height: 26px;
     border-radius: 13px;
     opacity: root.enabled ? 1 : 0.4;
-    background: root.checked ? Theme.accent : #ffffff26;
+    background: root.checked ? Theme.toggle-on : #ffffff26;
     animate background { duration: 120ms; }
     Rectangle {
         width: 20px;
@@ -114,6 +114,9 @@ export component SettingsPage inherits ScrollPage {
     in property <[string]> sub-background-options;
     in property <int> sub-background-index;
     callback select-sub-background(int);
+    in property <[string]> watched-percent-options;
+    in property <int> watched-percent-index;
+    callback select-watched-percent(int);
     callback set-stremio-links(bool);
     callback select-cache-size(int);
     callback select-idle-time(int);
@@ -233,6 +236,14 @@ export component SettingsPage inherits ScrollPage {
                     options: root.sub-background-options;
                     selected: root.sub-background-index;
                     select(i) => { root.select-sub-background(i); }
+                }
+                Divider { }
+                DropdownRow {
+                    title: @tr("Mark as watched at");
+                    description: @tr("A movie or episode counts as watched once playback reaches this point, so the credits don't have to play to the end. It's also marked after watching 70% of it.");
+                    options: root.watched-percent-options;
+                    selected: root.watched-percent-index;
+                    select(i) => { root.select-watched-percent(i); }
                 }
             }
         }

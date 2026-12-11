@@ -204,6 +204,13 @@ mod tests {
         for dir in ["src", "ui"] {
             for entry in std::fs::read_dir(root.join(dir)).unwrap() {
                 let path = entry.unwrap().path();
+                // Solo los archivos de código (no `ui/fonts/` ni otros recursos).
+                if !matches!(
+                    path.extension().and_then(|e| e.to_str()),
+                    Some("rs" | "slint")
+                ) {
+                    continue;
+                }
                 let text = std::fs::read_to_string(&path).unwrap();
                 for marker in ["tr(\"", "trf(\""] {
                     for (start, _) in text.match_indices(marker) {

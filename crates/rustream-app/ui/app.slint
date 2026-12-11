@@ -9,6 +9,13 @@ import { Sidebar } from "sidebar.slint";
 import { HomePage, SearchPage, DetailPage, LibraryPage, DiscoverPage } from "pages.slint";
 import { PlayerState, PlayerPage } from "player.slint";
 import { CalendarPage } from "calendar.slint";
+// Fuente de la interfaz: Plus Jakarta Sans (SIL OFL 1.1, ver fonts/OFL.txt), un archivo por
+// grosor. Va incluida en el binario, así se ve igual en macOS, Windows y Linux.
+import "fonts/PlusJakartaSans-Regular.ttf";
+import "fonts/PlusJakartaSans-Medium.ttf";
+import "fonts/PlusJakartaSans-SemiBold.ttf";
+import "fonts/PlusJakartaSans-Bold.ttf";
+import "fonts/PlusJakartaSans-ExtraBold.ttf";
 
 export { Title, CatalogRow, StreamSource, StreamGroup, Episode, AddonInfo, TrackItem, SubLanguage, SubOption, CalendarDay, CalendarEpisode, PlayerState }
 
@@ -20,7 +27,7 @@ component SearchBox inherits Rectangle {
     border-radius: 20px;
     background: Theme.card;
     border-width: input.has-focus ? 1px : 0px;
-    border-color: Theme.accent;
+    border-color: Theme.focus;
     HorizontalLayout {
         padding-left: 16px;
         padding-right: 16px;
@@ -53,6 +60,7 @@ component SearchBox inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: "Rustream Player";
+    default-font-family: "Plus Jakarta Sans";
     preferred-width: 1280px;
     preferred-height: 820px;
     // Con zoom, el mínimo queda igual en la pantalla (si no, la ventana crecería al hacer zoom).
@@ -100,6 +108,11 @@ export component AppWindow inherits Window {
     in property <bool> can-play;
     in property <bool> in-library;
     callback toggle-library();
+    in property <bool> watched;
+    in property <bool> season-watched;
+    callback toggle-watched();
+    callback toggle-episode-watched(Episode);
+    callback toggle-season-watched();
 
     // Descubrir
     in property <[string]> discover-types;
@@ -113,6 +126,8 @@ export component AppWindow inherits Window {
     in property <bool> discover-can-load-more;
     in property <bool> discover-loading-more;
     callback open-discover();
+    // "Ver todo" de una fila de Inicio: abre Descubrir en ese catálogo.
+    callback see-all(int);
     callback select-discover-type(int);
     callback select-discover-catalog(int);
     callback select-discover-genre(int);
@@ -192,6 +207,9 @@ export component AppWindow inherits Window {
     in property <[string]> sub-background-options;
     in property <int> sub-background-index;
     callback select-sub-background(int);
+    in property <[string]> watched-percent-options;
+    in property <int> watched-percent-index;
+    callback select-watched-percent(int);
     callback choose-cache-dir();
     callback reset-cache-dir();
     callback clear-cache();
@@ -259,7 +277,7 @@ export component AppWindow inherits Window {
                         border-radius: 20px;
                         background: Theme.accent-soft;
                         border-width: 1px;
-                        border-color: #3ad8c060;
+                        border-color: Theme.selected-border;
                         banner-row := HorizontalLayout {
                             padding-left: 16px;
                             padding-right: 6px;
@@ -307,13 +325,6 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
-                    Rectangle {
-                        width: 40px;
-                        height: 40px;
-                        border-radius: 20px;
-                        background: @linear-gradient(135deg, #4263eb 0%, #ae3ec9 100%);
-                        Icon { d: Icons.user; size: 18px; }
-                    }
                 }
                 Rectangle {
                     vertical-stretch: 1;
@@ -329,6 +340,11 @@ export component AppWindow inherits Window {
                         }
                         resume(t) => { root.resume-title(t); }
                         dismiss(t) => { root.dismiss-title(t); }
+                        see-all(i) => {
+                            root.see-all(i);
+                            root.nav = 1;
+                            root.page = 7;
+                        }
                     }
                     if root.page == 3: SearchPage {
                         query: root.search-query;
@@ -428,6 +444,9 @@ export component AppWindow inherits Window {
                         sub-background-options: root.sub-background-options;
                         sub-background-index: root.sub-background-index;
                         select-sub-background(i) => { root.select-sub-background(i); }
+                        watched-percent-options: root.watched-percent-options;
+                        watched-percent-index: root.watched-percent-index;
+                        select-watched-percent(i) => { root.select-watched-percent(i); }
                         choose-cache-dir => { root.choose-cache-dir(); }
                         reset-cache-dir => { root.reset-cache-dir(); }
                         clear-cache => { root.clear-cache(); }
@@ -468,6 +487,11 @@ export component AppWindow inherits Window {
                         can-play: root.can-play;
                         in-library: root.in-library;
                         toggle-library => { root.toggle-library(); }
+                        watched: root.watched;
+                        season-watched: root.season-watched;
+                        toggle-watched => { root.toggle-watched(); }
+                        toggle-episode-watched(ep) => { root.toggle-episode-watched(ep); }
+                        toggle-season-watched => { root.toggle-season-watched(); }
                         back => { root.page = root.return-page; }
                         play(s) => { root.play-stream(s); }
                         play-first => { root.play-first(); }

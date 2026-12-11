@@ -15,7 +15,7 @@ use futures::StreamExt;
 use rustream_env::model::{actions, CoreEvent, CoreRuntime, DesktopModel, DesktopModelField};
 use rustream_env::stremio_core::models::catalogs_with_extra::CatalogsWithExtra;
 use rustream_env::stremio_core::models::common::{Loadable, ResourceLoadable};
-use rustream_env::stremio_core::runtime::msg::{Action, ActionCtx};
+use rustream_env::stremio_core::runtime::msg::{Action, ActionCtx, ActionMetaDetails};
 use rustream_env::stremio_core::runtime::RuntimeAction;
 use rustream_env::stremio_core::types::addon::{Descriptor, ResourcePath, ResourceRequest};
 use rustream_env::stremio_core::types::library::LibraryItem;
@@ -66,6 +66,10 @@ pub(crate) struct Bridge {
 
     rows: Rc<VecModel<CatalogRow>>,
     row_keys: Vec<String>,
+    // Catálogo de cada fila de Inicio, para "Ver todo" (ninguno en "Seguir viendo").
+    row_requests: Vec<Option<ResourceRequest>>,
+    // Películas ya vistas (para el ojo de los pósters), según la biblioteca local.
+    watched_movies: HashSet<String>,
     hero_key: String,
     search_rows: Rc<VecModel<CatalogRow>>,
     search_keys: Vec<String>,
@@ -116,6 +120,8 @@ pub fn start(app: &AppWindow, runtime: CoreRuntime, rx: Receiver<CoreEvent>, cac
             refresh_scheduled: false,
             rows,
             row_keys: vec![],
+            row_requests: vec![],
+            watched_movies: HashSet::new(),
             hero_key: String::new(),
             search_rows,
             search_keys: vec![],
@@ -148,6 +154,37 @@ pub fn start(app: &AppWindow, runtime: CoreRuntime, rx: Receiver<CoreEvent>, cac
     });
     app.on_select_episode(select_episode);
     app.on_toggle_library(toggle_library);
+    app.on_toggle_watched(|| {
+        let watched = with(|b| b.app().is_some_and(|app| app.get_watched())).unwrap_or(false);
+        dispatch(meta_details_action(ActionMetaDetails::MarkAsWatched(
+            !watched,
+        )));
+    });
+    app.on_toggle_episode_watched(|episode| {
+        let video = with(|b| {
+            let model = b.runtime.model().ok()?;
+            open_meta_video(&model, &episode.id)
+        })
+        .flatten();
+        if let Some(video) = video {
+            dispatch(meta_details_action(ActionMetaDetails::MarkVideoAsWatched(
+                video,
+                !episode.watched,
+            )));
+        }
+    });
+    app.on_toggle_season_watched(|| {
+        let season = with(|b| {
+            let watched = b.app().is_some_and(|app| app.get_season_watched());
+            Some((b.seasons.get(b.selected_season).copied()?, watched))
+        })
+        .flatten();
+        if let Some((season, watched)) = season {
+            dispatch(meta_details_action(ActionMetaDetails::MarkSeasonAsWatched(
+                season, !watched,
+            )));
+        }
+    });
     app.on_resume_title(resume_title);
     app.on_dismiss_title(dismiss_title);
     app.on_open_discover(|| {
@@ -172,6 +209,18 @@ pub fn start(app: &AppWindow, runtime: CoreRuntime, rx: Receiver<CoreEvent>, cac
     app.on_select_discover_type(select(|b| &b.discover_types));
     app.on_select_discover_catalog(select(|b| &b.discover_catalogs));
     app.on_select_discover_genre(select(|b| &b.discover_genres));
+    app.on_see_all(|index| {
+        let request = with(|b| {
+            b.row_requests
+                .get(usize::try_from(index).ok()?)
+                .cloned()
+                .flatten()
+        })
+        .flatten();
+        if let Some(request) = request {
+            dispatch(actions::load_discover(Some(request)));
+        }
+    });
     app.on_discover_load_more(|| dispatch(actions::discover_next_page()));
     app.on_select_library_filter(|filter| {
         with(|b| {
@@ -449,6 +498,29 @@ fn select_episode(episode: Episode) {
     }
 }
 
+fn meta_details_action(action: ActionMetaDetails) -> RuntimeAction<DesktopEnv, DesktopModel> {
+    RuntimeAction {
+        field: Some(DesktopModelField::MetaDetails),
+        action: Action::MetaDetails(action),
+    }
+}
+
+/// Un video (episodio) de la ficha abierta.
+fn open_meta_video(model: &DesktopModel, video_id: &str) -> Option<Video> {
+    model
+        .meta_details
+        .meta_items
+        .iter()
+        .find_map(|m| match &m.content {
+            Some(Loadable::Ready(meta)) => Some(meta),
+            _ => None,
+        })?
+        .videos
+        .iter()
+        .find(|v| v.id == video_id)
+        .cloned()
+}
+
 /// Agrega el título abierto a la biblioteca o lo quita.
 fn toggle_library() {
     let action = with(|b| {
@@ -508,15 +580,31 @@ impl Bridge {
         let runtime = self.runtime.clone();
         let Ok(model) = runtime.model() else { return };
         let addons = &model.ctx.profile.addons;
+        self.watched_movies = model
+            .ctx
+            .library
+            .items
+            .values()
+            .filter(|i| i.r#type == "movie" && i.watched())
+            .map(|i| i.id.clone())
+            .collect();
 
         // Inicio: "Seguir viendo" (de la biblioteca local) y después los catálogos.
-        let mut rows = self.catalog_rows(&model.board, addons, false);
-        if let Some((_, first)) = rows.first() {
+        let board = self.catalog_rows(&model.board, addons, false);
+        if let Some((_, first, _)) = board.first() {
             self.update_hero(&app, first);
         }
+        let mut requests: Vec<Option<ResourceRequest>> = vec![];
+        let mut rows = vec![];
         if let Some(row) = self.continue_watching_row(&model) {
-            rows.insert(0, row);
+            rows.push(row);
+            requests.push(None);
         }
+        for (key, row, request) in board {
+            rows.push((key, row));
+            requests.push(Some(request));
+        }
+        self.row_requests = requests;
         app.set_home_status(
             match catalogs_state(&model.board) {
                 _ if !rows.is_empty() => "",
@@ -530,7 +618,11 @@ impl Bridge {
 
         // Búsqueda
         if model.search.selected.is_some() {
-            let rows = self.catalog_rows(&model.search, addons, true);
+            let rows: Vec<_> = self
+                .catalog_rows(&model.search, addons, true)
+                .into_iter()
+                .map(|(key, row, _)| (key, row))
+                .collect();
             app.set_search_status(
                 match catalogs_state(&model.search) {
                     _ if !rows.is_empty() => "",
@@ -560,6 +652,14 @@ impl Bridge {
         // Detalle
         if let Some((_, id)) = &self.open {
             app.set_in_library(in_library(&model, id));
+            app.set_watched(
+                model
+                    .ctx
+                    .library
+                    .items
+                    .get(id)
+                    .is_some_and(|item| item.watched()),
+            );
         }
         self.refresh_detail(&app, &model, addons);
     }
@@ -652,9 +752,10 @@ impl Bridge {
 
         let key = format!(
             "{type_labels:?}{selected_type:?}{catalog_labels:?}{selected_catalog:?}\
-             {genre_labels:?}{selected_genre:?}|{}|{}",
+             {genre_labels:?}{selected_genre:?}|{}|{}|{}",
             titles.len(),
-            titles.iter().filter(|t| t.has_poster).count()
+            titles.iter().filter(|t| t.has_poster).count(),
+            titles.iter().filter(|t| t.watched).count()
         );
         if key == self.discover_key {
             return;
@@ -703,7 +804,13 @@ impl Bridge {
             self.library_filter,
             titles
                 .iter()
-                .map(|t| format!("{}{}{}", t.id, t.has_poster, (t.progress * 100.0) as u32))
+                .map(|t| format!(
+                    "{}{}{}{}",
+                    t.id,
+                    t.has_poster,
+                    t.watched,
+                    (t.progress * 100.0) as u32
+                ))
                 .collect::<String>()
         );
         if key == self.library_key {
@@ -741,6 +848,7 @@ impl Bridge {
             c1,
             c2,
             progress,
+            watched: library_item.r#type == "movie" && library_item.watched(),
             has_poster: poster.is_some(),
             poster: poster.unwrap_or_default(),
             poster_url: library_item
@@ -759,7 +867,7 @@ impl Bridge {
         catalogs: &CatalogsWithExtra,
         addons: &[Descriptor],
         search: bool,
-    ) -> Vec<(String, CatalogRow)> {
+    ) -> Vec<(String, CatalogRow, ResourceRequest)> {
         let mut rows = vec![];
         for catalog in &catalogs.catalogs {
             let Some(page) = catalog.first() else {
@@ -776,18 +884,24 @@ impl Bridge {
             let title = catalog_title(addon, &page.request.path.id, kind, search);
             let titles: Vec<Title> = items.iter().map(|i| self.title(i)).collect();
             let with_poster = titles.iter().filter(|t| t.has_poster).count();
+            let watched = titles.iter().filter(|t| t.watched).count();
             let key = format!(
-                "{title}|{}|{}|{with_poster}",
+                "{title}|{}|{}|{with_poster}|{watched}",
                 titles.len(),
                 titles.first().map(|t| t.id.as_str()).unwrap_or_default()
             );
+            // "Ver todo" abre Descubrir en este catálogo, sin `skip` ni otros extras.
+            let mut request = page.request.clone();
+            request.path.extra.clear();
             rows.push((
                 key,
                 CatalogRow {
                     title: title.into(),
                     items: ModelRc::new(VecModel::from(titles)),
                     resumable: false,
+                    see_all: !search,
                 },
+                request,
             ));
         }
         rows
@@ -894,11 +1008,13 @@ impl Bridge {
             app.set_seasons(ModelRc::new(VecModel::from(labels)));
         }
         if let Some(season) = self.seasons.get(self.selected_season).copied() {
+            let watched = details.watched.as_ref();
             let episodes: Vec<Episode> = videos
                 .iter()
                 .filter(|v| v.series_info.as_ref().map(|s| s.season) == Some(season))
                 .map(|video| {
                     let mut episode = episode(video);
+                    episode.watched = watched.is_some_and(|w| w.get_video(&video.id));
                     if let Some(image) = self.image_opt(video.thumbnail.as_ref(), Kind::Thumbnail) {
                         episode.thumbnail = image;
                         episode.has_thumbnail = true;
@@ -908,7 +1024,9 @@ impl Bridge {
                 .collect();
             // Las miniaturas llegan de a poco: la clave cuenta las que ya están.
             let thumbnails = episodes.iter().filter(|e| e.has_thumbnail).count();
-            let key = format!("{id}|{season}|{}|{thumbnails}", episodes.len());
+            let seen = episodes.iter().filter(|e| e.watched).count();
+            app.set_season_watched(!episodes.is_empty() && seen == episodes.len());
+            let key = format!("{id}|{season}|{}|{thumbnails}|{seen}", episodes.len());
             if key != self.episodes_key {
                 self.episodes_key = key;
                 app.set_selected_season(self.selected_season as i32);
@@ -1102,6 +1220,7 @@ impl Bridge {
                 title: tr("Continue watching").into(),
                 items: ModelRc::new(VecModel::from(titles)),
                 resumable: true,
+                see_all: false,
             },
         ))
     }
@@ -1153,6 +1272,7 @@ impl Bridge {
             has_background: background.is_some(),
             background: background.unwrap_or_default(),
             background_url: background_url.into(),
+            watched: item.r#type == "movie" && self.watched_movies.contains(&item.id),
         }
     }
 

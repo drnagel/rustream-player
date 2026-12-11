@@ -65,7 +65,7 @@ component DayCell inherits Rectangle {
     // Episodios que entran; el resto se cuenta ("+2").
     property <int> shown: 2;
     border-radius: 10px;
-    background: root.data.today ? #3ad8c014 : Theme.card;
+    background: root.data.today ? Theme.selected : Theme.card;
     border-width: root.data.today ? 1px : 0px;
     border-color: Theme.accent;
     opacity: root.data.in-month ? 1 : 0.45;
@@ -167,52 +167,61 @@ export component CalendarPage inherits ScrollPage {
         padding-top: 8px;
         spacing: 18px;
         alignment: start;
-        HorizontalLayout {
-            spacing: 10px;
-            Text {
+        // El título va igual que en las otras pantallas (alto del texto, arriba); los
+        // botones, más altos, se centran sobre él sin agrandar la fila, así el título no salta.
+        Rectangle {
+            height: title.preferred-height;
+            title := Text {
+                x: 0px;
+                y: 0px;
                 text: @tr("Calendar");
                 color: Theme.text;
                 font-size: 26px;
                 font-weight: 800;
-                vertical-alignment: center;
             }
-            Rectangle { horizontal-stretch: 1; }
-            Rectangle {
-                width: 40px;
+            HorizontalLayout {
+                x: parent.width - self.width;
+                y: (parent.height - self.height) / 2;
+                width: self.preferred-width;
                 height: 40px;
-                border-radius: 20px;
-                background: prev-ta.has-hover ? #ffffff26 : #ffffff12;
-                Icon { d: Icons.chevron-left; size: 18px; tint: Theme.text; }
-                prev-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.step(-1); }
+                spacing: 10px;
+                Rectangle {
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: prev-ta.has-hover ? #ffffff26 : #ffffff12;
+                    Icon { d: Icons.chevron-left; size: 18px; tint: Theme.text; }
+                    prev-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.step(-1); }
+                    }
                 }
-            }
-            Text {
-                text: root.month;
-                color: Theme.text;
-                font-size: 17px;
-                font-weight: 700;
-                min-width: 170px;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-            Rectangle {
-                width: 40px;
-                height: 40px;
-                border-radius: 20px;
-                background: next-ta.has-hover ? #ffffff26 : #ffffff12;
-                Icon { d: Icons.chevron-right; size: 18px; tint: Theme.text; }
-                next-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.step(1); }
+                Text {
+                    text: root.month;
+                    color: Theme.text;
+                    font-size: 17px;
+                    font-weight: 700;
+                    min-width: 170px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
                 }
-            }
-            PillButton {
-                label: @tr("Today");
-                primary: false;
-                height: 40px;
-                clicked => { root.today(); }
+                Rectangle {
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: next-ta.has-hover ? #ffffff26 : #ffffff12;
+                    Icon { d: Icons.chevron-right; size: 18px; tint: Theme.text; }
+                    next-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.step(1); }
+                    }
+                }
+                PillButton {
+                    label: @tr("Today");
+                    primary: false;
+                    height: 40px;
+                    clicked => { root.today(); }
+                }
             }
         }
         Text {

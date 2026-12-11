@@ -20,6 +20,8 @@ export struct Title {
     background: image,
     has-background: bool,
     background-url: string,
+    // Película ya vista (los pósters muestran un ojo).
+    watched: bool,
 }
 
 /// Una fila de catálogo ("Películas populares", resultados de búsqueda, etc.).
@@ -28,6 +30,8 @@ export struct CatalogRow {
     items: [Title],
     // "Seguir viendo": las tarjetas tienen botones para reproducir y quitar.
     resumable: bool,
+    // Tiene "Ver todo" (abre el catálogo en Descubrir).
+    see-all: bool,
 }
 
 /// Una fuente para reproducir, devuelta por un addon.
@@ -66,6 +70,7 @@ export struct Episode {
     released: string,
     thumbnail: image,
     has-thumbnail: bool,
+    watched: bool,
 }
 
 /// Las fuentes de un addon, ya ordenadas por calidad.

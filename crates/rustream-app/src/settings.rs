@@ -51,6 +51,10 @@ pub const SUB_BACKGROUNDS: [(&str, &str); 4] = [
     ("solid", "Black box"),
 ];
 
+/// Porcentajes que se ofrecen para dar un video por visto.
+pub const WATCHED_PERCENTS: [u32; 4] = [80, 85, 90, 95];
+pub const DEFAULT_WATCHED_PERCENT: u32 = 90;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     /// Rustream abre los enlaces `stremio://` (botones "Install" de los sitios de addons).
@@ -85,6 +89,9 @@ pub struct Settings {
     /// Idioma de audio preferido (en inglés, clave de `LANGUAGES` en `playback.rs`). `None`: la
     /// pista que el archivo marca por defecto (normalmente el idioma original).
     pub audio_language: Option<String>,
+    /// Posición (en % de la duración) desde la que una película o episodio se da por visto, por
+    /// los créditos. Se suma a la regla de stremio-core (70 % del tiempo realmente mirado).
+    pub watched_percent: u32,
     path: PathBuf,
 }
 
@@ -145,6 +152,10 @@ impl Settings {
                 .as_str()
                 .filter(|v| !v.is_empty())
                 .map(str::to_string),
+            watched_percent: value["watchedPercent"]
+                .as_u64()
+                .filter(|v| WATCHED_PERCENTS.contains(&(*v as u32)))
+                .map_or(DEFAULT_WATCHED_PERCENT, |v| v as u32),
             path,
         }
     }
@@ -167,6 +178,7 @@ impl Settings {
             "language": self.language,
             "zoom": self.zoom,
             "audioLanguage": self.audio_language,
+            "watchedPercent": self.watched_percent,
         });
         let tmp = self.path.with_extension("tmp");
         std::fs::write(&tmp, serde_json::to_vec_pretty(&value)?)?;
