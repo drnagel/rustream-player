@@ -1,15 +1,16 @@
 // Rustream Player — ventana principal. Los datos los llena el código Rust desde stremio-core.
 
 import { Theme, Icons, Icon } from "theme.slint";
-import { Title, CatalogRow, StreamSource, StreamGroup, Episode, AddonInfo, TrackItem, SubLanguage, SubOption } from "types.slint";
+import { Title, CatalogRow, StreamSource, StreamGroup, Episode, AddonInfo, TrackItem, SubLanguage, SubOption, CalendarDay, CalendarEpisode } from "types.slint";
 import { AddonsPage } from "addons.slint";
 import { SettingsPage } from "settings.slint";
 import { AboutPage } from "about.slint";
 import { Sidebar } from "sidebar.slint";
 import { HomePage, SearchPage, DetailPage, LibraryPage, DiscoverPage } from "pages.slint";
 import { PlayerState, PlayerPage } from "player.slint";
+import { CalendarPage } from "calendar.slint";
 
-export { Title, CatalogRow, StreamSource, StreamGroup, Episode, AddonInfo, TrackItem, SubLanguage, SubOption, PlayerState }
+export { Title, CatalogRow, StreamSource, StreamGroup, Episode, AddonInfo, TrackItem, SubLanguage, SubOption, CalendarDay, CalendarEpisode, PlayerState }
 
 component SearchBox inherits Rectangle {
     in-out property <string> text <=> input.text;
@@ -54,13 +55,15 @@ export component AppWindow inherits Window {
     title: "Rustream Player";
     preferred-width: 1280px;
     preferred-height: 820px;
-    min-width: 960px;
-    min-height: 600px;
+    // Con zoom, el mínimo queda igual en la pantalla (si no, la ventana crecería al hacer zoom).
+    in property <float> zoom-factor: 1;
+    min-width: 960px / max(1, root.zoom-factor);
+    min-height: 600px / max(1, root.zoom-factor);
     background: Theme.bg;
 
     in-out property <int> nav: 0;
     // 0 = inicio, 1 = detalle, 2 = reproductor, 3 = búsqueda, 4 = addons, 5 = ajustes,
-    // 6 = biblioteca, 7 = descubrir
+    // 6 = biblioteca, 7 = descubrir, 8 = acerca de, 9 = calendario
     in-out property <int> page: 0;
     /// Avisa cada cambio de pantalla (para el historial de atrás / adelante).
     callback page-changed(int);
@@ -115,6 +118,17 @@ export component AppWindow inherits Window {
     callback select-discover-genre(int);
     callback discover-load-more();
 
+    // Calendario
+    in property <string> calendar-month;
+    in property <[string]> calendar-weekdays;
+    in property <[CalendarDay]> calendar-days;
+    in property <[CalendarEpisode]> calendar-upcoming;
+    in property <string> calendar-status;
+    callback open-calendar();
+    callback calendar-step(int);
+    callback calendar-today();
+    callback open-calendar-episode(CalendarEpisode);
+
     // Biblioteca
     in property <[Title]> library-items;
     in property <int> library-filter;
@@ -161,6 +175,23 @@ export component AppWindow inherits Window {
     in property <bool> clear-on-exit;
     in property <int> language;
     callback select-language(int);
+    in property <int> zoom: 1;
+    callback select-zoom(int);
+    in property <[string]> sub-language-options;
+    in property <int> sub-language-index;
+    callback select-sub-language(int);
+    in property <[string]> audio-language-options;
+    in property <int> audio-language-index;
+    callback select-audio-language(int);
+    in property <[string]> sub-size-options;
+    in property <int> sub-size-index;
+    callback select-sub-size(int);
+    in property <[string]> sub-color-options;
+    in property <int> sub-color-index;
+    callback select-sub-color(int);
+    in property <[string]> sub-background-options;
+    in property <int> sub-background-index;
+    callback select-sub-background(int);
     callback choose-cache-dir();
     callback reset-cache-dir();
     callback clear-cache();
@@ -199,6 +230,9 @@ export component AppWindow inherits Window {
                         root.page = 4;
                     } else if (i == 4) {
                         root.page = 5;
+                    } else if (i == 5) {
+                        root.page = 9;
+                        root.open-calendar();
                     }
                 }
             }
@@ -327,6 +361,16 @@ export component AppWindow inherits Window {
                             root.open-title(t);
                         }
                     }
+                    if root.page == 9: CalendarPage {
+                        month: root.calendar-month;
+                        weekdays: root.calendar-weekdays;
+                        days: root.calendar-days;
+                        upcoming: root.calendar-upcoming;
+                        status: root.calendar-status;
+                        step(n) => { root.calendar-step(n); }
+                        today => { root.calendar-today(); }
+                        open(ep) => { root.open-calendar-episode(ep); }
+                    }
                     if root.page == 6: LibraryPage {
                         items: root.library-items;
                         filter: root.library-filter;
@@ -367,6 +411,23 @@ export component AppWindow inherits Window {
                         clear-on-exit: root.clear-on-exit;
                         language: root.language;
                         select-language(i) => { root.select-language(i); }
+                        zoom: root.zoom;
+                        select-zoom(i) => { root.select-zoom(i); }
+                        sub-language-options: root.sub-language-options;
+                        sub-language-index: root.sub-language-index;
+                        select-sub-language(i) => { root.select-sub-language(i); }
+                        audio-language-options: root.audio-language-options;
+                        audio-language-index: root.audio-language-index;
+                        select-audio-language(i) => { root.select-audio-language(i); }
+                        sub-size-options: root.sub-size-options;
+                        sub-size-index: root.sub-size-index;
+                        select-sub-size(i) => { root.select-sub-size(i); }
+                        sub-color-options: root.sub-color-options;
+                        sub-color-index: root.sub-color-index;
+                        select-sub-color(i) => { root.select-sub-color(i); }
+                        sub-background-options: root.sub-background-options;
+                        sub-background-index: root.sub-background-index;
+                        select-sub-background(i) => { root.select-sub-background(i); }
                         choose-cache-dir => { root.choose-cache-dir(); }
                         reset-cache-dir => { root.reset-cache-dir(); }
                         clear-cache => { root.clear-cache(); }

@@ -1,7 +1,7 @@
 // Pantallas de inicio, búsqueda y detalle.
 
 import { Theme, Icons, Icon } from "theme.slint";
-import { PillButton, SectionTitle, Chip, ScrollPage } from "widgets.slint";
+import { PillButton, SectionTitle, Chip, ScrollPage, Dropdown } from "widgets.slint";
 import { Title, CatalogRow, StreamSource, StreamGroup, Episode } from "types.slint";
 import { PosterCard, PosterArt, CatalogRowView, StreamRow, StreamHeader, EpisodeRow } from "cards.slint";
 
@@ -131,17 +131,19 @@ export component SearchPage inherits ScrollPage {
     }
 }
 
-/// Pósters en una grilla que se acomoda al ancho.
+/// Pósters en una grilla que se acomoda al ancho: las columnas que entran y el espacio que
+/// sobra repartido entre ellas, así la grilla llega de borde a borde.
 component PosterGrid inherits VerticalLayout {
     in property <[Title]> items;
     // Ancho disponible: lo pasa la pantalla (no se puede usar el ancho del propio layout).
     in property <length> available-width;
     callback open(Title);
-    // Columnas que entran a lo ancho (póster de 154px más 34px de separación).
-    property <int> cols: max(1, floor((root.available-width + 34px) / 188px));
-    spacing: 20px;
+    // Columnas que entran a lo ancho (póster de 154px y al menos 24px de separación).
+    property <int> cols: max(1, floor((root.available-width + 24px) / 178px));
+    property <length> gap: root.cols > 1 ? min(60px, (root.available-width - root.cols * 154px) / (root.cols - 1)) : 0px;
+    spacing: 22px;
     for r in Math.ceil(root.items.length / root.cols): HorizontalLayout {
-        spacing: 34px;
+        spacing: root.gap;
         alignment: start;
         for c in root.cols: PosterCard {
             // En la última fila sobran lugares: quedan ocultos.
@@ -197,20 +199,31 @@ export component DiscoverPage inherits ScrollPage {
             font-size: 26px;
             font-weight: 800;
         }
-        if root.types.length > 0: ChipRow {
-            labels: root.types;
-            selected: root.selected-type;
-            select(i) => { root.select-type(i); }
-        }
-        if root.catalogs.length > 1: ChipRow {
-            labels: root.catalogs;
-            selected: root.selected-catalog;
-            select(i) => { root.select-catalog(i); }
-        }
-        if root.genres.length > 0: ChipRow {
-            labels: root.genres;
-            selected: root.selected-genre;
-            select(i) => { root.select-genre(i); }
+        // Filtros: tipo, catálogo y género, en desplegables.
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            if root.types.length > 0: Dropdown {
+                width: 190px;
+                caption: @tr("Type");
+                options: root.types;
+                selected: root.selected-type;
+                select(i) => { root.select-type(i); }
+            }
+            if root.catalogs.length > 0: Dropdown {
+                width: 260px;
+                caption: @tr("Catalog");
+                options: root.catalogs;
+                selected: root.selected-catalog;
+                select(i) => { root.select-catalog(i); }
+            }
+            if root.genres.length > 0: Dropdown {
+                width: 230px;
+                caption: @tr("Genre");
+                options: root.genres;
+                selected: root.selected-genre;
+                select(i) => { root.select-genre(i); }
+            }
         }
         if root.status != "": StatusText { text: root.status; }
         PosterGrid {

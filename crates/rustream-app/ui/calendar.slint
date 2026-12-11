@@ -1,0 +1,268 @@
+// Calendario: episodios de las series de la biblioteca por fecha de estreno.
+
+import { Theme, Icons, Icon } from "theme.slint";
+import { PillButton, SectionTitle, ScrollPage } from "widgets.slint";
+import { CalendarDay, CalendarEpisode } from "types.slint";
+
+/// Póster chico (o un rectángulo de color si no cargó).
+component MiniPoster inherits Rectangle {
+    in property <image> source;
+    in property <bool> has-image;
+    border-radius: 4px;
+    clip: true;
+    background: #ffffff14;
+    if root.has-image: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.source;
+        image-fit: cover;
+    }
+}
+
+/// Un episodio dentro de un día de la grilla.
+component DayEpisode inherits Rectangle {
+    in property <CalendarEpisode> episode;
+    callback clicked;
+    height: 34px;
+    border-radius: 6px;
+    background: ta.has-hover ? #ffffff1f : #ffffff0d;
+    HorizontalLayout {
+        padding: 3px;
+        padding-right: 6px;
+        spacing: 6px;
+        MiniPoster {
+            width: 19px;
+            source: root.episode.poster;
+            has-image: root.episode.has-poster;
+        }
+        VerticalLayout {
+            alignment: center;
+            Text {
+                text: root.episode.series-name;
+                color: Theme.text;
+                font-size: 11px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.episode.label;
+                color: Theme.accent;
+                font-size: 10px;
+                overflow: elide;
+            }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// Un día de la grilla del mes.
+component DayCell inherits Rectangle {
+    in property <CalendarDay> data;
+    callback open(CalendarEpisode);
+    // Episodios que entran; el resto se cuenta ("+2").
+    property <int> shown: 2;
+    border-radius: 10px;
+    background: root.data.today ? #3ad8c014 : Theme.card;
+    border-width: root.data.today ? 1px : 0px;
+    border-color: Theme.accent;
+    opacity: root.data.in-month ? 1 : 0.45;
+    VerticalLayout {
+        padding: 6px;
+        spacing: 4px;
+        alignment: start;
+        HorizontalLayout {
+            alignment: start;
+            Rectangle {
+                width: 24px;
+                height: 24px;
+                border-radius: 12px;
+                background: root.data.today ? Theme.accent-fill : transparent;
+                Text {
+                    text: root.data.day;
+                    color: root.data.today ? white : Theme.muted;
+                    font-size: 12px;
+                    font-weight: root.data.today ? 700 : 500;
+                }
+            }
+            if root.data.episodes.length > root.shown: Text {
+                text: "  +" + (root.data.episodes.length - root.shown);
+                color: Theme.muted;
+                font-size: 11px;
+                vertical-alignment: center;
+            }
+        }
+        for ep[i] in root.data.episodes: DayEpisode {
+            visible: i < root.shown;
+            height: i < root.shown ? 34px : 0px;
+            episode: ep;
+            clicked => { root.open(ep); }
+        }
+    }
+}
+
+/// Un episodio en la lista de próximos.
+component UpcomingRow inherits Rectangle {
+    in property <CalendarEpisode> episode;
+    callback clicked;
+    height: 76px;
+    border-radius: 10px;
+    background: ta.has-hover ? #1d2230 : Theme.card;
+    HorizontalLayout {
+        padding: 8px;
+        padding-right: 18px;
+        spacing: 14px;
+        MiniPoster {
+            width: 40px;
+            source: root.episode.poster;
+            has-image: root.episode.has-poster;
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.episode.series-name;
+                color: Theme.text;
+                font-size: 15px;
+                font-weight: 700;
+                overflow: elide;
+            }
+            Text {
+                text: root.episode.label + (root.episode.title != "" ? "  ·  " + root.episode.title : "");
+                color: Theme.muted;
+                font-size: 13px;
+                overflow: elide;
+            }
+        }
+        Text {
+            text: root.episode.date;
+            color: Theme.accent;
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component CalendarPage inherits ScrollPage {
+    in property <string> month;
+    in property <[string]> weekdays;
+    in property <[CalendarDay]> days;
+    in property <[CalendarEpisode]> upcoming;
+    in property <string> status;
+    callback step(int);
+    callback today();
+    callback open(CalendarEpisode);
+    // Ancho de cada columna (7 días con 8px entre ellos).
+    property <length> cell-width: (root.width - 56px - 6 * 8px) / 7;
+    VerticalLayout {
+        padding: 28px;
+        padding-top: 8px;
+        spacing: 18px;
+        alignment: start;
+        HorizontalLayout {
+            spacing: 10px;
+            Text {
+                text: @tr("Calendar");
+                color: Theme.text;
+                font-size: 26px;
+                font-weight: 800;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                background: prev-ta.has-hover ? #ffffff26 : #ffffff12;
+                Icon { d: Icons.chevron-left; size: 18px; tint: Theme.text; }
+                prev-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.step(-1); }
+                }
+            }
+            Text {
+                text: root.month;
+                color: Theme.text;
+                font-size: 17px;
+                font-weight: 700;
+                min-width: 170px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                background: next-ta.has-hover ? #ffffff26 : #ffffff12;
+                Icon { d: Icons.chevron-right; size: 18px; tint: Theme.text; }
+                next-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.step(1); }
+                }
+            }
+            PillButton {
+                label: @tr("Today");
+                primary: false;
+                height: 40px;
+                clicked => { root.today(); }
+            }
+        }
+        Text {
+            text: @tr("New episodes of the series in your library. To follow a series, add it with \"My library\" on its page.");
+            color: Theme.muted;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+        if root.status != "": Text {
+            text: root.status;
+            color: Theme.muted;
+            font-size: 14px;
+            wrap: word-wrap;
+        }
+        // Grilla del mes
+        VerticalLayout {
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 8px;
+                for name in root.weekdays: Text {
+                    width: root.cell-width;
+                    text: name;
+                    color: Theme.muted;
+                    font-size: 12px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                }
+            }
+            for week in 6: HorizontalLayout {
+                spacing: 8px;
+                for d in 7: DayCell {
+                    width: root.cell-width;
+                    height: 116px;
+                    data: root.days[week * 7 + d];
+                    open(ep) => { root.open(ep); }
+                }
+            }
+        }
+        SectionTitle { text: @tr("Upcoming episodes"); }
+        if root.upcoming.length == 0 && root.status == "": Text {
+            text: @tr("There are no announced episodes yet.");
+            color: Theme.muted;
+            font-size: 14px;
+        }
+        VerticalLayout {
+            spacing: 8px;
+            for ep in root.upcoming: UpcomingRow {
+                episode: ep;
+                clicked => { root.open(ep); }
+            }
+        }
+    }
+}

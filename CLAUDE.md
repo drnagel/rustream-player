@@ -32,6 +32,10 @@ Idioma de trabajo con el usuario: español.
 - **Cómo se trabaja:** el usuario prueba la app, manda capturas con lo que quiere cambiar y se pule de a una cosa. Se prueba en la app real (control de pantalla, perfil de prueba con `RUSTREAM_DATA_DIR`) antes de dar algo por hecho. Commit y push solo cuando el usuario lo pide; publicar un release también. Ojo: si el usuario tiene abierta la app de prueba del scratchpad, no cerrarla con `pkill` sin avisar.
 - **Cómo sacar una versión:** subir `version` en el `Cargo.toml` raíz, commit, `git tag -a vX.Y.Z` y `git push origin vX.Y.Z`. El workflow arma los paquetes y deja el release en borrador con las notas de instalación (`packaging/RELEASE_NOTES.md`); antes de publicar, agregar arriba "What's new in X.Y.Z" (en inglés) con `gh release edit vX.Y.Z --notes-file …`, y publicar con `gh release edit vX.Y.Z --draft=false --latest`. Si un job de macOS se cancela por falta de máquinas en GitHub, `gh run rerun <id> --failed`.
 
+## 0.4.0 (tag del 2026-12-11)
+
+Novedades, probadas en la app de prueba: el botón del medio ya no marca lo que hay debajo al desplazar; zoom de la interfaz; sección "Reproductor" en Ajustes (idioma de subtítulos y de audio, tamaño, color y fondo de los subtítulos); Descubrir con desplegables y grilla pareja; Calendario; estadísticas del torrent y menú "⋯" (copiar enlace del stream, magnet, descargar el video).
+
 ## Próximos pasos (para arrancar 0.4.0)
 
 Nada de esto está pedido todavía: al empezar una conversación nueva, mostrarle al usuario esta lista y que elija (así se trabajaron 0.2.0 y 0.3.0).
@@ -91,7 +95,12 @@ Nada de esto está pedido todavía: al empezar una conversación nueva, mostrarl
 - Detalle de una serie: la lista de episodios y las fuentes del episodio se muestran en el mismo lugar, una por vez (`show-sources`, que Rust pone en `true` al elegir un episodio y en `false` al abrir otro título).
 - Seguir viendo: las tarjetas (`resumable` en `CatalogRow`) tienen ✕, ▶ y menú ⋮. "Reproducir" (`resume_title` en `bridge.rs`) usa la última fuente guardada en `ctx.streams` (`StreamsItemKey`) y, si no hay, abre el detalle en ese episodio; "Quitar" manda `RewindLibraryItem` y `DismissNotificationItem`, como Stremio.
 - Botones atrás / adelante del mouse: `history.rs` guarda las pantallas (la interfaz avisa con `changed page`); el reproductor no entra en el historial y "atrás" lo cierra.
-- Botón del medio (`mouse.rs`): Slint no lo maneja, así que se miran los eventos de winit (`on_winit_window_event`, feature `unstable-winit-030`) y se mandan eventos de rueda en el punto donde se apretó. Mantenerlo apretado desplaza; un clic corto deja el modo prendido hasta el próximo clic.
+- Botón del medio (`mouse.rs`): Slint no lo maneja, así que se miran los eventos de winit (`on_winit_window_event`, feature `unstable-winit-030`) y se mandan eventos de rueda en el punto donde se apretó. Mantenerlo apretado desplaza; un clic corto deja el modo prendido hasta el próximo clic. Mientras está prendido no se le pasa a Slint el movimiento y, después de cada rueda, se manda `PointerExited` (Slint manda un movimiento sintético tras la rueda que prendía `has-hover`). Para probarlo: un programita en Swift con `CGEvent` `otherMouseDown/Dragged/Up`.
+- Zoom (`zoom.rs`): se manda `WindowEvent::ScaleFactorChanged` con escala del sistema × zoom y después `Resized` con el tamaño lógico nuevo (si no, la página no se reacomoda); al cambiar la escala del sistema `mouse.rs` lo vuelve a aplicar. `min-width`/`min-height` de la ventana se dividen por el zoom para que no crezca.
+- `Dropdown` (`widgets.slint`): `PopupWindow` con `close-on-click-outside`. En el clic de una opción, llamar a `select` **antes** de `popup.close()`: después de cerrar, el resto del callback no corre.
+- Ajustes → Reproductor (`settings_page.rs`): `audioLanguage` (mpv `alang`) y los de subtítulos; `playback::settings_changed` los vuelve a aplicar.
+- Calendario (`calendar.rs`, página 9, `nav` 5): series de la biblioteca; pide `meta/series/{id}.json` al primer addon que la soporte (`Manifest::is_resource_supported`), guarda en memoria una hora, fecha = `released` en UTC. Lunes primero. `bridge::refresh` lo llama con el modelo (no pedir el lock dos veces).
+- Reproductor, `playback_tools.rs`: estadísticas (peers, velocidad, avance, infoHash), copiar con `arboard` (se guarda un `Clipboard` vivo, por X11), magnet armado desde la fuente (`tracker:` sí, `dht:` no) y descarga con `rfd` + `reqwest::blocking` desde la URL que usa mpv (un torrent se baja por el servidor local).
 - Colores (`ui/theme.slint`): fondos con un toque azulado y acento verde azulado como el ícono; los botones principales usan el degradado `accent-fill` con texto blanco.
 - Grillas en Slint: la cantidad de columnas sale de un ancho que pasa la pantalla (`available-width`); usar el ancho del propio layout da un bucle de bindings.
 

@@ -28,6 +28,8 @@ use crate::i18n::{tr, trf};
 
 #[path = "playback_cast.rs"]
 mod cast_ui;
+#[path = "playback_tools.rs"]
+mod tools;
 use crate::settings::{Settings, SUBTITLES_OFF, SUB_BACKGROUNDS, SUB_COLORS};
 use crate::{AppWindow, Episode, PlayerState, SubLanguage, SubOption, TrackItem};
 
@@ -120,6 +122,8 @@ struct Session {
     opened: bool,
     /// Si ya se mostró un error de apertura.
     failed: bool,
+    /// Enlace magnet, si es un torrent de un addon.
+    magnet: Option<String>,
 }
 
 impl Session {
@@ -153,6 +157,7 @@ impl Session {
             hints,
             opened: false,
             failed: false,
+            magnet: None,
         }
     }
 }
@@ -345,6 +350,7 @@ pub fn init(
     });
     state.on_next(next);
     cast_ui::connect(&state);
+    tools::connect(&state);
 
     let timer = slint::Timer::default();
     timer.start(
@@ -355,6 +361,40 @@ pub fn init(
         },
     );
     timer
+}
+
+/// Vuelve a aplicar los ajustes del reproductor (después de cambiarlos en Ajustes): tamaño,
+/// altura, color y fondo de los subtítulos e idiomas preferidos.
+pub fn settings_changed() {
+    with(|p| {
+        let (scale, position) = {
+            let settings = p.settings.borrow();
+            (settings.subtitle_scale, settings.subtitle_position)
+        };
+        let _ = p.player.set_subtitle_scale(scale);
+        if let Some(app) = p.app.upgrade() {
+            let state = app.global::<PlayerState>();
+            state.set_sub_scale(scale as f32);
+            state.set_sub_pos(position as i32);
+        }
+        p.apply_sub_pos();
+        p.apply_sub_style();
+        p.apply_subtitle_language(false);
+    });
+}
+
+/// Los idiomas que se ofrecen en Ajustes (claves en inglés, sin "No language").
+pub fn language_keys() -> Vec<&'static str> {
+    LANGUAGES
+        .iter()
+        .map(|(key, _)| *key)
+        .filter(|key| *key != "No language")
+        .collect()
+}
+
+/// La clave en inglés de un idioma guardado (también acepta los nombres en español de antes).
+pub fn saved_language_key(saved: &str) -> Option<&'static str> {
+    language_key(saved)
 }
 
 /// Reproduce la fuente `index` del detalle abierto.
@@ -504,6 +544,7 @@ fn start(item: PlayItem, context: PlayContext) {
             return;
         }
     };
+    let magnet = tools::magnet(&item.stream);
     let core = item.request.is_some();
     let pending_seek = if core {
         resume_position(&context)
@@ -523,7 +564,9 @@ fn start(item: PlayItem, context: PlayContext) {
         }));
     }
     with(|p| {
-        p.session = Some(Session::new(context, core, pending_seek, torrent, hints));
+        let mut session = Session::new(context, core, pending_seek, torrent, hints);
+        session.magnet = magnet;
+        p.session = Some(session);
         p.stop_cast();
         p.current_url = Some(url.clone());
         p.player.set_active(true);
@@ -742,6 +785,7 @@ impl Playback {
                 _ => String::new(),
             };
             state.set_torrent_info(info.into());
+            tools::show_stats(&state, session, torrent_status.as_ref());
         }
 
         // mpv vuelve a quedar inactivo si no pudo abrir la fuente: mostrar el error en lugar de
@@ -1068,7 +1112,17 @@ impl Playback {
             _ => default_sub_languages().to_vec(),
         };
         let codes: Vec<&str> = names.iter().flat_map(|n| language_codes(n)).collect();
-        let _ = self.player.set_preferred_languages("", &codes.join(","));
+        // Audio: el idioma elegido en Ajustes o, si no hay, el que el archivo marca por defecto.
+        let audio = self
+            .settings
+            .borrow()
+            .audio_language
+            .as_deref()
+            .map(language_codes)
+            .unwrap_or_default();
+        let _ = self
+            .player
+            .set_preferred_languages(&audio.join(","), &codes.join(","));
         if starting {
             let _ = self.player.set_auto_subtitles(!off);
         }

@@ -126,10 +126,14 @@ fn show(app: &AppWindow, entry: Entry) {
         6 => Some(2),
         4 => Some(3),
         5 | 8 => Some(4),
+        crate::calendar::PAGE => Some(5),
         _ => None,
     };
     if let Some(nav) = nav {
         app.set_nav(nav);
     }
     app.set_page(entry.page);
+    if entry.page == crate::calendar::PAGE {
+        app.invoke_open_calendar();
+    }
 }

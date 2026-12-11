@@ -288,10 +288,11 @@ pub(crate) fn language_changed() {
             key.clear();
         }
     });
+    crate::calendar::language_changed();
     schedule_refresh();
 }
 
-fn schedule_refresh() {
+pub(crate) fn schedule_refresh() {
     let first = with(|b| !std::mem::replace(&mut b.refresh_scheduled, true)).unwrap_or(false);
     if first {
         slint::Timer::single_shot(REFRESH_DELAY, || {
@@ -525,6 +526,7 @@ impl Bridge {
             .into(),
         );
         sync_rows(&self.rows, &mut self.row_keys, rows);
+        crate::calendar::refresh(self, &app, &model);
 
         // Búsqueda
         if model.search.selected.is_some() {
@@ -1159,7 +1161,7 @@ impl Bridge {
     }
 
     /// La imagen si ya está cargada; si no, la pide (una sola vez) y devuelve `None`.
-    fn image(&mut self, url: &str, kind: Kind) -> Option<Image> {
+    pub(crate) fn image(&mut self, url: &str, kind: Kind) -> Option<Image> {
         if url.is_empty() {
             return None;
         }

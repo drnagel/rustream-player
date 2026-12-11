@@ -2,6 +2,7 @@
 
 mod addons;
 mod bridge;
+mod calendar;
 mod cast;
 mod history;
 mod i18n;
@@ -12,8 +13,10 @@ mod macos;
 mod mouse;
 mod playback;
 mod settings;
+mod settings_page;
 mod streams;
 mod updates;
+mod zoom;
 
 use rustream_env::DesktopEnv;
 use rustream_player::Player;
@@ -94,8 +97,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     bridge::start(&app, runtime, rx, cache_dir);
     addons::connect(&app);
+    calendar::connect(&app);
     connect_settings(&app, settings.clone());
     connect_cache_settings(&app, settings.clone(), default_torrent_dir);
+    settings_page::connect(&app, settings.clone());
     links::listen(|link| {
         let _ = slint::invoke_from_event_loop(move || addons::offer_link(&link));
     });
@@ -199,7 +204,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Solo para desarrollo: RUSTREAM_PAGE=2 abre el reproductor con el video de prueba,
-    // RUSTREAM_PAGE=7, Descubrir, y otro número, esa pantalla.
+    // RUSTREAM_PAGE=7, Descubrir, RUSTREAM_PAGE=9, el calendario, y otro número, esa pantalla.
     if let Ok(page) = std::env::var("RUSTREAM_PAGE") {
         let page: i32 = page.parse().unwrap_or(0);
         app.set_page(page);
@@ -221,6 +226,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else if page == 7 {
             app.set_nav(1);
             app.invoke_open_discover();
+        } else if page == calendar::PAGE {
+            app.set_nav(5);
+            app.invoke_open_calendar();
         }
     }
 
@@ -297,6 +305,7 @@ fn connect_settings(
             app.set_settings_status(message.into());
             app.set_settings_status_error(error);
             app.invoke_refresh_cache_usage();
+            settings_page::show(&app, &settings);
             bridge::language_changed();
         }
     });

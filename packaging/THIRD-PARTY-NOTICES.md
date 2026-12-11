@@ -9,7 +9,8 @@ Rustream Player is distributed under the MIT License (see `LICENSE`). It include
 - **Vulkan Loader** (https://github.com/KhronosGroup/Vulkan-Loader): Apache-2.0 License. The Windows build includes `vulkan-1.dll`, built from the official source. License text: https://www.apache.org/licenses/LICENSE-2.0
 - **mdns-sd** (https://github.com/keepsimple1/mdns-sd): MIT or Apache-2.0 License. Finds Chromecast devices on the local network.
 - **rustls** (https://github.com/rustls/rustls): MIT, Apache-2.0 or ISC License. TLS connection to Chromecast devices.
-- **rfd** (https://github.com/PolyMeilex/rfd): MIT License. Native folder picker.
+- **rfd** (https://github.com/PolyMeilex/rfd): MIT License. Native folder and save dialogs.
+- **arboard** (https://github.com/1Password/arboard): MIT or Apache-2.0 License. Copies stream links to the clipboard.
 - The other Rust libraries Rustream uses are under MIT, Apache-2.0 or similar licenses; the full list is in the repository's `Cargo.lock`.
 
 Rustream is not affiliated with or endorsed by Stremio. "Stremio" is a trademark of its respective owners. Rustream does not host or provide any content.

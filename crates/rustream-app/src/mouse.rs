@@ -7,6 +7,10 @@
 //!
 //! Slint no tiene esto, así que se miran los eventos de winit y se le mandan a Slint eventos de
 //! rueda en el punto donde se apretó el botón: así se mueve la lista que está debajo.
+//!
+//! Mientras el modo está prendido no se le pasa a Slint el movimiento del mouse y, después de
+//! cada evento de rueda (Slint manda solo un movimiento sintético para actualizar `has-hover`),
+//! se le avisa que el mouse salió de la ventana: así nada se marca al pasar por arriba.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -50,9 +54,14 @@ pub fn install(app: &AppWindow) -> slint::Timer {
         let mut state = events.borrow_mut();
         match event {
             WinitEvent::CursorMoved { position, .. } => {
+                // A la escala de Slint (que incluye el zoom de la interfaz).
                 let position = position.to_logical::<f32>(f64::from(window.scale_factor()));
                 state.cursor = LogicalPosition::new(position.x, position.y);
-                EventResult::Propagate
+                if state.origin.is_some() {
+                    EventResult::PreventDefault
+                } else {
+                    EventResult::Propagate
+                }
             }
             WinitEvent::MouseInput {
                 button,
@@ -93,6 +102,7 @@ pub fn install(app: &AppWindow) -> slint::Timer {
                     state.origin = Some(state.cursor);
                     state.pressed_at = Some(Instant::now());
                     set_cursor(window, Some(CursorIcon::AllScroll));
+                    clear_hover(&weak);
                 } else if let Some(at) = state.pressed_at.take() {
                     let still = state.origin.is_some_and(|o| {
                         (state.cursor.x - o.x).abs() < DEAD_ZONE
@@ -104,6 +114,12 @@ pub fn install(app: &AppWindow) -> slint::Timer {
                     }
                 }
                 EventResult::PreventDefault
+            }
+            // El sistema cambió la escala (otra pantalla): Slint la aplica sin el zoom.
+            WinitEvent::ScaleFactorChanged { .. } => {
+                let weak = weak.clone();
+                slint::Timer::single_shot(Duration::ZERO, move || crate::zoom::apply(weak));
+                EventResult::Propagate
             }
             WinitEvent::Focused(false) | WinitEvent::CursorLeft { .. } => {
                 state.pressed_at = None;
@@ -147,10 +163,26 @@ pub fn install(app: &AppWindow) -> slint::Timer {
                         delta_x,
                         delta_y,
                     });
+                let _ = app
+                    .window()
+                    .dispatch_event_with_result(WindowEvent::PointerExited);
             }
         },
     );
     timer
+}
+
+/// Le dice a Slint que el mouse salió de la ventana, para apagar el `has-hover` de todo. Fuera
+/// del evento de winit, porque toca el estado de Slint.
+fn clear_hover(weak: &slint::Weak<AppWindow>) {
+    let weak = weak.clone();
+    slint::Timer::single_shot(Duration::ZERO, move || {
+        if let Some(app) = weak.upgrade() {
+            let _ = app
+                .window()
+                .dispatch_event_with_result(WindowEvent::PointerExited);
+        }
+    });
 }
 
 fn set_cursor(window: &slint::Window, icon: Option<CursorIcon>) {

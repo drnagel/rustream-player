@@ -113,3 +113,25 @@ export struct SubOption {
     url: string,
     selected: bool,
 }
+
+/// Un episodio en el calendario.
+export struct CalendarEpisode {
+    series-id: string,
+    video-id: string,
+    series-name: string,
+    // "T1 E3"
+    label: string,
+    title: string,
+    // "vie 12 dic" (en la lista de próximos).
+    date: string,
+    poster: image,
+    has-poster: bool,
+}
+
+/// Un día de la grilla del mes.
+export struct CalendarDay {
+    day: int,
+    in-month: bool,
+    today: bool,
+    episodes: [CalendarEpisode],
+}

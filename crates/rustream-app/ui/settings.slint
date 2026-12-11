@@ -1,7 +1,7 @@
 // Pantalla de ajustes y "Acerca de".
 
 import { Theme, Icons, Icon } from "theme.slint";
-import { SectionTitle, Chip, PillButton, ScrollPage } from "widgets.slint";
+import { SectionTitle, Chip, PillButton, ScrollPage, Dropdown } from "widgets.slint";
 
 component Switch inherits Rectangle {
     in-out property <bool> checked;
@@ -37,6 +37,47 @@ component Card inherits Rectangle {
     border-radius: 12px;
 }
 
+/// Una opción con un desplegable a la derecha.
+component DropdownRow inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> description;
+    in property <[string]> options;
+    in property <int> selected;
+    callback select(int);
+    spacing: 16px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 4px;
+        alignment: center;
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: 14px;
+            font-weight: 600;
+        }
+        if root.description != "": Text {
+            text: root.description;
+            color: Theme.muted;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+    }
+    Dropdown {
+        width: 240px;
+        horizontal-stretch: 0;
+        y: (parent.height - self.height) / 2;
+        options: root.options;
+        selected: root.selected;
+        select(i) => { root.select(i); }
+    }
+}
+
+/// Línea fina entre opciones de una tarjeta.
+component Divider inherits Rectangle {
+    height: 1px;
+    background: #ffffff0f;
+}
+
 export component SettingsPage inherits ScrollPage {
     in property <string> version;
     in property <bool> stremio-links;
@@ -54,6 +95,25 @@ export component SettingsPage inherits ScrollPage {
     // Idioma: 0 = el del sistema, 1 = inglés, 2 = español.
     in property <int> language;
     callback select-language(int);
+    // Zoom de la interfaz (posición en 75 %, 100 %, 125 %, 150 %, 175 %).
+    in property <int> zoom;
+    callback select-zoom(int);
+    // Reproductor: idiomas preferidos y estilo de los subtítulos.
+    in property <[string]> sub-language-options;
+    in property <int> sub-language-index;
+    callback select-sub-language(int);
+    in property <[string]> audio-language-options;
+    in property <int> audio-language-index;
+    callback select-audio-language(int);
+    in property <[string]> sub-size-options;
+    in property <int> sub-size-index;
+    callback select-sub-size(int);
+    in property <[string]> sub-color-options;
+    in property <int> sub-color-index;
+    callback select-sub-color(int);
+    in property <[string]> sub-background-options;
+    in property <int> sub-background-index;
+    callback select-sub-background(int);
     callback set-stremio-links(bool);
     callback select-cache-size(int);
     callback select-idle-time(int);
@@ -76,31 +136,103 @@ export component SettingsPage inherits ScrollPage {
             font-weight: 800;
         }
 
-        SectionTitle { text: @tr("Language"); }
+        SectionTitle { text: @tr("Interface"); }
         Card {
             VerticalLayout {
                 padding: 18px;
-                spacing: 8px;
-                Text {
-                    text: @tr("Interface language");
-                    color: Theme.text;
-                    font-size: 14px;
-                    font-weight: 600;
-                }
-                Text {
-                    text: @tr("Automatic uses your system's language.");
-                    color: Theme.muted;
-                    font-size: 12px;
-                }
-                HorizontalLayout {
+                spacing: 16px;
+                VerticalLayout {
                     spacing: 8px;
-                    alignment: start;
-                    // Los nombres de los idiomas van en su propio idioma, sin traducir.
-                    for label[i] in [@tr("Automatic"), "English", "Español"]: Chip {
-                        label: label;
-                        active: i == root.language;
-                        clicked => { root.select-language(i); }
+                    Text {
+                        text: @tr("Interface language");
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 600;
                     }
+                    Text {
+                        text: @tr("Automatic uses your system's language.");
+                        color: Theme.muted;
+                        font-size: 12px;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        // Los nombres de los idiomas van en su propio idioma, sin traducir.
+                        for label[i] in [@tr("Automatic"), "English", "Español"]: Chip {
+                            label: label;
+                            active: i == root.language;
+                            clicked => { root.select-language(i); }
+                        }
+                    }
+                }
+                Divider { }
+                VerticalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: @tr("Interface zoom");
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: @tr("Makes text, posters and buttons bigger or smaller. Videos aren't affected.");
+                        color: Theme.muted;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        for label[i] in ["75 %", "100 %", "125 %", "150 %", "175 %"]: Chip {
+                            label: label;
+                            active: i == root.zoom;
+                            clicked => { root.select-zoom(i); }
+                        }
+                    }
+                }
+            }
+        }
+
+        SectionTitle { text: @tr("Player"); }
+        Card {
+            VerticalLayout {
+                padding: 18px;
+                spacing: 14px;
+                DropdownRow {
+                    title: @tr("Subtitle language");
+                    description: @tr("Subtitles in this language are turned on when a video starts. Choosing another one in the player also changes it.");
+                    options: root.sub-language-options;
+                    selected: root.sub-language-index;
+                    select(i) => { root.select-sub-language(i); }
+                }
+                Divider { }
+                DropdownRow {
+                    title: @tr("Audio language");
+                    description: @tr("If the file has several audio tracks, this one is chosen.");
+                    options: root.audio-language-options;
+                    selected: root.audio-language-index;
+                    select(i) => { root.select-audio-language(i); }
+                }
+                Divider { }
+                DropdownRow {
+                    title: @tr("Subtitle size");
+                    options: root.sub-size-options;
+                    selected: root.sub-size-index;
+                    select(i) => { root.select-sub-size(i); }
+                }
+                Divider { }
+                DropdownRow {
+                    title: @tr("Subtitle color");
+                    options: root.sub-color-options;
+                    selected: root.sub-color-index;
+                    select(i) => { root.select-sub-color(i); }
+                }
+                Divider { }
+                DropdownRow {
+                    title: @tr("Subtitle background");
+                    options: root.sub-background-options;
+                    selected: root.sub-background-index;
+                    select(i) => { root.select-sub-background(i); }
                 }
             }
         }

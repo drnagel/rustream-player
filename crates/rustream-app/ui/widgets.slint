@@ -181,3 +181,121 @@ export component ScrollPage inherits Rectangle {
         }
     }
 }
+
+/// Una opción de la lista de un `Dropdown`.
+component DropdownItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    callback clicked;
+    height: 36px;
+    border-radius: 8px;
+    background: ta.has-hover ? #ffffff14 : root.selected ? Theme.accent-soft : transparent;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        spacing: 8px;
+        Text {
+            text: root.label;
+            color: root.selected ? Theme.accent : Theme.text;
+            font-size: 14px;
+            font-weight: root.selected ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if root.selected: Icon {
+            d: Icons.check;
+            size: 14px;
+            tint: Theme.accent;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// Selector desplegable: muestra la opción elegida y, con un clic, la lista para elegir otra.
+/// `caption` (opcional) va antes del valor, más tenue ("Género").
+export component Dropdown inherits Rectangle {
+    in property <[string]> options;
+    in property <int> selected;
+    in property <string> caption;
+    /// Alto máximo de la lista.
+    in property <length> max-list-height: 360px;
+    callback select(int);
+    height: 40px;
+    min-width: 120px;
+    preferred-width: 220px;
+    border-radius: 20px;
+    background: ta.has-hover || root.open ? #ffffff1f : #ffffff12;
+    border-width: root.open ? 1px : 0px;
+    border-color: Theme.accent;
+    animate background { duration: 100ms; }
+    property <bool> open: popup.is-open;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 12px;
+        spacing: 8px;
+        if root.caption != "": Text {
+            text: root.caption;
+            color: Theme.muted;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.selected >= 0 && root.selected < root.options.length ? root.options[root.selected] : "";
+            color: Theme.text;
+            font-size: 14px;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Icon {
+            d: root.open ? Icons.chevron-up : Icons.chevron-down;
+            size: 16px;
+            tint: Theme.muted;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { popup.show(); }
+    }
+    popup := PopupWindow {
+        x: 0;
+        y: root.height + 6px;
+        width: max(root.width, 200px);
+        height: min(list.preferred-height + 12px, root.max-list-height);
+        close-policy: close-on-click-outside;
+        Rectangle {
+            border-radius: 12px;
+            background: #1b1f29;
+            border-width: 1px;
+            border-color: #ffffff1f;
+            drop-shadow-blur: 18px;
+            drop-shadow-color: #00000090;
+            Flickable {
+                x: 6px;
+                y: 6px;
+                width: parent.width - 12px;
+                height: parent.height - 12px;
+                // Que se vea la opción elegida al abrir.
+                content-y: -clamp(root.selected * 36px - self.height / 2 + 18px, 0px, max(0px, self.content-height - self.height));
+                list := VerticalLayout {
+                    alignment: start;
+                    for option[i] in root.options: DropdownItem {
+                        label: option;
+                        selected: i == root.selected;
+                        clicked => {
+                            root.select(i);
+                            popup.close();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

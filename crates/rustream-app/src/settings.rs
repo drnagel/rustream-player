@@ -80,6 +80,11 @@ pub struct Settings {
     pub check_updates: bool,
     /// Idioma de la interfaz: `auto` (el del sistema), `en` o `es` (ver `i18n.rs`).
     pub language: String,
+    /// Zoom de la interfaz (1 = normal; uno de `zoom::LEVELS`).
+    pub zoom: f64,
+    /// Idioma de audio preferido (en inglés, clave de `LANGUAGES` en `playback.rs`). `None`: la
+    /// pista que el archivo marca por defecto (normalmente el idioma original).
+    pub audio_language: Option<String>,
     path: PathBuf,
 }
 
@@ -132,6 +137,14 @@ impl Settings {
                 .filter(|v| crate::i18n::CHOICES.contains(v))
                 .unwrap_or(crate::i18n::AUTO)
                 .to_string(),
+            zoom: value["zoom"]
+                .as_f64()
+                .filter(|v| (0.5..=2.0).contains(v))
+                .unwrap_or(1.0),
+            audio_language: value["audioLanguage"]
+                .as_str()
+                .filter(|v| !v.is_empty())
+                .map(str::to_string),
             path,
         }
     }
@@ -152,6 +165,8 @@ impl Settings {
             "subtitleBackground": self.subtitle_background,
             "checkUpdates": self.check_updates,
             "language": self.language,
+            "zoom": self.zoom,
+            "audioLanguage": self.audio_language,
         });
         let tmp = self.path.with_extension("tmp");
         std::fs::write(&tmp, serde_json::to_vec_pretty(&value)?)?;
@@ -183,6 +198,12 @@ mod tests {
         settings.check_updates = false;
         assert_eq!(settings.language, "auto");
         settings.language = "es".into();
+        assert_eq!(
+            (settings.zoom, settings.audio_language.as_deref()),
+            (1.0, None)
+        );
+        settings.zoom = 1.25;
+        settings.audio_language = Some("Japanese".into());
         assert!(settings.torrent_dir.is_none() && !settings.clear_cache_on_exit);
         settings.torrent_dir = Some(PathBuf::from("/tmp/Rustream torrents"));
         settings.clear_cache_on_exit = true;

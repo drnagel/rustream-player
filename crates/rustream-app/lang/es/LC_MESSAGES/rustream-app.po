@@ -902,3 +902,195 @@ msgstr "{} ya estaba instalado: se actualizó."
 
 msgid "· built-in"
 msgstr "· del sistema"
+
+msgid "Add series to your library to see their new episodes here."
+msgstr "Agregá series a tu biblioteca para ver acá sus episodios nuevos."
+
+msgid "Loading episodes…"
+msgstr "Cargando episodios…"
+
+msgid "Today · {}"
+msgstr "Hoy · {}"
+
+msgid "Couldn't copy: {}"
+msgstr "No se pudo copiar: {}"
+
+msgid "Couldn't download the video: {}"
+msgstr "No se pudo descargar el video: {}"
+
+msgid "Downloading…"
+msgstr "Descargando…"
+
+msgid "Downloading… {}"
+msgstr "Descargando… {}"
+
+msgid "Downloading… {} %"
+msgstr "Descargando… {} %"
+
+msgid "Info hash copied"
+msgstr "Info hash copiado"
+
+msgid "Magnet link copied"
+msgstr "Enlace magnet copiado"
+
+msgid "Save the video"
+msgstr "Guardar el video"
+
+msgid "Saved to {}"
+msgstr "Guardado en {}"
+
+msgid "Stream link copied"
+msgstr "Enlace del stream copiado"
+
+msgid "This video can't be downloaded."
+msgstr "Este video no se puede descargar."
+
+msgid "the download was interrupted"
+msgstr "la descarga se cortó"
+
+msgid "Original (the file's default)"
+msgstr "Original (el del archivo)"
+
+msgid "Same as the interface"
+msgstr "El de la interfaz"
+
+msgid "Calendar"
+msgstr "Calendario"
+
+msgid "New episodes of the series in your library. To follow a series, add it with \"My library\" on its page."
+msgstr "Episodios nuevos de las series de tu biblioteca. Para seguir una serie, agregala con \"Mi biblioteca\" en su página."
+
+msgid "There are no announced episodes yet."
+msgstr "Todavía no hay episodios anunciados."
+
+msgid "Today"
+msgstr "Hoy"
+
+msgid "Upcoming episodes"
+msgstr "Próximos episodios"
+
+msgid "Catalog"
+msgstr "Catálogo"
+
+msgid "Genre"
+msgstr "Género"
+
+msgid "Type"
+msgstr "Tipo"
+
+msgid "Completed"
+msgstr "Completado"
+
+msgid "Copy"
+msgstr "Copiar"
+
+msgid "Copy magnet link"
+msgstr "Copiar enlace magnet"
+
+msgid "Copy stream link"
+msgstr "Copiar enlace del stream"
+
+msgid "Download this video"
+msgstr "Descargar este video"
+
+msgid "Info hash"
+msgstr "Info hash"
+
+msgid "Peers"
+msgstr "Peers"
+
+msgid "Speed"
+msgstr "Velocidad"
+
+msgid "Statistics"
+msgstr "Estadísticas"
+
+msgid "Audio language"
+msgstr "Idioma del audio"
+
+msgid "If the file has several audio tracks, this one is chosen."
+msgstr "Si el archivo tiene varias pistas de audio, se elige esta."
+
+msgid "Interface"
+msgstr "Interfaz"
+
+msgid "Interface zoom"
+msgstr "Zoom de la interfaz"
+
+msgid "Makes text, posters and buttons bigger or smaller. Videos aren't affected."
+msgstr "Agranda o achica textos, pósters y botones. No cambia los videos."
+
+msgid "Player"
+msgstr "Reproductor"
+
+msgid "Subtitle background"
+msgstr "Fondo de los subtítulos"
+
+msgid "Subtitle color"
+msgstr "Color de los subtítulos"
+
+msgid "Subtitle language"
+msgstr "Idioma de los subtítulos"
+
+msgid "Subtitle size"
+msgstr "Tamaño de los subtítulos"
+
+msgid "Subtitles in this language are turned on when a video starts. Choosing another one in the player also changes it."
+msgstr "Los subtítulos en este idioma se activan al empezar un video. Elegir otro en el reproductor también lo cambia."
+
+msgid "January"
+msgstr "enero"
+
+msgid "February"
+msgstr "febrero"
+
+msgid "March"
+msgstr "marzo"
+
+msgid "April"
+msgstr "abril"
+
+msgid "May"
+msgstr "mayo"
+
+msgid "June"
+msgstr "junio"
+
+msgid "July"
+msgstr "julio"
+
+msgid "August"
+msgstr "agosto"
+
+msgid "September"
+msgstr "septiembre"
+
+msgid "October"
+msgstr "octubre"
+
+msgid "November"
+msgstr "noviembre"
+
+msgid "December"
+msgstr "diciembre"
+
+msgid "Mon"
+msgstr "lun"
+
+msgid "Tue"
+msgstr "mar"
+
+msgid "Wed"
+msgstr "mié"
+
+msgid "Thu"
+msgstr "jue"
+
+msgid "Fri"
+msgstr "vie"
+
+msgid "Sat"
+msgstr "sáb"
+
+msgid "Sun"
+msgstr "dom"
