@@ -25,7 +25,9 @@ Idioma de trabajo con el usuario: español.
 
 ## Estado actual (2026-12-11)
 
-- **Versión publicada: 0.4.0** (Latest, 2026-12-11), sin `.dmg` para Intel (ver Empaquetado). El primer intento del tag falló en el job de Intel y se volvió a crear el tag sin Intel; en el segundo, `hdiutil` falló una vez en el `.dmg` arm64 y anduvo al volver a correr el job (`gh run rerun <id> --failed`).
+- **Versión publicada: 0.5.0** (Latest, 2026-12-11), centrada en lo visual. Sin `.dmg` para Intel, igual que 0.4.0.
+
+- **0.4.0** (2026-12-11), sin `.dmg` para Intel (ver Empaquetado). El primer intento del tag falló en el job de Intel y se volvió a crear el tag sin Intel; en el segundo, `hdiutil` falló una vez en el `.dmg` arm64 y anduvo al volver a correr el job (`gh run rerun <id> --failed`).
 - **0.3.2** (2026-12-10): AppImage para Linux ARM64 y `libjack` incluido en los AppImage (sin él no arrancaban en un Ubuntu recién instalado). El código en `main` coincide con 0.3.2.
 - **0.3.1** (2026-12-10): solo arreglos de Windows. El `.exe` lleva el runtime de C estático (un Windows recién instalado no tiene `VCRUNTIME140.dll`) y los paquetes incluyen `vulkan-1.dll`; además, la sección "Code signing policy" del README. El usuario lo probó con el instalador en una VM de Parallels con Windows 11 recién instalado (ARM, emulando x64): arranca y el video se ve dentro de la ventana. El zip portable también anda (comparte los datos con la instalada y retomó el episodio).
 - **Versión anterior: 0.3.0** (release "Latest" del 2026-12-10, con los mismos paquetes que 0.2.0: `.dmg` arm64 e Intel desde macOS 15, instalador y zip portable para Windows y AppImage para Linux; notas con "What's new" en inglés). El primer intento del tag falló en los `.dmg` (`diskutil image` en macOS 15) y se volvió a crear el tag con el arreglo. Antes: 0.1.0, 0.1.1, 0.1.2 y 0.2.0.  Novedades de 0.3.0: interfaz en inglés y español (selector en Ajustes), README y todo lo público en GitHub en inglés con capturas, caché de torrents configurable (carpeta, liberar espacio, vaciar al cerrar), controles del reproductor que se ocultan solos y no desaparecen sobre la barra, flecha de atrás grande en el reproductor y arriba en el detalle, barra de desplazamiento en las pantallas, "Complementos" en español, subtítulos `.srt` con `RUSTREAM_VIDEO`, el fondo de "Transmitiendo a…" ya no pausa el Chromecast y `diskutil image` en lugar de `hdiutil`. Es la primera versión que llega por la actualización desde la app (desde 0.2.0); la actualización desde la app ya se probó en macOS (0.2.0 → 0.3.0) y en Windows (0.3.1 → 0.3.2). La descripción y los temas del repo en GitHub también están en inglés.
@@ -33,13 +35,19 @@ Idioma de trabajo con el usuario: español.
 - **Cómo se trabaja:** el usuario prueba la app, manda capturas con lo que quiere cambiar y se pule de a una cosa. Se prueba en la app real (control de pantalla, perfil de prueba con `RUSTREAM_DATA_DIR`) antes de dar algo por hecho. Commit y push solo cuando el usuario lo pide; publicar un release también. Ojo: si el usuario tiene abierta la app de prueba del scratchpad, no cerrarla con `pkill` sin avisar.
 - **Cómo sacar una versión:** subir `version` en el `Cargo.toml` raíz, commit, `git tag -a vX.Y.Z` y `git push origin vX.Y.Z`. El workflow arma los paquetes y deja el release en borrador con las notas de instalación (`packaging/RELEASE_NOTES.md`); antes de publicar, agregar arriba "What's new in X.Y.Z" (en inglés) con `gh release edit vX.Y.Z --notes-file …`, y publicar con `gh release edit vX.Y.Z --draft=false --latest`. Si un job de macOS se cancela por falta de máquinas en GitHub, `gh run rerun <id> --failed`.
 
+## 0.5.0 (publicada el 2026-12-11)
+
+Novedades, probadas en la app de prueba: flechas en las filas de Inicio y "Ver todo" (abre Descubrir en ese catálogo); sin el ícono de cuenta; título de Calendario alineado; ícono nuevo (concepto 4 de `prototypes/logos-0.5`); fuente Plus Jakarta Sans; colores de selección neutros y botones más apagados; visto a mano (película, episodio, temporada) y automático al pasar el % de Ajustes; ojo en los pósters de películas vistas. Las capturas del README (`docs/screenshots/`) todavía muestran el aspecto de 0.4.0: rehacerlas.
+
 ## 0.4.0 (publicada el 2026-12-11)
 
 Novedades, probadas en la app de prueba: el botón del medio ya no marca lo que hay debajo al desplazar; zoom de la interfaz; sección "Reproductor" en Ajustes (idioma de subtítulos y de audio, tamaño, color y fondo de los subtítulos); Descubrir con desplegables y grilla pareja; Calendario; estadísticas del torrent y menú "⋯" (copiar enlace del stream, magnet, descargar el video).
 
-## Próximos pasos (para arrancar 0.5.0)
+## Próximos pasos (para arrancar 0.6.0)
 
-Nada de esto está pedido todavía: al empezar una conversación nueva, mostrarle al usuario esta lista y que elija (así se trabajaron 0.2.0, 0.3.0 y 0.4.0).
+Nada de esto está pedido todavía: al empezar una conversación nueva, mostrarle al usuario esta lista y que elija (así se trabajaron 0.2.0, 0.3.0, 0.4.0 y 0.5.0).
+
+- **Capturas del README:** rehacerlas con el aspecto de 0.5.0 (ícono, fuente y colores nuevos).
 
 0. **Mac Intel (pendiente de 0.4.0):** 0.4.0 salió sin `.dmg` para Intel (Homebrew ya no da mpv precompilado para Intel). Opciones: mpv desde MacPorts u otra fuente, o dejar Intel afuera para siempre (GitHub saca las máquinas Intel en 2027). Sin probar en 0.4.0: copiar el magnet de una fuente de addon real, `arboard` en Windows/Linux y el zoom con otra escala del sistema. Nota: en la Mac del usuario aparece un "Rustream Player" con marco gris: es el acceso directo de Parallels a la app de la VM de Windows, no una copia de Mac; se deja.
 
