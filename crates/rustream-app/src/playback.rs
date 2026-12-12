@@ -350,6 +350,13 @@ pub fn init(
         with(|p| {
             p.controls_visible = visible;
             p.update_sub_lift();
+            // `mouse-cursor: none` de la interfaz solo se aplica cuando el mouse se mueve: si el
+            // temporizador oculta los controles con el mouse quieto, el cursor queda a la vista.
+            // El temporizador de la interfaz puede disparar después de cerrar el reproductor:
+            // sin video abierto el cursor queda siempre a la vista.
+            if let Some(app) = p.app.upgrade() {
+                set_cursor_visible(app.window(), visible || p.session.is_none());
+            }
         });
     });
     state.on_next(next);
@@ -688,6 +695,11 @@ pub fn shutdown() {
     }
 }
 
+fn set_cursor_visible(window: &slint::Window, visible: bool) {
+    use slint::winit_030::WinitWindowAccessor;
+    window.with_winit_window(|w| w.set_cursor_visible(visible));
+}
+
 fn stop() {
     let had_session = with(|p| {
         p.stop_cast();
@@ -696,6 +708,7 @@ fn stop() {
         p.player.set_active(false);
         if let Some(app) = p.app.upgrade() {
             app.window().set_fullscreen(false);
+            set_cursor_visible(app.window(), true);
         }
         p.session.take().is_some_and(|s| s.core)
     })
