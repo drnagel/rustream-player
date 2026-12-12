@@ -147,6 +147,10 @@ impl Player {
             init.set_property("sub-codepage", "auto")?;
             // Un torrent puede tardar en encontrar peers antes de mandar el primer byte.
             init.set_property("network-timeout", 120)?;
+            // Memoria intermedia más chica que la de mpv (150 MiB adelante y 50 atrás): los
+            // torrents ya quedan en disco y con 64 MiB sobran varios segundos de video en 4K.
+            init.set_property("demuxer-max-bytes", "64MiB")?;
+            init.set_property("demuxer-max-back-bytes", "16MiB")?;
             // Para depurar: RUSTREAM_MPV_LOG=v muestra el registro de mpv en la terminal.
             if let Ok(level) = std::env::var("RUSTREAM_MPV_LOG") {
                 init.set_property("terminal", "yes")?;

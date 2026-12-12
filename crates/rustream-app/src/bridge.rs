@@ -882,7 +882,10 @@ impl Bridge {
             }
             let addon = addons.iter().find(|a| a.transport_url == page.request.base);
             let title = catalog_title(addon, &page.request.path.id, kind, search);
-            let titles: Vec<Title> = items.iter().map(|i| self.title(i)).collect();
+            // En Inicio cada fila muestra solo las primeras: cada póster cargado ocupa memoria
+            // (unos 0,5 MB) y los catálogos traen hasta 100. El resto está en "Ver todo".
+            let limit = if search { usize::MAX } else { HOME_ROW_ITEMS };
+            let titles: Vec<Title> = items.iter().take(limit).map(|i| self.title(i)).collect();
             let with_poster = titles.iter().filter(|t| t.has_poster).count();
             let watched = titles.iter().filter(|t| t.watched).count();
             let key = format!(
@@ -1304,6 +1307,9 @@ impl Bridge {
         None
     }
 }
+
+/// Títulos por fila en Inicio.
+const HOME_ROW_ITEMS: usize = 20;
 
 enum CatalogsState {
     Loading,
