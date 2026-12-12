@@ -70,7 +70,6 @@ pub(crate) struct Bridge {
     row_requests: Vec<Option<ResourceRequest>>,
     // Películas ya vistas (para el ojo de los pósters), según la biblioteca local.
     watched_movies: HashSet<String>,
-    hero_key: String,
     search_rows: Rc<VecModel<CatalogRow>>,
     search_keys: Vec<String>,
 
@@ -122,7 +121,6 @@ pub fn start(app: &AppWindow, runtime: CoreRuntime, rx: Receiver<CoreEvent>, cac
             row_keys: vec![],
             row_requests: vec![],
             watched_movies: HashSet::new(),
-            hero_key: String::new(),
             search_rows,
             search_keys: vec![],
             open: None,
@@ -326,7 +324,6 @@ pub(crate) fn language_changed() {
         b.row_keys.iter_mut().for_each(String::clear);
         b.search_keys.iter_mut().for_each(String::clear);
         for key in [
-            &mut b.hero_key,
             &mut b.detail_key,
             &mut b.episodes_key,
             &mut b.streams_key,
@@ -591,9 +588,6 @@ impl Bridge {
 
         // Inicio: "Seguir viendo" (de la biblioteca local) y después los catálogos.
         let board = self.catalog_rows(&model.board, addons, false);
-        if let Some((_, first, _)) = board.first() {
-            self.update_hero(&app, first);
-        }
         let mut requests: Vec<Option<ResourceRequest>> = vec![];
         let mut rows = vec![];
         if let Some(row) = self.continue_watching_row(&model) {
@@ -908,21 +902,6 @@ impl Bridge {
             ));
         }
         rows
-    }
-
-    fn update_hero(&mut self, app: &AppWindow, row: &CatalogRow) {
-        let hero = row.items.iter().find(|t| !t.background_url.is_empty());
-        let Some(mut hero) = hero else { return };
-        if let Some(image) = self.image(hero.background_url.as_str(), Kind::Background) {
-            hero.background = image;
-            hero.has_background = true;
-        }
-        let key = format!("{}|{}", hero.id, hero.has_background);
-        if key != self.hero_key {
-            self.hero_key = key;
-            app.set_hero(hero);
-            app.set_has_hero(true);
-        }
     }
 
     fn refresh_detail(&mut self, app: &AppWindow, model: &DesktopModel, addons: &[Descriptor]) {

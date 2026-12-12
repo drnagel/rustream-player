@@ -19,70 +19,7 @@ component StatusText inherits Text {
     wrap: word-wrap;
 }
 
-component HeroBanner inherits Rectangle {
-    in property <Title> item;
-    callback open();
-    height: 360px;
-    border-radius: 16px;
-    clip: true;
-    background: @linear-gradient(120deg, root.item.c1 0%, root.item.c2 100%);
-    if root.item.has-background: Image {
-        width: parent.width;
-        height: parent.height;
-        source: root.item.background;
-        image-fit: cover;
-    }
-    Rectangle {
-        background: @linear-gradient(90deg, #000000e0 0%, #00000080 45%, #00000000 80%);
-    }
-    VerticalLayout {
-        padding: 40px;
-        spacing: 14px;
-        alignment: end;
-        Text {
-            text: @tr("FEATURED");
-            color: Theme.accent;
-            font-size: 11px;
-            font-weight: 700;
-            letter-spacing: 2px;
-        }
-        Text {
-            text: root.item.name;
-            color: white;
-            font-size: 44px;
-            font-weight: 800;
-            overflow: elide;
-        }
-        Text {
-            text: root.item.year
-                + (root.item.genre != "" ? "  ·  " + root.item.genre : "")
-                + (root.item.runtime != "" ? "  ·  " + root.item.runtime : "")
-                + (root.item.rating != "" ? "  ·  ★ " + root.item.rating : "");
-            color: #ffffffc0;
-            font-size: 13px;
-        }
-        Text {
-            text: root.item.description;
-            color: #ffffffd8;
-            font-size: 14px;
-            wrap: word-wrap;
-            width: 560px;
-            height: min(self.preferred-height, 64px);
-            overflow: elide;
-        }
-        HorizontalLayout {
-            spacing: 12px;
-            alignment: start;
-            padding-top: 6px;
-            PillButton { label: @tr("Streams"); icon: Icons.play; clicked => { root.open(); } }
-            PillButton { label: @tr("More info"); icon: Icons.info; primary: false; clicked => { root.open(); } }
-        }
-    }
-}
-
 export component HomePage inherits ScrollPage {
-    in property <Title> hero;
-    in property <bool> has-hero;
     in property <[CatalogRow]> rows;
     in property <string> status;
     callback open(Title);
@@ -94,10 +31,6 @@ export component HomePage inherits ScrollPage {
         padding-top: 8px;
         spacing: 30px;
         alignment: start;
-        if root.has-hero: HeroBanner {
-            item: root.hero;
-            open => { root.open(root.hero); }
-        }
         if root.status != "": StatusText { text: root.status; }
         for row[i] in root.rows: CatalogRowView {
             data: row;

@@ -265,9 +265,6 @@ msgstr "Estonio"
 msgid "External"
 msgstr "Externo"
 
-msgid "FEATURED"
-msgstr "DESTACADO"
-
 msgid "FILE"
 msgstr "ARCHIVO"
 
@@ -435,9 +432,6 @@ msgstr "Malayo"
 
 msgid "Maximum cache size"
 msgstr "Tamaño máximo de la caché"
-
-msgid "More info"
-msgstr "Más info"
 
 msgid "Most seeders"
 msgstr "Más semillas"
@@ -669,9 +663,6 @@ msgstr "Se dejó de transmitir"
 
 msgid "Stream type not supported yet"
 msgstr "Tipo de fuente no soportado todavía"
-
-msgid "Streams"
-msgstr "Ver fuentes"
 
 msgid "Subtitle"
 msgstr "Subtítulo"

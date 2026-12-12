@@ -80,8 +80,6 @@ export component AppWindow inherits Window {
     in-out property <int> return-page: 0;
 
     // Inicio
-    in property <Title> hero;
-    in property <bool> has-hero;
     in property <[CatalogRow]> rows;
     in property <string> home-status: @tr("Loading catalogs…");
 
@@ -329,8 +327,6 @@ export component AppWindow inherits Window {
                 Rectangle {
                     vertical-stretch: 1;
                     if root.page == 0: HomePage {
-                        hero: root.hero;
-                        has-hero: root.has-hero;
                         rows: root.rows;
                         status: root.home-status;
                         open(t) => {
