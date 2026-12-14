@@ -107,12 +107,14 @@ pub fn start_core(data_dir: String, listener: Box<dyn CoreListener>) -> Result<(
     if CORE.get().is_some() {
         return Ok(());
     }
-    DesktopEnv::init(PathBuf::from(data_dir)).map_err(|e| CoreError::Init {
+    DesktopEnv::init(PathBuf::from(&data_dir)).map_err(|e| CoreError::Init {
         reason: e.to_string(),
     })?;
     let (runtime, rx) = start_runtime().map_err(|e| CoreError::Init {
         reason: e.to_string(),
     })?;
+    init_logging();
+    log::info!("starting the core in {data_dir}");
     let _ = CORE.set(Core {
         runtime,
         listener,
@@ -187,6 +189,7 @@ pub fn install_addon(manifest_url: String) -> Result<(), CoreError> {
     DesktopEnv::spawn(async move {
         match fetch_manifest(&url).await {
             Ok(manifest) => {
+                log::info!("addon installed: {url}");
                 let descriptor = Descriptor {
                     manifest,
                     transport_url: url,
@@ -198,7 +201,7 @@ pub fn install_addon(manifest_url: String) -> Result<(), CoreError> {
                 });
                 let _ = load_home();
             }
-            Err(e) => eprintln!("[ffi] no se pudo instalar el addon {url}: {e}"),
+            Err(e) => log::warn!("couldn't install the addon {url}: {e}"),
         }
     });
     Ok(())
@@ -215,6 +218,17 @@ async fn fetch_manifest(url: &url::Url) -> Result<Manifest, String> {
     }
     let text = response.text().await.map_err(|e| e.to_string())?;
     serde_json::from_str::<Manifest>(&text).map_err(|e| e.to_string())
+}
+
+/// En Android los mensajes van a logcat con la etiqueta `RustreamCore`
+/// (`adb logcat -s RustreamCore`). En otros sistemas no se inicializa nada.
+fn init_logging() {
+    #[cfg(target_os = "android")]
+    android_logger::init_once(
+        android_logger::Config::default()
+            .with_tag("RustreamCore")
+            .with_max_level(log::LevelFilter::Info),
+    );
 }
 
 /// Rearma el estado de las pantallas y avisa a Kotlin lo que cambió.

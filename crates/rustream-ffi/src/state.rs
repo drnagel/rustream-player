@@ -145,10 +145,12 @@ pub fn home_state(catalogs: &[Catalog<MetaItemPreview>], addons: &[Descriptor]) 
             items: items.iter().take(HOME_ROW_ITEMS).map(title_card).collect(),
         });
     }
-    let status = if !rows.is_empty() {
-        LoadStatus::Ready
-    } else if loading || catalogs.is_empty() {
+    // Sigue en `Loading` mientras falte algún catálogo, aunque ya haya filas: así Kotlin pone
+    // el foco inicial recién cuando el orden de las filas no va a cambiar.
+    let status = if loading || catalogs.is_empty() {
         LoadStatus::Loading
+    } else if !rows.is_empty() {
+        LoadStatus::Ready
     } else {
         LoadStatus::Error
     };
@@ -319,6 +321,14 @@ mod tests {
         assert_eq!(home_state(&loading, &[]).status, LoadStatus::Loading);
         let failed = [page(BASE, "movie", "top", Some(Loadable::Err(())))];
         assert_eq!(home_state(&failed, &[]).status, LoadStatus::Error);
+        let items = vec![preview(r#"{"id":"tt1","type":"movie","name":"M"}"#)];
+        let partial = [
+            page(BASE, "movie", "top", Some(Loadable::Ready(items))),
+            page(BASE, "series", "top", Some(Loadable::Loading)),
+        ];
+        let state = home_state(&partial, &[]);
+        assert_eq!(state.rows.len(), 1);
+        assert_eq!(state.status, LoadStatus::Loading);
     }
 
     #[test]
