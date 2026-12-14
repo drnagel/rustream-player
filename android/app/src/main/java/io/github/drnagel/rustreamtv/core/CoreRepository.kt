@@ -1,0 +1,78 @@
+package io.github.drnagel.rustreamtv.core
+
+import android.content.Context
+import android.util.Log
+import io.github.drnagel.rustreamtv.BuildConfig
+import io.github.drnagel.rustreamtv.ffi.CoreException
+import io.github.drnagel.rustreamtv.ffi.CoreListener
+import io.github.drnagel.rustreamtv.ffi.DetailsState
+import io.github.drnagel.rustreamtv.ffi.HomeState
+import io.github.drnagel.rustreamtv.ffi.LoadStatus
+import io.github.drnagel.rustreamtv.ffi.StreamItem
+import io.github.drnagel.rustreamtv.ffi.TitleCard
+import io.github.drnagel.rustreamtv.ffi.installAddon
+import io.github.drnagel.rustreamtv.ffi.loadHome
+import io.github.drnagel.rustreamtv.ffi.openTitle
+import io.github.drnagel.rustreamtv.ffi.startCore
+import io.github.drnagel.rustreamtv.ffi.streamUrl
+import java.io.File
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Wraps the Rust core. The core calls [CoreListener] from its own threads; the state is
+ * published as [StateFlow]s, which are safe to update from any thread.
+ */
+object CoreRepository : CoreListener {
+    private const val TAG = "RustreamCore"
+
+    private val homeState = MutableStateFlow(HomeState(LoadStatus.LOADING, emptyList()))
+    val home: StateFlow<HomeState> = homeState.asStateFlow()
+
+    private val detailsState = MutableStateFlow<DetailsState?>(null)
+    val details: StateFlow<DetailsState?> = detailsState.asStateFlow()
+
+    private val startError = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = startError.asStateFlow()
+
+    fun start(context: Context) {
+        try {
+            val dir = File(context.filesDir, "core").apply { mkdirs() }
+            startCore(dir.absolutePath, this)
+            loadHome()
+            // Debug builds only, until there is an Addons screen.
+            if (BuildConfig.DEBUG && BuildConfig.DEV_ADDON_URL.isNotEmpty()) {
+                installAddon(BuildConfig.DEV_ADDON_URL)
+            }
+        } catch (e: CoreException) {
+            Log.e(TAG, "Couldn't start the core", e)
+            startError.value = e.message ?: e.toString()
+        }
+    }
+
+    fun open(card: TitleCard) {
+        try {
+            openTitle(card.kind, card.id)
+        } catch (e: CoreException) {
+            Log.e(TAG, "Couldn't open ${card.id}", e)
+        }
+    }
+
+    /** URL to play [stream], or null if it can't be played yet. */
+    fun urlFor(stream: StreamItem): String? =
+        try {
+            streamUrl(stream.index)
+        } catch (e: CoreException) {
+            Log.w(TAG, "No URL for stream ${stream.index}", e)
+            null
+        }
+
+    override fun homeChanged(state: HomeState) {
+        homeState.value = state
+    }
+
+    override fun detailsChanged(state: DetailsState) {
+        detailsState.value = state
+    }
+}

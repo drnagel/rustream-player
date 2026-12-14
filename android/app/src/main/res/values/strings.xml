@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">RustreamTV</string>
+    <string name="loading">Loading…</string>
+    <string name="home_error">Couldn\'t load the catalogs. Check the connection.</string>
+    <string name="core_error">Couldn\'t start Rustream: %1$s</string>
+    <string name="details_error">Couldn\'t load this title\'s information.</string>
+    <string name="no_streams">No streams yet.</string>
+    <string name="streams">Streams</string>
+    <string name="not_supported">Not supported yet</string>
+    <string name="movies">Movies</string>
+    <string name="series">Series</string>
+    <string name="popular_movies">Popular movies</string>
+    <string name="popular_series">Popular series</string>
+    <string name="top_rated_movies">Top rated movies</string>
+    <string name="top_rated_series">Top rated series</string>
+</resources>

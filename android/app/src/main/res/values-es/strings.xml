@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loading">Cargando…</string>
+    <string name="home_error">No se pudieron cargar los catálogos. Revisá la conexión.</string>
+    <string name="core_error">No se pudo iniciar Rustream: %1$s</string>
+    <string name="details_error">No se pudo cargar la información de este título.</string>
+    <string name="no_streams">Todavía no hay fuentes.</string>
+    <string name="streams">Fuentes</string>
+    <string name="not_supported">Todavía no se puede reproducir</string>
+    <string name="movies">Películas</string>
+    <string name="series">Series</string>
+    <string name="popular_movies">Películas populares</string>
+    <string name="popular_series">Series populares</string>
+    <string name="top_rated_movies">Películas mejor valoradas</string>
+    <string name="top_rated_series">Series mejor valoradas</string>
+</resources>
