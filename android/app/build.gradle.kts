@@ -8,6 +8,18 @@ plugins {
 val devAddonUrl = providers.gradleProperty("rustreamDevAddon")
     .getOrElse("https://caching.stremio.net/publicdomainmovies.now.sh/manifest.json")
 
+// ABIs to build the Rust core for. Debug builds one ABI, the one the emulator on this machine
+// runs (arm64-v8a on Apple Silicon and other ARM hosts, x86_64 elsewhere); release builds all.
+// Override with -PrustreamAbis=arm64-v8a,armeabi-v7a,...
+fun abisFor(variant: String): List<String> =
+    providers.gradleProperty("rustreamAbis").orNull?.split(",")?.map { it.trim() }
+        ?: if (variant == "Debug") {
+            val arch = System.getProperty("os.arch").lowercase()
+            listOf(if (arch == "aarch64" || arch == "arm64") "arm64-v8a" else "x86_64")
+        } else {
+            listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        }
+
 android {
     namespace = "io.github.drnagel.rustreamtv"
     compileSdk = 35
@@ -21,12 +33,16 @@ android {
     }
 
     buildTypes {
+        // Only the ABIs the Rust core was built for go in the APK, so it can't be installed
+        // where librustream_ffi.so is missing (JNA and AndroidX bring their own for more ABIs).
         debug {
             buildConfigField("String", "DEV_ADDON_URL", "\"$devAddonUrl\"")
+            ndk { abiFilters += abisFor("Debug") }
         }
         release {
             buildConfigField("String", "DEV_ADDON_URL", "\"\"")
             isMinifyEnabled = false
+            ndk { abiFilters += abisFor("Release") }
         }
     }
 
@@ -64,16 +80,10 @@ dependencies {
 // --- Rust core ------------------------------------------------------------------------------
 // `cargo ndk` builds crates/rustream-ffi for each ABI into jniLibs; then `uniffi-bindgen`
 // generates the Kotlin bindings from one of the .so files.
-// Debug builds only x86_64 (the emulator); override with -PrustreamAbis=arm64-v8a,...
 
 val repoRoot: File = rootDir.parentFile
 val jniLibsDir: File = file("src/main/jniLibs")
 val bindingsDir = layout.buildDirectory.dir("generated/uniffi")
-
-fun abisFor(variant: String): List<String> =
-    providers.gradleProperty("rustreamAbis").orNull?.split(",")?.map { it.trim() }
-        ?: if (variant == "Debug") listOf("x86_64")
-        else listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 
 listOf("Debug", "Release").forEach { variant ->
     val abis = abisFor(variant)
@@ -87,6 +97,8 @@ listOf("Debug", "Release").forEach { variant ->
             listOf("cargo", "ndk") + targets +
                 listOf("-P", "24", "-o", jniLibsDir.path, "build", "-p", "rustream-ffi", "--release")
         )
+        // AGP can't strip the .so without its own NDK, so Cargo does it (14 MB -> a few MB).
+        environment("CARGO_PROFILE_RELEASE_STRIP", "symbols")
         if (variant == "Debug") {
             // Full LTO is slow and not needed for testing.
             environment("CARGO_PROFILE_RELEASE_LTO", "false")
