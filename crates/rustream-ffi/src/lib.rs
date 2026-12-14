@@ -38,31 +38,32 @@ pub trait CoreListener: Send + Sync {
     fn details_changed(&self, state: DetailsState);
 }
 
-/// Errores que ve Kotlin.
+/// Errores que ve Kotlin. Los campos no se llaman `message` porque chocan con
+/// `Throwable.message` en las excepciones que genera UniFFI.
 #[derive(Debug, uniffi::Error)]
 pub enum CoreError {
     /// Falta llamar a `start_core`.
     NotStarted,
     /// No se pudo arrancar el núcleo (carpeta de datos, almacenamiento).
-    Init { message: String },
+    Init { reason: String },
     /// Pedido inválido (URL, índice de fuente).
-    Invalid { message: String },
+    Invalid { reason: String },
 }
 
 impl std::fmt::Display for CoreError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             CoreError::NotStarted => write!(f, "the core isn't started"),
-            CoreError::Init { message } | CoreError::Invalid { message } => f.write_str(message),
+            CoreError::Init { reason } | CoreError::Invalid { reason } => f.write_str(reason),
         }
     }
 }
 
 impl std::error::Error for CoreError {}
 
-fn invalid(message: impl Into<String>) -> CoreError {
+fn invalid(reason: impl Into<String>) -> CoreError {
     CoreError::Invalid {
-        message: message.into(),
+        reason: reason.into(),
     }
 }
 
@@ -107,10 +108,10 @@ pub fn start_core(data_dir: String, listener: Box<dyn CoreListener>) -> Result<(
         return Ok(());
     }
     DesktopEnv::init(PathBuf::from(data_dir)).map_err(|e| CoreError::Init {
-        message: e.to_string(),
+        reason: e.to_string(),
     })?;
     let (runtime, rx) = start_runtime().map_err(|e| CoreError::Init {
-        message: e.to_string(),
+        reason: e.to_string(),
     })?;
     let _ = CORE.set(Core {
         runtime,
