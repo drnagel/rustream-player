@@ -133,6 +133,12 @@ The mouse's back and forward buttons move between pages. In lists, the middle bu
 | [`packaging`](packaging) | Icons, macOS bundle script, Windows installer, release notes |
 | [`vendor`](vendor) | Patched dependencies (see [`vendor/README.md`](vendor/README.md)) |
 
+## Contributing and roadmap
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to set up, test and send changes.
+
+**RustreamTV**, a version for Android TV and Google TV controlled with the remote, is planned and reuses the core, addons and torrent server of the desktop app. Its plan is in [docs/rustreamtv/PLAN.md](docs/rustreamtv/PLAN.md).
+
 ## Privacy
 
 Rustream only connects to the addons you install, the torrent peers and stream URLs of what you play, and GitHub to check for updates (you can turn that off). There is no account, no analytics and no tracking.

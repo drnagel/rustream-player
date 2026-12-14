@@ -3,6 +3,6 @@ target/
 dist/
 
 # Notas de trabajo y prototipos: solo locales, no van al repositorio público.
-CLAUDE.md
-PLAN.md
-prototypes/
+/CLAUDE.md
+/PLAN.md
+/prototypes/

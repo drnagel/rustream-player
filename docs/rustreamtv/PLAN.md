@@ -1,0 +1,137 @@
+# RustreamTV: plan for Android TV / Google TV
+
+RustreamTV is the TV version of Rustream Player: the same addons, library, progress and torrent streaming, with an interface made to be used from the couch with a remote control.
+
+This document is the starting point for that work. Read [`CONTRIBUTING.md`](../../CONTRIBUTING.md) first for how the project works in general.
+
+**Status:** not started. The desktop app (macOS, Windows, Linux) is at 0.5.x and its crates are the base to build on.
+
+## Goals
+
+- An Android app for Android TV and Google TV, controlled with the D-pad remote (no mouse, no touch).
+- Same features as the desktop app where they make sense on a TV: Home with catalog rows, Discover, Search, title details with seasons, episodes and streams, Library, Continue watching, Addons, Settings, the player with subtitles and audio tracks, next episode, and torrent streaming.
+- Light enough for low-end streaming sticks (see [Reference device](#reference-device)).
+- English and Spanish, like the desktop app.
+- No account and no telemetry. Everything stays on the device.
+- Distributed as an APK attached to the GitHub release. The Play Store can come later; apps that stream torrents get extra scrutiny in review.
+
+Out of scope for the first version: Chromecast sending (the TV is already the screen), debrid-specific features, transcoding, and the in-app updater.
+
+## Reference device
+
+The first target is a low-end Google TV stick, so that anything that works there works everywhere:
+
+- **Onn Full HD Streaming Stick (3rd generation), Google TV.**
+- 4-core Cortex-A35, Mali-G31 MP2 GPU (probably an Amlogic S805X2), **1.5 GB RAM**, **8 GB storage**, 1080p output, Wi-Fi 5, voice remote.
+
+To confirm on the real device in the first steps:
+
+- Android version and API level (the listing says 10; these sticks often ship Android TV 12). Aim for **minSdk 24** (Android 7) or higher if there's a reason.
+- **Which ABIs it runs:** `adb shell getprop ro.product.cpu.abilist`. Low-RAM Android TV builds often run a **32-bit userland** even on a 64-bit CPU. In that case the Rust libraries must also be built for `armeabi-v7a`.
+- Hardware decoding: H.264, HEVC (8 and 10 bit), VP9, AV1. Check with an app such as "Codec Info" or with ExoPlayer's logs.
+- How much RAM is really free for the app, and how much storage is free after the system and other apps.
+
+## Architecture
+
+### What is reused from the desktop app (Rust)
+
+| Crate | What it gives the TV app | Notes for Android |
+|---|---|---|
+| [`rustream-env`](../../crates/rustream-env) | stremio-core running: addons, catalogs, library, progress, Continue watching, addon subtitles, next episode. `DesktopEnv` (networking with reqwest + rustls, storage as one JSON file per key, tokio tasks) and `DesktopModel` with its actions. | Portable as is: `DesktopEnv::init(storage_dir)` only needs a folder, for example `context.filesDir`. The name says "desktop" but nothing in it is desktop-only. |
+| [`rustream-server`](../../crates/rustream-server) | Torrent streaming over HTTP on `127.0.0.1:11570` (librqbit), with HTTP range support. | `start(Config::new(cache_dir))` with a folder in the app's storage. The cache needs a size limit on the TV (see [Torrent cache](#torrent-cache)). |
+| `crates/rustream-app/src/streams.rs` | Parses the free text addons put in their streams: quality, file name, size, seeders, source, languages, HDR/HEVC, debrid cache flags. Has unit tests. | Lives inside the desktop app today. Move it, and other pure logic you need (the subtitle language table `LANGUAGES` in `playback.rs`, `format_size`, settings types), to a new shared crate such as `crates/rustream-common`, and make `rustream-app` use it from there. |
+
+stremio-core already runs on Android in other apps, so compiling it for Android targets is expected to work.
+
+### What is new
+
+- **UI in Kotlin with Jetpack Compose for TV** (`androidx.tv:tv-material`). It solves D-pad focus and navigation, focus rings and TV layouts.
+- **Player: AndroidX Media3 / ExoPlayer.** It uses the device's hardware decoders, which matters a lot on a slow stick. Subtitles: SRT, WebVTT, SSA/ASS (basic styling) and embedded tracks.
+  - Alternative: libmpv for Android plays more formats and renders ASS fully, but it is heavier and harder to integrate, and its build is usually GPL. Start with Media3; revisit only if real content fails.
+- **Rust ↔ Kotlin bridge:** a new crate `crates/rustream-ffi` (`cdylib`) built with [UniFFI](https://mozilla.github.io/uniffi-rs/) (or plain JNI). It does the same job as `crates/rustream-app/src/bridge.rs` on desktop:
+  - Kotlin sends actions (load a catalog, open a title, play a stream, add to library, report playback time…).
+  - Rust sends back ready-to-draw state when the core changes (a `NewState` event), as plain data classes, so that Kotlin doesn't need to know stremio-core's types.
+  - Images (posters, backgrounds) are loaded by Kotlin (Coil) from the URLs in that state, not by Rust.
+- **Android project** in a new `android/` folder at the root of this repository (Gradle, Kotlin DSL), so the Rust crates and the app stay in one place and change together.
+
+```text
+rustream-player/
+├── crates/
+│   ├── rustream-env        (shared, unchanged)
+│   ├── rustream-server     (shared, add cache limits)
+│   ├── rustream-common     (new: pure logic moved out of rustream-app)
+│   ├── rustream-ffi        (new: UniFFI bindings for Android)
+│   └── rustream-app        (desktop only)
+└── android/                (new: Gradle project, Compose for TV + Media3)
+```
+
+The desktop app must keep building and passing CI at every step: shared crates only get changes that are good for both apps.
+
+### How the desktop app talks to the core (to copy the pattern)
+
+Read these files in this order to understand the flow before writing the bridge:
+
+1. `crates/rustream-env/src/model.rs`: `DesktopModel` (the fields `ctx`, `continue_watching_preview`, `board`, `search`, `discover`, `meta_details`, `player`), `start_runtime()` and the helper actions in `model::actions`.
+2. `crates/rustream-app/src/main.rs`: startup (data folder, `DesktopEnv::init`, `start_runtime`, torrent server).
+3. `crates/rustream-app/src/bridge.rs`: each core event schedules a `refresh` that rebuilds what the screen shows from the model. Home rows, the details page, streams and episodes are built there.
+4. `crates/rustream-app/src/playback.rs`: a playback `Session`. When the stream came from an addon, it loads the core's `Player` model and sends it `TimeChanged`, `PausedChanged`, `Ended`… so progress, Continue watching and next episode work. It also builds the torrent URL (`/{infoHash}/{fileIdx}` on the local server) the same way stremio-core does.
+
+### Android-specific details
+
+- **Building Rust for Android:** install the NDK and [`cargo-ndk`](https://github.com/bbqsrc/cargo-ndk), add the targets (`rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android`; the last one is for the emulator), and build the `.so` files into `android/app/src/main/jniLibs/`. A Gradle task can run `cargo ndk` so that one `./gradlew assembleDebug` does everything. The TLS crates (rustls with ring or aws-lc) need the NDK's clang, and aws-lc may also need CMake.
+- **Cleartext to localhost:** the torrent server speaks plain HTTP on `127.0.0.1`. Android blocks cleartext by default, so add a `network_security_config.xml` that allows cleartext only for `127.0.0.1` and `localhost`.
+- **Manifest:** `INTERNET` permission, `android.software.leanback` feature (`required="false"`), `android.hardware.touchscreen` (`required="false"`), a `LEANBACK_LAUNCHER` intent filter, and a TV **banner** (320×180) besides the icon. The icons are in [`packaging/icons`](../../packaging/icons) (source `icon.svg`).
+- **Lifecycle:** Android can kill the app at any time when it is in the background. Save progress often (the core already does it on every time update) and don't rely on "on exit" code.
+- **Memory:** 1.5 GB is the whole device. Keep few decoded images (Coil with a small memory cache and downsampling to the size actually drawn), small posters, and no heavy animations. On desktop, each decoded poster took about 0.5 MB and loading every item of every catalog went over 1 GB; Home rows are now limited to 20 items. Do the same here. Keep Media3's buffer moderate too.
+- **Data locations:** core storage in `filesDir`, torrent cache in `filesDir` or `getExternalFilesDir(null)` (not `cacheDir`, which the system can clear in the middle of a download).
+
+## Torrent cache
+
+The stick has 8 GB in total, so the desktop behavior (unlimited cache, optionally emptied on exit) is not enough:
+
+- A **cache size limit of 4 to 5 GB**, adjustable in Settings within that range, and never more than 60% of the storage that is actually free.
+- While playing, **delete the oldest data first** to make room: other torrents first, then parts of the current file that were already played.
+- **Empty the cache when the app starts and when it has been in the background for a while**, because Android doesn't give a reliable "on exit".
+- Files that don't make sense on a 1080p stick (4K, remuxes of tens of GB) should be filtered out or shown with a warning in the stream list. `streams.rs` already detects quality and size.
+
+librqbit doesn't evict pieces of a file that is still being streamed. This needs to be designed in `rustream-server` (the eviction strategy, and how it interacts with librqbit's piece tracking). Direct links and debrid streams don't use the cache and work without these limits.
+
+## Roadmap
+
+Each step ends with something that runs, reviewed in a pull request.
+
+1. **Proof of concept (emulator).**
+   - `android/` project with Compose for TV, opening on the Android TV emulator.
+   - `rustream-ffi` with UniFFI: start the core with a data folder, load the Home catalogs and show one row of posters.
+   - Open a title and play a direct stream with Media3, controlled with the remote (D-pad, OK, Back).
+2. **Real device check.** Install the APK on the reference stick (`adb install`, or the Downloader app). Measure memory, startup time and scrolling, and check hardware decoding. Write the findings down in this document.
+3. **Screens.** Home with rows (and "See all" opening Discover), details with seasons, episodes and streams, Search (on-screen keyboard and voice input), Library, Addons (install by pasting a manifest URL), Settings. Continue watching on Home.
+4. **Full player.** Subtitles (embedded and from addons, choice of language, size and position), audio tracks, progress saved to the library, resume, next episode, marking as watched.
+5. **Torrents.** Start `rustream-server` on the device, play torrents from addons, and add the [cache limits](#torrent-cache).
+6. **Packaging and CI.**
+   - Icon and TV banner, app name "RustreamTV", application id `io.github.drnagel.rustreamtv`.
+   - A CI job that builds the APK on pull requests that touch `android/` or the shared crates.
+   - A release workflow that builds a signed APK when a `tv-v*` tag is pushed (the desktop release uses `v*` tags, so they don't collide). The signing key is kept as a repository secret, set up by the maintainer.
+   - Translations: English and Spanish in `res/values/strings.xml` and `res/values-es/strings.xml`.
+
+## Testing
+
+- **Content:** use only free content for tests: the *Night of the Living Dead* (1968) title (`movie/tt0063350`) with the "Public Domain Movies" addon, which has subtitles on OpenSubtitles, and the Sintel torrent (info hash `08ada5a7a6183aae1e09d831df6748d566095a10`, file index 5). Don't use copyrighted content in tests, screenshots or issues.
+- **Emulator:** the Android TV (1080p) system image in Android Studio's Device Manager. The emulator's keyboard arrows and Enter work as the D-pad.
+- **Torrent server alone:** `cargo run -p rustream-server --example serve -- <folder>` runs it on desktop, useful to try changes to the cache before trying them on Android.
+- **Rust tests:** `cargo test --workspace` must keep passing; add tests for any logic moved to `rustream-common` or added to the server.
+
+## Rules that also apply here
+
+- Don't use Stremio's name or logo anywhere (app name, icons, store listing). Rustream is not affiliated with Stremio.
+- No telemetry, no account, no calls to Stremio's servers.
+- Licenses: Media3 and Compose are Apache-2.0 (fine with MIT). If libmpv is ever used on Android, check the license of the build (usually GPL) before shipping it. Add new third-party components to [`packaging/THIRD-PARTY-NOTICES.md`](../../packaging/THIRD-PARTY-NOTICES.md).
+
+## Open questions
+
+Decide these during steps 1 and 2 and write the answer here:
+
+- UniFFI or hand-written JNI for the bridge.
+- minSdk and ABIs, after checking the real device.
+- Whether ExoPlayer's ASS rendering is good enough, or if anime-style subtitles need something else.
+- Exact torrent cache eviction strategy in librqbit.
