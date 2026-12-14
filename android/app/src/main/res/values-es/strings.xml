@@ -13,4 +13,27 @@
     <string name="popular_series">Series populares</string>
     <string name="top_rated_movies">Películas mejor valoradas</string>
     <string name="top_rated_series">Series mejor valoradas</string>
+    <string name="menu_home">Inicio</string>
+    <string name="menu_search">Buscar</string>
+    <string name="menu_library">Biblioteca</string>
+    <string name="menu_addons">Addons</string>
+    <string name="continue_watching">Seguir viendo</string>
+    <string name="search_hint">Buscar películas y series</string>
+    <string name="search_empty">Escribí algo y apretá Buscar.</string>
+    <string name="no_results">Sin resultados.</string>
+    <string name="library_empty">Tu biblioteca está vacía. Agregá títulos desde su ficha.</string>
+    <string name="add_to_library">Agregar a la biblioteca</string>
+    <string name="remove_from_library">Quitar de la biblioteca</string>
+    <string name="season">Temporada %1$d</string>
+    <string name="specials">Especiales</string>
+    <string name="episode">%1$d. %2$s</string>
+    <string name="addon_url_hint">URL del manifest del addon (https://…/manifest.json)</string>
+    <string name="install">Instalar</string>
+    <string name="installing">Instalando…</string>
+    <string name="uninstall">Desinstalar</string>
+    <string name="protected_addon">Incluido</string>
+    <string name="episodes">Episodios</string>
+    <string name="pick_episode">Elegí un episodio para ver sus fuentes.</string>
+    <string name="confirm_uninstall">Apretá OK de nuevo para desinstalar</string>
+    <string name="search">Buscar</string>
 </resources>

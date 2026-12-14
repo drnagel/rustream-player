@@ -3,6 +3,7 @@ package io.github.drnagel.rustreamtv.core
 import android.content.Context
 import android.util.Log
 import io.github.drnagel.rustreamtv.BuildConfig
+import io.github.drnagel.rustreamtv.ffi.AddonItem
 import io.github.drnagel.rustreamtv.ffi.CoreException
 import io.github.drnagel.rustreamtv.ffi.CoreListener
 import io.github.drnagel.rustreamtv.ffi.DetailsState
@@ -12,9 +13,13 @@ import io.github.drnagel.rustreamtv.ffi.StreamItem
 import io.github.drnagel.rustreamtv.ffi.TitleCard
 import io.github.drnagel.rustreamtv.ffi.installAddon
 import io.github.drnagel.rustreamtv.ffi.loadHome
+import io.github.drnagel.rustreamtv.ffi.openEpisode as coreOpenEpisode
 import io.github.drnagel.rustreamtv.ffi.openTitle
+import io.github.drnagel.rustreamtv.ffi.search as coreSearch
+import io.github.drnagel.rustreamtv.ffi.setInLibrary as coreSetInLibrary
 import io.github.drnagel.rustreamtv.ffi.startCore
 import io.github.drnagel.rustreamtv.ffi.streamUrl
+import io.github.drnagel.rustreamtv.ffi.uninstallAddon
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,8 +32,17 @@ import kotlinx.coroutines.flow.asStateFlow
 object CoreRepository : CoreListener {
     private const val TAG = "RustreamCore"
 
-    private val homeState = MutableStateFlow(HomeState(LoadStatus.LOADING, emptyList()))
+    private val homeState = MutableStateFlow(HomeState(LoadStatus.LOADING, emptyList(), emptyList()))
     val home: StateFlow<HomeState> = homeState.asStateFlow()
+
+    private val searchState = MutableStateFlow(HomeState(LoadStatus.LOADING, emptyList(), emptyList()))
+    val search: StateFlow<HomeState> = searchState.asStateFlow()
+
+    private val libraryState = MutableStateFlow<List<TitleCard>>(emptyList())
+    val library: StateFlow<List<TitleCard>> = libraryState.asStateFlow()
+
+    private val addonsState = MutableStateFlow<List<AddonItem>>(emptyList())
+    val addons: StateFlow<List<AddonItem>> = addonsState.asStateFlow()
 
     private val detailsState = MutableStateFlow<DetailsState?>(null)
     val details: StateFlow<DetailsState?> = detailsState.asStateFlow()
@@ -41,7 +55,7 @@ object CoreRepository : CoreListener {
             val dir = File(context.filesDir, "core").apply { mkdirs() }
             startCore(dir.absolutePath, this)
             loadHome()
-            // Debug builds only, until there is an Addons screen.
+            // Debug builds only: the test addon (see PLAN.md).
             if (BuildConfig.DEBUG && BuildConfig.DEV_ADDON_URL.isNotEmpty()) {
                 installAddon(BuildConfig.DEV_ADDON_URL)
             }
@@ -61,6 +75,33 @@ object CoreRepository : CoreListener {
         }
     }
 
+    fun openEpisode(videoId: String) = call("open episode $videoId") { coreOpenEpisode(videoId) }
+
+    fun setInLibrary(inLibrary: Boolean) = call("change the library") { coreSetInLibrary(inLibrary) }
+
+    fun search(query: String) {
+        if (query.isNotBlank()) call("search") { coreSearch(query) }
+    }
+
+    /** Installs an addon from its manifest URL; returns the error to show, or null. */
+    fun install(url: String): String? =
+        try {
+            installAddon(url)
+            null
+        } catch (e: CoreException) {
+            e.message ?: e.toString()
+        }
+
+    fun uninstall(addon: AddonItem) = call("uninstall ${addon.url}") { uninstallAddon(addon.url) }
+
+    private inline fun call(what: String, action: () -> Unit) {
+        try {
+            action()
+        } catch (e: CoreException) {
+            Log.w(TAG, "Couldn't $what", e)
+        }
+    }
+
     /** URL to play [stream], or null if it can't be played yet. */
     fun urlFor(stream: StreamItem): String? =
         try {
@@ -76,5 +117,17 @@ object CoreRepository : CoreListener {
 
     override fun detailsChanged(state: DetailsState) {
         detailsState.value = state
+    }
+
+    override fun searchChanged(state: HomeState) {
+        searchState.value = state
+    }
+
+    override fun libraryChanged(items: List<TitleCard>) {
+        libraryState.value = items
+    }
+
+    override fun addonsChanged(addons: List<AddonItem>) {
+        addonsState.value = addons
     }
 }

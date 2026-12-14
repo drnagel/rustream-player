@@ -59,7 +59,7 @@ fun HomeScreen(onOpen: (TitleCard) -> Unit) {
         waitedEnough = true
     }
 
-    if (state.rows.isEmpty()) {
+    if (state.rows.isEmpty() && state.continueWatching.isEmpty()) {
         val message = when {
             error != null -> stringResource(R.string.core_error, error.orEmpty())
             state.status == LoadStatus.ERROR -> stringResource(R.string.home_error)
@@ -74,16 +74,26 @@ fun HomeScreen(onOpen: (TitleCard) -> Unit) {
     // Focus goes back to the card the user last moved to, if it's still there, else to the
     // first card. It waits until every catalog has answered, because rows that arrive later
     // can be inserted above and move the focused card down (the core keeps the addon order).
+    if (state.rows.isEmpty()) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 32.dp)) {
+            item {
+                TitleRow(stringResource(R.string.continue_watching), state.continueWatching, onOpen)
+            }
+        }
+        return
+    }
     val targetRow = state.rows.indexOfFirst { rowKey(it) == FocusMemory.homeRow }
         .takeIf { it >= 0 } ?: 0
     val targetCard = state.rows[targetRow].items.indexOfFirst { it.id == FocusMemory.homeCard }
         .takeIf { it >= 0 } ?: 0
     val targetKey = "${rowKey(state.rows[targetRow])}|${state.rows[targetRow].items.getOrNull(targetCard)?.id}"
     val ready = state.status != LoadStatus.LOADING || waitedEnough
+    // "Continue watching" goes first, above the catalogs.
+    val rowOffset = if (state.continueWatching.isEmpty()) 0 else 1
 
     LaunchedEffect(ready, targetKey) {
         if (!ready || userMoved || autoFocused == targetKey) return@LaunchedEffect
-        listState.scrollToItem(targetRow)
+        listState.scrollToItem(targetRow + rowOffset)
         rowStates[rowKey(state.rows[targetRow])]?.scrollToItem(targetCard)
         withFrameNanos { }
         autoFocused = targetKey
@@ -96,6 +106,16 @@ fun HomeScreen(onOpen: (TitleCard) -> Unit) {
         contentPadding = PaddingValues(vertical = 32.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
+        if (state.continueWatching.isNotEmpty()) {
+            item(key = "continue-watching") {
+                TitleRow(
+                    title = stringResource(R.string.continue_watching),
+                    cards = state.continueWatching,
+                    onOpen = onOpen,
+                    onFocus = { userMoved = true },
+                )
+            }
+        }
         itemsIndexed(state.rows, key = { _, row -> rowKey(row) }) { rowIndex, row ->
             val key = rowKey(row)
             Column(Modifier.fillMaxWidth()) {
@@ -137,7 +157,7 @@ fun HomeScreen(onOpen: (TitleCard) -> Unit) {
 private fun rowKey(row: CatalogRow) = "${row.addonName}/${row.kind}/${row.catalogId}"
 
 @Composable
-private fun PosterCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun PosterCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Card(
         onClick = onClick,
         modifier = modifier
@@ -168,7 +188,7 @@ private fun PosterCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier 
 }
 
 @Composable
-private fun rowTitle(row: CatalogRow): String {
+internal fun rowTitle(row: CatalogRow): String {
     val kind = when (row.kind) {
         "movie" -> stringResource(R.string.movies)
         "series" -> stringResource(R.string.series)
