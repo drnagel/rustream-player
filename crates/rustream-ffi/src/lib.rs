@@ -5,6 +5,7 @@
 //! de las pantallas y se lo pasa a Kotlin por [`CoreListener`] (solo si cambió algo).
 //!
 //! Paso 1 (prueba de concepto): inicio, ficha de una película y fuentes directas.
+//! Paso 3: búsqueda, biblioteca, "Seguir viendo", episodios de series y addons.
 
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
@@ -14,6 +15,7 @@ use futures::StreamExt;
 use rustream_env::model::{
     actions, start_runtime, CoreEvent, CoreRuntime, DesktopModel, DesktopModelField,
 };
+use rustream_env::stremio_core::models::common::Loadable;
 use rustream_env::stremio_core::runtime::msg::{Action, ActionCtx};
 use rustream_env::stremio_core::runtime::RuntimeAction;
 use rustream_env::stremio_core::types::addon::{Descriptor, Manifest};
@@ -22,7 +24,9 @@ use rustream_env::DesktopEnv;
 
 mod state;
 
-pub use state::{CatalogRow, DetailsState, HomeState, LoadStatus, StreamItem, TitleCard};
+pub use state::{
+    AddonItem, CatalogRow, DetailsState, Episode, HomeState, LoadStatus, StreamItem, TitleCard,
+};
 
 uniffi::setup_scaffolding!();
 
@@ -36,6 +40,9 @@ const REFRESH_DELAY: Duration = Duration::from_millis(40);
 pub trait CoreListener: Send + Sync {
     fn home_changed(&self, state: HomeState);
     fn details_changed(&self, state: DetailsState);
+    fn search_changed(&self, state: HomeState);
+    fn library_changed(&self, items: Vec<TitleCard>);
+    fn addons_changed(&self, addons: Vec<AddonItem>);
 }
 
 /// Errores que ve Kotlin. Los campos no se llaman `message` porque chocan con
@@ -81,6 +88,9 @@ struct View {
     open: Option<(String, String)>,
     details: Option<DetailsState>,
     streams: Vec<Stream>,
+    search: Option<HomeState>,
+    library: Option<Vec<TitleCard>>,
+    addons: Option<Vec<AddonItem>>,
 }
 
 static CORE: OnceLock<Core> = OnceLock::new();
@@ -157,6 +167,93 @@ pub fn open_title(kind: String, id: String) -> Result<(), CoreError> {
     core.listener
         .details_changed(DetailsState::loading(&kind, &id));
     dispatch(actions::load_meta_details(&kind, &id))
+}
+
+/// Pide las fuentes de un episodio de la serie abierta.
+#[uniffi::export]
+pub fn open_episode(video_id: String) -> Result<(), CoreError> {
+    let core = core()?;
+    let (kind, id) = {
+        let mut view = lock(&core.view);
+        view.streams.clear();
+        view.open
+            .clone()
+            .ok_or_else(|| invalid("no title is open"))?
+    };
+    dispatch(actions::load_video_streams(&kind, &id, &video_id))
+}
+
+/// Agrega a la biblioteca (o quita) el título abierto.
+#[uniffi::export]
+pub fn set_in_library(in_library: bool) -> Result<(), CoreError> {
+    let core = core()?;
+    let (_, id) = lock(&core.view)
+        .open
+        .clone()
+        .ok_or_else(|| invalid("no title is open"))?;
+    let action = if in_library {
+        let preview = {
+            let model = core
+                .runtime
+                .model()
+                .map_err(|_| invalid("the core is busy"))?;
+            model
+                .meta_details
+                .meta_items
+                .iter()
+                .find_map(|m| match &m.content {
+                    Some(Loadable::Ready(meta)) if meta.preview.id == id => {
+                        Some(meta.preview.clone())
+                    }
+                    _ => None,
+                })
+        };
+        ActionCtx::AddToLibrary(preview.ok_or_else(|| invalid("the title hasn't loaded yet"))?)
+    } else {
+        ActionCtx::RemoveFromLibrary(id)
+    };
+    dispatch(RuntimeAction {
+        field: None,
+        action: Action::Ctx(action),
+    })
+}
+
+/// Busca en los addons que soportan búsqueda. El resultado llega por `search_changed`.
+#[uniffi::export]
+pub fn search(query: String) -> Result<(), CoreError> {
+    let query = query.trim();
+    if query.is_empty() {
+        return Err(invalid("empty search"));
+    }
+    dispatch(actions::search(query))?;
+    dispatch(actions::load_catalogs_range(
+        DesktopModelField::Search,
+        0..BOARD_CATALOGS,
+    ))
+}
+
+/// Desinstala un addon (los protegidos no).
+#[uniffi::export]
+pub fn uninstall_addon(url: String) -> Result<(), CoreError> {
+    let core = core()?;
+    let descriptor = {
+        let model = core
+            .runtime
+            .model()
+            .map_err(|_| invalid("the core is busy"))?;
+        model
+            .ctx
+            .profile
+            .addons
+            .iter()
+            .find(|a| a.transport_url.as_str() == url && !a.flags.protected)
+            .cloned()
+    };
+    let descriptor = descriptor.ok_or_else(|| invalid("unknown or protected addon"))?;
+    dispatch(RuntimeAction {
+        field: None,
+        action: Action::Ctx(ActionCtx::UninstallAddon(descriptor)),
+    })
 }
 
 /// URL para reproducir la fuente `index` de la ficha abierta. En el paso 1 solo fuentes
@@ -238,18 +335,30 @@ fn refresh() {
     };
     let open = lock(&core.view).open.clone();
     // Se arma todo con el modelo bloqueado y se llama a Kotlin después, sin el bloqueo.
-    let (home, details) = {
+    let (home, details, search, library, addon_list) = {
         let Ok(model) = core.runtime.model() else {
             return;
         };
         let addons = &model.ctx.profile.addons;
-        let home = state::home_state(&model.board.catalogs, addons);
-        let details = open
-            .as_ref()
-            .map(|(kind, id)| state::details_state(&model.meta_details, kind, id, addons));
-        (home, details)
+        let mut home = state::home_state(&model.board.catalogs, addons);
+        home.continue_watching = state::continue_watching(&model.continue_watching_preview.items);
+        let details = open.as_ref().map(|(kind, id)| {
+            let (mut details, streams) =
+                state::details_state(&model.meta_details, kind, id, addons);
+            details.in_library = model
+                .ctx
+                .library
+                .items
+                .get(id)
+                .is_some_and(|i| !i.removed && !i.temp);
+            (details, streams)
+        });
+        let search = state::home_state(&model.search.catalogs, addons);
+        let library = state::library_cards(&model.ctx.library);
+        let addon_list = state::addon_items(addons);
+        (home, details, search, library, addon_list)
     };
-    let (home_changed, details_changed) = {
+    let (home_changed, details_changed, search_changed, library_changed, addons_changed) = {
         let mut view = lock(&core.view);
         let home_changed = view.home.as_ref() != Some(&home);
         if home_changed {
@@ -264,7 +373,16 @@ fn refresh() {
                 details_changed = Some(state);
             }
         }
-        (home_changed, details_changed)
+        let search_changed = changed(&mut view.search, &search);
+        let library_changed = changed(&mut view.library, &library);
+        let addons_changed = changed(&mut view.addons, &addon_list);
+        (
+            home_changed,
+            details_changed,
+            search_changed,
+            library_changed,
+            addons_changed,
+        )
     };
     if home_changed {
         core.listener.home_changed(home);
@@ -272,4 +390,22 @@ fn refresh() {
     if let Some(state) = details_changed {
         core.listener.details_changed(state);
     }
+    if search_changed {
+        core.listener.search_changed(search);
+    }
+    if library_changed {
+        core.listener.library_changed(library);
+    }
+    if addons_changed {
+        core.listener.addons_changed(addon_list);
+    }
+}
+
+/// Guarda `new` en `last` si cambió; devuelve si cambió.
+fn changed<T: PartialEq + Clone>(last: &mut Option<T>, new: &T) -> bool {
+    if last.as_ref() == Some(new) {
+        return false;
+    }
+    *last = Some(new.clone());
+    true
 }

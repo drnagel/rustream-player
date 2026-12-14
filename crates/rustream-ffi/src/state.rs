@@ -4,8 +4,10 @@
 
 use rustream_env::stremio_core::models::catalogs_with_extra::Catalog;
 use rustream_env::stremio_core::models::common::{Loadable, ResourceLoadable};
+use rustream_env::stremio_core::models::continue_watching_preview::Item as ContinueItem;
 use rustream_env::stremio_core::models::meta_details::MetaDetails;
 use rustream_env::stremio_core::types::addon::Descriptor;
+use rustream_env::stremio_core::types::library::{LibraryBucket, LibraryItem};
 use rustream_env::stremio_core::types::resource::{
     MetaItemPreview, Stream, StreamSource as CoreSource,
 };
@@ -48,6 +50,28 @@ pub struct CatalogRow {
 pub struct HomeState {
     pub status: LoadStatus,
     pub rows: Vec<CatalogRow>,
+    /// "Seguir viendo": títulos empezados de la biblioteca (vacío en la búsqueda).
+    pub continue_watching: Vec<TitleCard>,
+}
+
+/// Un episodio de una serie.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Episode {
+    pub video_id: String,
+    pub season: u32,
+    pub episode: u32,
+    pub title: String,
+    pub thumbnail_url: Option<String>,
+}
+
+/// Un addon instalado.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AddonItem {
+    pub url: String,
+    pub name: String,
+    pub description: Option<String>,
+    /// Los addons protegidos (Cinemeta, etc.) no se pueden desinstalar.
+    pub removable: bool,
 }
 
 /// Una fuente de la ficha, tal como la da el addon. `index` es lo que se le pasa a
@@ -70,6 +94,11 @@ pub struct DetailsState {
     pub background_url: Option<String>,
     pub status: LoadStatus,
     pub streams: Vec<StreamItem>,
+    /// Episodios, si es una serie (ordenados por temporada y número; los especiales al final).
+    pub episodes: Vec<Episode>,
+    /// El episodio elegido, cuyas fuentes están en `streams`.
+    pub video_id: Option<String>,
+    pub in_library: bool,
 }
 
 impl DetailsState {
@@ -83,6 +112,9 @@ impl DetailsState {
             background_url: None,
             status: LoadStatus::Loading,
             streams: vec![],
+            episodes: vec![],
+            video_id: None,
+            in_library: false,
         }
     }
 }
@@ -154,7 +186,52 @@ pub fn home_state(catalogs: &[Catalog<MetaItemPreview>], addons: &[Descriptor]) 
     } else {
         LoadStatus::Error
     };
-    HomeState { status, rows }
+    HomeState {
+        status,
+        rows,
+        continue_watching: vec![],
+    }
+}
+
+pub fn library_card(item: &LibraryItem) -> TitleCard {
+    TitleCard {
+        kind: item.r#type.clone(),
+        id: item.id.clone(),
+        name: item.name.clone(),
+        year: None,
+        poster_url: item.poster.as_ref().map(|u| u.to_string()),
+    }
+}
+
+/// "Seguir viendo", en el orden del core.
+pub fn continue_watching(items: &[ContinueItem]) -> Vec<TitleCard> {
+    items
+        .iter()
+        .map(|i| library_card(&i.library_item))
+        .collect()
+}
+
+/// La biblioteca: lo último que se agregó o se miró, primero.
+pub fn library_cards(library: &LibraryBucket) -> Vec<TitleCard> {
+    let mut items: Vec<&LibraryItem> = library
+        .items
+        .values()
+        .filter(|i| !i.removed && !i.temp)
+        .collect();
+    items.sort_by_key(|i| std::cmp::Reverse(i.mtime));
+    items.into_iter().map(library_card).collect()
+}
+
+pub fn addon_items(addons: &[Descriptor]) -> Vec<AddonItem> {
+    addons
+        .iter()
+        .map(|a| AddonItem {
+            url: a.transport_url.to_string(),
+            name: a.manifest.name.clone(),
+            description: a.manifest.description.clone(),
+            removable: !a.flags.protected,
+        })
+        .collect()
 }
 
 /// Se puede reproducir directo (sin servidor de torrents) en el paso 1.
@@ -193,6 +270,11 @@ pub fn details_state(
     if selected.meta_path.id != id {
         return (state, vec![]);
     }
+    state.video_id = selected
+        .stream_path
+        .as_ref()
+        .map(|p| p.id.clone())
+        .filter(|v| v != id);
     let meta = details.meta_items.iter().find_map(|m| match &m.content {
         Some(Loadable::Ready(meta)) => Some(meta),
         _ => None,
@@ -203,6 +285,23 @@ pub fn details_state(
             state.description = meta.preview.description.clone();
             state.background_url = meta.preview.background.as_ref().map(|u| u.to_string());
             state.status = LoadStatus::Ready;
+            let mut episodes: Vec<Episode> = meta
+                .videos
+                .iter()
+                .filter_map(|v| {
+                    let info = v.series_info.as_ref()?;
+                    Some(Episode {
+                        video_id: v.id.clone(),
+                        season: info.season,
+                        episode: info.episode,
+                        title: v.title.clone(),
+                        thumbnail_url: v.thumbnail.clone(),
+                    })
+                })
+                .collect();
+            // La temporada 0 (especiales) va al final.
+            episodes.sort_by_key(|e| (e.season == 0, e.season, e.episode));
+            state.episodes = episodes;
         }
         None => {
             let failed = !details.meta_items.is_empty()
