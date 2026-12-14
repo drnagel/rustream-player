@@ -4,7 +4,7 @@ RustreamTV is the TV version of Rustream Player: the same addons, library, progr
 
 This document is the starting point for that work. Read [`CONTRIBUTING.md`](../../CONTRIBUTING.md) first for how the project works in general.
 
-**Status:** not started. The desktop app (macOS, Windows, Linux) is at 0.5.x and its crates are the base to build on.
+**Status:** not started. The desktop app (macOS, Windows, Linux) is at 0.5.x and its crates are the base to build on. The work happens on the `tv` branch.
 
 ## Goals
 
@@ -98,7 +98,7 @@ librqbit doesn't evict pieces of a file that is still being streamed. This needs
 
 ## Roadmap
 
-Each step ends with something that runs, reviewed in a pull request.
+All this work happens on the `tv` branch (see [`CONTRIBUTING.md`](../../CONTRIBUTING.md#how-we-work)). Each step ends with something that runs, pushed to `tv` with CI green.
 
 1. **Proof of concept (emulator).**
    - `android/` project with Compose for TV, opening on the Android TV emulator.
@@ -110,7 +110,7 @@ Each step ends with something that runs, reviewed in a pull request.
 5. **Torrents.** Start `rustream-server` on the device, play torrents from addons, and add the [cache limits](#torrent-cache).
 6. **Packaging and CI.**
    - Icon and TV banner, app name "RustreamTV", application id `io.github.drnagel.rustreamtv`.
-   - A CI job that builds the APK on pull requests that touch `android/` or the shared crates.
+   - A CI job that builds the APK on every push to `tv` (and later on `main`, once `tv` is merged).
    - A release workflow that builds a signed APK when a `tv-v*` tag is pushed (the desktop release uses `v*` tags, so they don't collide). The signing key is kept as a repository secret, set up by the maintainer.
    - Translations: English and Spanish in `res/values/strings.xml` and `res/values-es/strings.xml`.
 

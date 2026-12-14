@@ -6,9 +6,23 @@ If you are working on the Android TV / Google TV version, read [`docs/rustreamtv
 
 ## How we work
 
-- **Never push to `main` directly.** Create a branch from `main` (for example `tv/ffi-bridge` or `fix/subtitle-delay`), push it and open a pull request. The maintainer reviews and merges it.
-- **Keep pull requests small and focused.** One step or one feature per pull request is easier to review and to revert.
-- **CI must be green.** Every pull request runs [`ci.yml`](.github/workflows/ci.yml): formatting, clippy with warnings as errors, tests and a release build on macOS, Windows and Linux. Run the same checks locally before pushing:
+There are two lines of work, each on its own branch:
+
+| Branch | What it is for | Who pushes |
+|---|---|---|
+| `main` | The desktop app (macOS, Windows, Linux) and its releases | Only the maintainer. It is protected: other collaborators can't push to it or create release tags. |
+| `tv` | RustreamTV, the Android TV / Google TV version ([plan](docs/rustreamtv/PLAN.md)) | RustreamTV collaborators, directly, with no pull request or approval needed |
+
+Working on RustreamTV:
+
+- **Push your work to `tv`.** Commit and push as often as you like. Short-lived branches of your own (for example `tv-ffi-bridge`) are fine too if you want to try something; merge them into `tv` yourself when they work.
+- **Never rewrite `tv`'s history** (no `git push --force` and no rebasing commits that are already pushed). Others may have pulled them.
+- **Keep `tv` up to date with `main`.** Every now and then, and before a big change to a shared crate, bring in the desktop changes with `git fetch origin && git merge origin/main` on `tv`, fix any conflicts and push. Small, frequent merges are easier than one big one.
+- **`tv` will be merged into `main` later**, when the maintainer decides. To keep that merge easy:
+  - New code goes in `android/` and in new crates (`crates/rustream-ffi`, `crates/rustream-common`).
+  - Don't change desktop-only code (`crates/rustream-app`, `crates/rustream-player`, desktop packaging and the desktop release workflow), except to move shared logic into `rustream-common` as the plan describes.
+  - Changes to the shared crates (`rustream-env`, `rustream-server`) must keep the desktop app building and working.
+- **Keep CI green.** Every push to `tv` runs [`ci.yml`](.github/workflows/ci.yml): formatting, clippy with warnings as errors, tests and a release build on macOS, Windows and Linux. Run the same checks locally before pushing:
 
   ```bash
   cargo fmt --all
@@ -16,13 +30,12 @@ If you are working on the Android TV / Google TV version, read [`docs/rustreamtv
   cargo test --workspace
   ```
 
-- **Releases are made by the maintainer.** Don't push tags: a `v*` tag starts the desktop release workflow. RustreamTV releases will use `tv-v*` tags (see the plan).
-- **Don't break the desktop app.** Changes to the shared crates (`rustream-env`, `rustream-server`) must keep the desktop app building and working. If a change in a shared crate is needed, say so in the pull request.
-- **Test in the real app**, not only with unit tests, before asking for a review. Say in the pull request what you tested and how.
+- **Don't create tags.** A `v*` tag starts the desktop release workflow (and is blocked for collaborators). RustreamTV releases will use `tv-v*` tags once the release workflow for Android exists (see the plan).
+- **Test in the real app** (emulator or device), not only with unit tests, and write in the commit message or in the plan what you tested when it matters.
 
 ## Language conventions
 
-- Everything public is in **English**: README, docs, commit messages, pull requests, issues, release notes and workflow step names.
+- Everything public is in **English**: README, docs, commit messages, issues, release notes and workflow step names.
 - Code comments in the existing Rust crates are in **Spanish**. Keep that style when you edit those files. New Kotlin code can use English or Spanish comments, but be consistent within a file.
 - Texts shown to users are written in English in the code and translated (see [Translations](#translations)).
 
