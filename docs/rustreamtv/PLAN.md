@@ -144,7 +144,7 @@ Decide these during steps 1 and 2 and write the answer here:
 
 - ~~UniFFI or hand-written JNI for the bridge.~~ **UniFFI** (decided in step 1): typed Kotlin data classes and callbacks, no hand-written `unsafe`. It needs JNA at runtime (used under Apache-2.0); UniFFI itself is MPL-2.0, used unmodified. Both are listed in the third-party notices.
 - minSdk and ABIs, after checking the real device. **For now `minSdk 24`** (provisional) and ABIs `arm64-v8a`, `armeabi-v7a`, `x86_64`; step 2 confirms them.
-- The debug addon URL goes through `caching.stremio.net`, a Stremio server, and the rules ask for no calls to Stremio's servers. Keep it only for debugging, or switch to another source?
-- The TV banner is the icon on a dark background without the app name; Android TV's guidelines recommend including the name.
+- ~~The debug addon URL goes through `caching.stremio.net`, a Stremio server.~~ **Keep it**: the rule against Stremio's servers is about account, sync and telemetry, not addons (Cinemeta and OpenSubtitles are there too).
+- ~~The TV banner has no app name.~~ **Icon on the left and "RustreamTV" next to it**, in Plus Jakarta Sans Bold (done).
 - Whether ExoPlayer's ASS rendering is good enough, or if anime-style subtitles need something else.
 - Exact torrent cache eviction strategy in librqbit.
