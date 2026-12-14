@@ -85,6 +85,17 @@ val repoRoot: File = rootDir.parentFile
 val jniLibsDir: File = file("src/main/jniLibs")
 val bindingsDir = layout.buildDirectory.dir("generated/uniffi")
 
+/** The NDK's llvm-strip, from ANDROID_NDK_HOME / ANDROID_NDK_ROOT or the newest NDK in the SDK. */
+fun llvmStrip(): File? {
+    val sdk = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
+    val ndk = (System.getenv("ANDROID_NDK_HOME") ?: System.getenv("ANDROID_NDK_ROOT"))?.let(::File)
+        ?: sdk?.let { File(it, "ndk").listFiles()?.maxByOrNull { dir -> dir.name } }
+        ?: return null
+    val bin = File(ndk, "toolchains/llvm/prebuilt").listFiles()?.firstOrNull()?.let { File(it, "bin") }
+        ?: return null
+    return listOf("llvm-strip", "llvm-strip.exe").map { File(bin, it) }.firstOrNull { it.exists() }
+}
+
 listOf("Debug", "Release").forEach { variant ->
     val abis = abisFor(variant)
 
@@ -97,8 +108,6 @@ listOf("Debug", "Release").forEach { variant ->
             listOf("cargo", "ndk") + targets +
                 listOf("-P", "24", "-o", jniLibsDir.path, "build", "-p", "rustream-ffi", "--release")
         )
-        // AGP can't strip the .so without its own NDK, so Cargo does it (14 MB -> a few MB).
-        environment("CARGO_PROFILE_RELEASE_STRIP", "symbols")
         if (variant == "Debug") {
             // Full LTO is slow and not needed for testing.
             environment("CARGO_PROFILE_RELEASE_LTO", "false")
@@ -119,7 +128,28 @@ listOf("Debug", "Release").forEach { variant ->
         )
     }
 
+    // AGP can't strip the .so without its own NDK, so it's done here with the NDK's llvm-strip,
+    // after the bindings: uniffi-bindgen reads its metadata from the symbols that strip removes.
+    val strip = tasks.register("stripRust$variant") {
+        group = "rust"
+        description = "Strips librustream_ffi.so for ${abis.joinToString()}"
+        dependsOn(bindings)
+        doLast {
+            val tool = llvmStrip()
+            if (tool == null) {
+                logger.warn("llvm-strip not found (set ANDROID_NDK_HOME): librustream_ffi.so stays unstripped")
+                return@doLast
+            }
+            abis.forEach { abi ->
+                val library = File(jniLibsDir, "$abi/librustream_ffi.so")
+                val exit = ProcessBuilder(tool.path, "--strip-unneeded", library.path)
+                    .inheritIO().start().waitFor()
+                check(exit == 0) { "llvm-strip failed on ${library.path}" }
+            }
+        }
+    }
+
     tasks.configureEach {
-        if (name == "pre${variant}Build") dependsOn(bindings)
+        if (name == "pre${variant}Build") dependsOn(strip)
     }
 }
