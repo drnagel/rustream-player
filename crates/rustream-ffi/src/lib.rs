@@ -1,0 +1,260 @@
+//! Puente entre el núcleo de Rustream (stremio-core) y la app de Android TV, con UniFFI.
+//!
+//! Hace en Android lo que `bridge.rs` hace en el escritorio: arranca el runtime una sola vez
+//! por proceso, recibe las acciones de la interfaz y, cuando cambia el modelo, arma el estado
+//! de las pantallas y se lo pasa a Kotlin por [`CoreListener`] (solo si cambió algo).
+//!
+//! Paso 1 (prueba de concepto): inicio, ficha de una película y fuentes directas.
+
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+use futures::StreamExt;
+use rustream_env::model::{
+    actions, start_runtime, CoreEvent, CoreRuntime, DesktopModel, DesktopModelField,
+};
+use rustream_env::stremio_core::runtime::msg::{Action, ActionCtx};
+use rustream_env::stremio_core::runtime::RuntimeAction;
+use rustream_env::stremio_core::types::addon::{Descriptor, Manifest};
+use rustream_env::stremio_core::types::resource::{Stream, StreamSource as CoreSource};
+use rustream_env::DesktopEnv;
+
+mod state;
+
+pub use state::{CatalogRow, DetailsState, HomeState, LoadStatus, StreamItem, TitleCard};
+
+uniffi::setup_scaffolding!();
+
+/// Cuántos catálogos de inicio se piden a los addons (como en el escritorio).
+const BOARD_CATALOGS: usize = 20;
+/// Espera para juntar varios cambios del modelo en una sola actualización.
+const REFRESH_DELAY: Duration = Duration::from_millis(40);
+
+/// Recibe los cambios de estado. Kotlin lo implementa; se llama desde hilos de tokio.
+#[uniffi::export(callback_interface)]
+pub trait CoreListener: Send + Sync {
+    fn home_changed(&self, state: HomeState);
+    fn details_changed(&self, state: DetailsState);
+}
+
+/// Errores que ve Kotlin.
+#[derive(Debug, uniffi::Error)]
+pub enum CoreError {
+    /// Falta llamar a `start_core`.
+    NotStarted,
+    /// No se pudo arrancar el núcleo (carpeta de datos, almacenamiento).
+    Init { message: String },
+    /// Pedido inválido (URL, índice de fuente).
+    Invalid { message: String },
+}
+
+impl std::fmt::Display for CoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CoreError::NotStarted => write!(f, "the core isn't started"),
+            CoreError::Init { message } | CoreError::Invalid { message } => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for CoreError {}
+
+fn invalid(message: impl Into<String>) -> CoreError {
+    CoreError::Invalid {
+        message: message.into(),
+    }
+}
+
+/// Estado del puente: vive todo el proceso.
+struct Core {
+    runtime: CoreRuntime,
+    listener: Box<dyn CoreListener>,
+    view: Mutex<View>,
+}
+
+/// Lo último que se mandó a Kotlin, para no repetir actualizaciones iguales.
+#[derive(Default)]
+struct View {
+    home: Option<HomeState>,
+    open: Option<(String, String)>,
+    details: Option<DetailsState>,
+    streams: Vec<Stream>,
+}
+
+static CORE: OnceLock<Core> = OnceLock::new();
+
+fn core() -> Result<&'static Core, CoreError> {
+    CORE.get().ok_or(CoreError::NotStarted)
+}
+
+fn dispatch(action: RuntimeAction<DesktopEnv, DesktopModel>) -> Result<(), CoreError> {
+    core()?.runtime.dispatch(action);
+    Ok(())
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Arranca el núcleo con su carpeta de datos. Se puede llamar más de una vez: solo la primera
+/// hace algo (el proceso de Android vive más que la Activity).
+#[uniffi::export]
+pub fn start_core(data_dir: String, listener: Box<dyn CoreListener>) -> Result<(), CoreError> {
+    static START: Mutex<()> = Mutex::new(());
+    let _guard = lock(&START);
+    if CORE.get().is_some() {
+        return Ok(());
+    }
+    DesktopEnv::init(PathBuf::from(data_dir)).map_err(|e| CoreError::Init {
+        message: e.to_string(),
+    })?;
+    let (runtime, rx) = start_runtime().map_err(|e| CoreError::Init {
+        message: e.to_string(),
+    })?;
+    let _ = CORE.set(Core {
+        runtime,
+        listener,
+        view: Mutex::new(View::default()),
+    });
+    DesktopEnv::spawn(async move {
+        let mut rx = rx;
+        while let Some(event) = rx.next().await {
+            if let CoreEvent::NewState(..) = event {
+                // Se juntan los cambios que lleguen en los próximos milisegundos.
+                tokio::time::sleep(REFRESH_DELAY).await;
+                while rx.try_recv().is_ok() {}
+                refresh();
+            }
+        }
+    });
+    Ok(())
+}
+
+/// Pide los catálogos de inicio.
+#[uniffi::export]
+pub fn load_home() -> Result<(), CoreError> {
+    dispatch(actions::load_board())?;
+    dispatch(actions::load_catalogs_range(
+        DesktopModelField::Board,
+        0..BOARD_CATALOGS,
+    ))
+}
+
+/// Abre la ficha de un título (y, si es una película, pide sus fuentes).
+#[uniffi::export]
+pub fn open_title(kind: String, id: String) -> Result<(), CoreError> {
+    let core = core()?;
+    {
+        let mut view = lock(&core.view);
+        view.open = Some((kind.clone(), id.clone()));
+        view.details = None;
+        view.streams.clear();
+    }
+    core.listener
+        .details_changed(DetailsState::loading(&kind, &id));
+    dispatch(actions::load_meta_details(&kind, &id))
+}
+
+/// URL para reproducir la fuente `index` de la ficha abierta. En el paso 1 solo fuentes
+/// directas (sin servidor de torrents).
+#[uniffi::export]
+pub fn stream_url(index: u32) -> Result<String, CoreError> {
+    let view = lock(&core()?.view);
+    let stream = view
+        .streams
+        .get(index as usize)
+        .ok_or_else(|| invalid("unknown stream"))?;
+    match &stream.source {
+        CoreSource::Url { url } => Ok(url.to_string()),
+        _ => Err(invalid("this kind of stream isn't supported yet")),
+    }
+}
+
+/// Instala (o actualiza) un addon desde la URL de su manifest. Se usa en desarrollo hasta que
+/// esté la pantalla de addons. La descarga sigue en segundo plano.
+#[uniffi::export]
+pub fn install_addon(manifest_url: String) -> Result<(), CoreError> {
+    core()?;
+    let url: url::Url = manifest_url
+        .trim()
+        .parse()
+        .map_err(|_| invalid("the URL isn't valid"))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(invalid("the URL has to start with https:// or http://"));
+    }
+    DesktopEnv::spawn(async move {
+        match fetch_manifest(&url).await {
+            Ok(manifest) => {
+                let descriptor = Descriptor {
+                    manifest,
+                    transport_url: url,
+                    flags: Default::default(),
+                };
+                let _ = dispatch(RuntimeAction {
+                    field: None,
+                    action: Action::Ctx(ActionCtx::InstallAddon(descriptor)),
+                });
+                let _ = load_home();
+            }
+            Err(e) => eprintln!("[ffi] no se pudo instalar el addon {url}: {e}"),
+        }
+    });
+    Ok(())
+}
+
+async fn fetch_manifest(url: &url::Url) -> Result<Manifest, String> {
+    let response = DesktopEnv::http()
+        .get(url.as_str())
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("HTTP {}", response.status()));
+    }
+    let text = response.text().await.map_err(|e| e.to_string())?;
+    serde_json::from_str::<Manifest>(&text).map_err(|e| e.to_string())
+}
+
+/// Rearma el estado de las pantallas y avisa a Kotlin lo que cambió.
+fn refresh() {
+    let Ok(core) = core() else {
+        return;
+    };
+    let open = lock(&core.view).open.clone();
+    // Se arma todo con el modelo bloqueado y se llama a Kotlin después, sin el bloqueo.
+    let (home, details) = {
+        let Ok(model) = core.runtime.model() else {
+            return;
+        };
+        let addons = &model.ctx.profile.addons;
+        let home = state::home_state(&model.board.catalogs, addons);
+        let details = open
+            .as_ref()
+            .map(|(kind, id)| state::details_state(&model.meta_details, kind, id, addons));
+        (home, details)
+    };
+    let (home_changed, details_changed) = {
+        let mut view = lock(&core.view);
+        let home_changed = view.home.as_ref() != Some(&home);
+        if home_changed {
+            view.home = Some(home.clone());
+        }
+        let mut details_changed = None;
+        // Si mientras tanto se abrió otro título, este resultado ya no sirve.
+        if let Some((state, streams)) = details.filter(|_| view.open == open) {
+            if view.details.as_ref() != Some(&state) {
+                view.details = Some(state.clone());
+                view.streams = streams;
+                details_changed = Some(state);
+            }
+        }
+        (home_changed, details_changed)
+    };
+    if home_changed {
+        core.listener.home_changed(home);
+    }
+    if let Some(state) = details_changed {
+        core.listener.details_changed(state);
+    }
+}
