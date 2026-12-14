@@ -104,6 +104,12 @@ All this work happens on the `tv` branch (see [`CONTRIBUTING.md`](../../CONTRIBU
    - `android/` project with Compose for TV, opening on the Android TV emulator.
    - `rustream-ffi` with UniFFI: start the core with a data folder, load the Home catalogs and show one row of posters.
    - Open a title and play a direct stream with Media3, controlled with the remote (D-pad, OK, Back).
+   - **Status (Dec 2026):** `crates/rustream-ffi` and `android/` are in place. Decisions and findings:
+     - Bridge: UniFFI 0.29 in proc-macro mode (no UDL), Kotlin bindings generated in library mode from the built `.so` (`uniffi-bindgen` binary behind the `bindgen` feature). Kotlin gets plain records (`HomeState`, `DetailsState`, `StreamItem`…) through a `CoreListener` callback; no stremio-core type crosses the bridge. Row titles are built in Kotlin from the catalog id, type and addon name, so they use Android's string resources.
+     - Step 1 changes no existing crate. `cargo tree -p rustream-ffi -i aws-lc-sys` finds nothing: TLS comes from rustls with `ring`, so no CMake is needed until `rustream-server` comes in (step 5).
+     - Gradle runs `cargo ndk` and `uniffi-bindgen` before `preBuild`, so `./gradlew assembleDebug` does everything. Debug builds only `x86_64` with LTO off (much faster); release builds `arm64-v8a`, `armeabi-v7a` and `x86_64`. `-PrustreamAbis=…` overrides the list (e.g. `arm64-v8a` to try a debug build on the stick).
+     - Debug builds install the Public Domain Movies addon on start (`-PrustreamDevAddon=<url>` to change it), until the Addons screen exists.
+     - A small CI workflow (`.github/workflows/android.yml`) runs `assembleDebug` on pushes to `tv` that touch `android/` or `crates/`, and uploads the APK as an artifact.
 2. **Real device check.** Install the APK on the reference stick (`adb install`, or the Downloader app). Measure memory, startup time and scrolling, and check hardware decoding. Write the findings down in this document.
 3. **Screens.** Home with rows (and "See all" opening Discover), details with seasons, episodes and streams, Search (on-screen keyboard and voice input), Library, Addons (install by pasting a manifest URL), Settings. Continue watching on Home.
 4. **Full player.** Subtitles (embedded and from addons, choice of language, size and position), audio tracks, progress saved to the library, resume, next episode, marking as watched.
@@ -131,7 +137,7 @@ All this work happens on the `tv` branch (see [`CONTRIBUTING.md`](../../CONTRIBU
 
 Decide these during steps 1 and 2 and write the answer here:
 
-- UniFFI or hand-written JNI for the bridge.
-- minSdk and ABIs, after checking the real device.
+- ~~UniFFI or hand-written JNI for the bridge.~~ **UniFFI** (decided in step 1): typed Kotlin data classes and callbacks, no hand-written `unsafe`. It needs JNA at runtime (used under Apache-2.0); UniFFI itself is MPL-2.0, used unmodified. Both are listed in the third-party notices.
+- minSdk and ABIs, after checking the real device. **For now `minSdk 24`** (provisional) and ABIs `arm64-v8a`, `armeabi-v7a`, `x86_64`; step 2 confirms them.
 - Whether ExoPlayer's ASS rendering is good enough, or if anime-style subtitles need something else.
 - Exact torrent cache eviction strategy in librqbit.
