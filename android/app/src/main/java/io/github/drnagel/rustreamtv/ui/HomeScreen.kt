@@ -12,14 +12,20 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,6 +36,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import io.github.drnagel.rustreamtv.R
+import kotlinx.coroutines.delay
 import io.github.drnagel.rustreamtv.core.CoreRepository
 import io.github.drnagel.rustreamtv.ffi.CatalogRow
 import io.github.drnagel.rustreamtv.ffi.LoadStatus
@@ -39,7 +46,18 @@ import io.github.drnagel.rustreamtv.ffi.TitleCard
 fun HomeScreen(onOpen: (TitleCard) -> Unit) {
     val state by CoreRepository.home.collectAsStateWithLifecycle()
     val error by CoreRepository.error.collectAsStateWithLifecycle()
-    val firstCard = remember { FocusRequester() }
+    val target = remember { FocusRequester() }
+    val listState = rememberLazyListState()
+    val rowStates = remember { mutableMapOf<String, LazyListState>() }
+    // The card this screen focused by itself, and whether the user has moved since.
+    var autoFocused by remember { mutableStateOf<String?>(null) }
+    var userMoved by remember { mutableStateOf(false) }
+    // If a catalog takes too long, focus anyway so the remote isn't left with nothing.
+    var waitedEnough by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(3_000)
+        waitedEnough = true
+    }
 
     if (state.rows.isEmpty()) {
         val message = when {
@@ -53,17 +71,33 @@ fun HomeScreen(onOpen: (TitleCard) -> Unit) {
         return
     }
 
-    // The remote needs something focused to start moving.
-    LaunchedEffect(state.rows.isNotEmpty()) {
-        runCatching { firstCard.requestFocus() }
+    // Focus goes back to the card the user last moved to, if it's still there, else to the
+    // first card. It waits until every catalog has answered, because rows that arrive later
+    // can be inserted above and move the focused card down (the core keeps the addon order).
+    val targetRow = state.rows.indexOfFirst { rowKey(it) == FocusMemory.homeRow }
+        .takeIf { it >= 0 } ?: 0
+    val targetCard = state.rows[targetRow].items.indexOfFirst { it.id == FocusMemory.homeCard }
+        .takeIf { it >= 0 } ?: 0
+    val targetKey = "${rowKey(state.rows[targetRow])}|${state.rows[targetRow].items.getOrNull(targetCard)?.id}"
+    val ready = state.status != LoadStatus.LOADING || waitedEnough
+
+    LaunchedEffect(ready, targetKey) {
+        if (!ready || userMoved || autoFocused == targetKey) return@LaunchedEffect
+        listState.scrollToItem(targetRow)
+        rowStates[rowKey(state.rows[targetRow])]?.scrollToItem(targetCard)
+        withFrameNanos { }
+        autoFocused = targetKey
+        runCatching { target.requestFocus() }
     }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(vertical = 32.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
-        itemsIndexed(state.rows, key = { _, row -> "${row.addonName}/${row.kind}/${row.catalogId}" }) { rowIndex, row ->
+        itemsIndexed(state.rows, key = { _, row -> rowKey(row) }) { rowIndex, row ->
+            val key = rowKey(row)
             Column(Modifier.fillMaxWidth()) {
                 Text(
                     text = rowTitle(row),
@@ -71,22 +105,36 @@ fun HomeScreen(onOpen: (TitleCard) -> Unit) {
                     modifier = Modifier.padding(start = 48.dp, bottom = 12.dp),
                 )
                 LazyRow(
+                    state = rowStates.getOrPut(key) { LazyListState() },
                     contentPadding = PaddingValues(horizontal = 48.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     itemsIndexed(row.items, key = { _, card -> card.id }) { index, card ->
-                        val focus = if (rowIndex == 0 && index == 0) {
-                            Modifier.focusRequester(firstCard)
+                        val cardKey = "$key|${card.id}"
+                        val focus = if (rowIndex == targetRow && index == targetCard) {
+                            Modifier.focusRequester(target)
                         } else {
                             Modifier
                         }
-                        PosterCard(card, onClick = { onOpen(card) }, modifier = focus)
+                        PosterCard(
+                            card,
+                            onClick = { onOpen(card) },
+                            modifier = focus.onFocusChanged {
+                                if (it.isFocused && cardKey != autoFocused) {
+                                    userMoved = true
+                                    FocusMemory.homeRow = key
+                                    FocusMemory.homeCard = card.id
+                                }
+                            },
+                        )
                     }
                 }
             }
         }
     }
 }
+
+private fun rowKey(row: CatalogRow) = "${row.addonName}/${row.kind}/${row.catalogId}"
 
 @Composable
 private fun PosterCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier = Modifier) {
@@ -131,6 +179,7 @@ private fun rowTitle(row: CatalogRow): String {
         "top" to "series" -> stringResource(R.string.popular_series)
         "imdbRating" to "movie" -> stringResource(R.string.top_rated_movies)
         "imdbRating" to "series" -> stringResource(R.string.top_rated_series)
-        else -> "${row.catalogName ?: row.catalogId} · $kind"
+        // Addons without a catalog name show the addon's name, not the catalog id.
+        else -> "${row.catalogName ?: row.addonName} · $kind"
     }
 }

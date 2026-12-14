@@ -51,11 +51,13 @@ object CoreRepository : CoreListener {
         }
     }
 
-    fun open(card: TitleCard) {
+    fun open(card: TitleCard) = open(card.kind, card.id)
+
+    fun open(kind: String, id: String) {
         try {
-            openTitle(card.kind, card.id)
+            openTitle(kind, id)
         } catch (e: CoreException) {
-            Log.e(TAG, "Couldn't open ${card.id}", e)
+            Log.e(TAG, "Couldn't open $kind/$id", e)
         }
     }
 

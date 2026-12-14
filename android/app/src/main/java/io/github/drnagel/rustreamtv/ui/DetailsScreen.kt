@@ -34,11 +34,20 @@ import io.github.drnagel.rustreamtv.ffi.LoadStatus
 fun DetailsScreen(kind: String, id: String, onPlay: (String) -> Unit) {
     val details by CoreRepository.details.collectAsStateWithLifecycle()
     val state = details?.takeIf { it.kind == kind && it.id == id }
-    val firstStream = remember { FocusRequester() }
+    val target = remember { FocusRequester() }
     val streams = state?.streams.orEmpty()
+    val titleKey = "$kind/$id"
 
-    LaunchedEffect(streams.isNotEmpty()) {
-        if (streams.isNotEmpty()) runCatching { firstStream.requestFocus() }
+    // Focus the stream played last (when coming back from the player), else the first one that
+    // can be played, else the first one, so the remote has somewhere to start.
+    val played = FocusMemory.playedStreams[titleKey]
+    val targetPosition = streams.indexOfFirst { it.direct && it.index == played }
+        .takeIf { it >= 0 }
+        ?: streams.indexOfFirst { it.direct }.takeIf { it >= 0 }
+        ?: 0
+
+    LaunchedEffect(streams.isNotEmpty(), streams.getOrNull(targetPosition)?.index) {
+        if (streams.isNotEmpty()) runCatching { target.requestFocus() }
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -85,10 +94,15 @@ fun DetailsScreen(kind: String, id: String, onPlay: (String) -> Unit) {
                 modifier = Modifier.fillMaxWidth(0.7f),
             ) {
                 itemsIndexed(streams, key = { _, s -> s.index.toLong() }) { position, stream ->
-                    val focus = if (position == 0) Modifier.focusRequester(firstStream) else Modifier
+                    val focus = if (position == targetPosition) Modifier.focusRequester(target) else Modifier
                     ListItem(
                         selected = false,
-                        onClick = { CoreRepository.urlFor(stream)?.let(onPlay) },
+                        onClick = {
+                            CoreRepository.urlFor(stream)?.let { url ->
+                                FocusMemory.playedStreams[titleKey] = stream.index
+                                onPlay(url)
+                            }
+                        },
                         enabled = stream.direct,
                         headlineContent = { Text(stream.title, maxLines = 2) },
                         supportingContent = {

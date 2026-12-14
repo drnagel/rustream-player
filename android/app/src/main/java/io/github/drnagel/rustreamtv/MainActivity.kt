@@ -21,7 +21,7 @@ import io.github.drnagel.rustreamtv.ui.HomeScreen
 import io.github.drnagel.rustreamtv.ui.PlayerScreen
 
 /** The screens of the proof of concept. */
-private sealed interface Screen {
+internal sealed interface Screen {
     data object Home : Screen
     data class Details(val kind: String, val id: String) : Screen
     data class Player(val url: String) : Screen
@@ -30,20 +30,39 @@ private sealed interface Screen {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val start = if (BuildConfig.DEBUG && savedInstanceState == null) debugStart() else null
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 Surface(modifier = Modifier.fillMaxSize(), shape = RectangleShape) {
-                    App()
+                    App(start ?: listOf(Screen.Home))
                 }
             }
         }
     }
+
+    /**
+     * Debug builds only: open a screen straight from the intent, to test without an addon.
+     *   adb shell am start -n io.github.drnagel.rustreamtv/.MainActivity --es video <url>
+     *   adb shell am start -n io.github.drnagel.rustreamtv/.MainActivity --es page movie/tt0063350
+     */
+    private fun debugStart(): List<Screen>? {
+        intent.getStringExtra("video")?.takeIf { it.isNotBlank() }?.let { url ->
+            return listOf(Screen.Home, Screen.Player(url))
+        }
+        val page = intent.getStringExtra("page")?.split("/", limit = 2)
+        if (page != null && page.size == 2 && page.all { it.isNotBlank() }) {
+            val (kind, id) = page
+            CoreRepository.open(kind, id)
+            return listOf(Screen.Home, Screen.Details(kind, id))
+        }
+        return null
+    }
 }
 
 @Composable
-private fun App() {
+private fun App(start: List<Screen>) {
     // Simple back stack: Home -> Details -> Player.
-    var stack by remember { mutableStateOf(listOf<Screen>(Screen.Home)) }
+    var stack by remember { mutableStateOf(start) }
     val push = { screen: Screen -> stack = stack + screen }
     BackHandler(enabled = stack.size > 1) { stack = stack.dropLast(1) }
 
