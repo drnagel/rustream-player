@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,6 +18,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -37,6 +39,9 @@ fun AddonsScreen() {
     var error by remember { mutableStateOf<String?>(null) }
     // Uninstalling takes two presses, so a stray OK doesn't remove an addon.
     var confirm by remember { mutableStateOf<String?>(null) }
+    // One requester per addon, to move the focus to a neighbor before removing one.
+    val requesters = remember { mutableMapOf<String, FocusRequester>() }
+    val urlField = remember { FocusRequester() }
     val install = {
         if (url.isNotBlank()) {
             error = CoreRepository.install(url)
@@ -54,6 +59,7 @@ fun AddonsScreen() {
                 onValueChange = { url = it; error = null },
                 hint = stringResource(R.string.addon_url_hint),
                 onSubmit = install,
+                focusRequester = urlField,
                 keyboardType = KeyboardType.Uri,
                 imeAction = ImeAction.Done,
                 modifier = Modifier.width(560.dp),
@@ -66,11 +72,16 @@ fun AddonsScreen() {
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth(0.8f),
         ) {
-            items(addons, key = { it.url }) { addon ->
+            itemsIndexed(addons, key = { _, addon -> addon.url }) { index, addon ->
                 ListItem(
                     selected = false,
+                    modifier = Modifier.focusRequester(requesters.getOrPut(addon.url) { FocusRequester() }),
                     onClick = {
                         if (addon.removable && confirm == addon.url) {
+                            // Keep the focus in the list: on the next addon, or the previous one.
+                            val neighbor = addons.getOrNull(index + 1) ?: addons.getOrNull(index - 1)
+                            runCatching { (neighbor?.let { requesters[it.url] } ?: urlField).requestFocus() }
+                            requesters.remove(addon.url)
                             CoreRepository.uninstall(addon)
                             confirm = null
                         } else if (addon.removable) {

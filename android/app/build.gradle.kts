@@ -60,6 +60,12 @@ android {
         jvmTarget = "17"
     }
 
+    // The .so is already stripped by stripRust (below); this only silences AGP's
+    // "Unable to strip" warning, which happens because it has no NDK of its own.
+    packaging {
+        jniLibs { keepDebugSymbols += "**/librustream_ffi.so" }
+    }
+
     sourceSets["main"].java.srcDir(layout.buildDirectory.dir("generated/uniffi"))
 }
 

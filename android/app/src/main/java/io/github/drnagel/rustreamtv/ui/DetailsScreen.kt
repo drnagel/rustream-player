@@ -19,16 +19,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.tv.material3.Button
+import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.FilterChip
 import androidx.tv.material3.ListItem
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.OutlinedButton
@@ -96,7 +99,12 @@ private fun Header(state: DetailsState) {
     }
 }
 
-/** Seasons as buttons, and the episodes of the chosen season. */
+/**
+ * Seasons as chips, and the episodes of the chosen season. The chosen chip is the same node
+ * before and after choosing, so the focus stays on it; coming up from the episodes enters the
+ * row through the chosen season.
+ */
+@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
 private fun Episodes(state: DetailsState, modifier: Modifier) {
     val seasons = state.episodes.map { it.season.toInt() }.distinct()
@@ -114,17 +122,23 @@ private fun Episodes(state: DetailsState, modifier: Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(stringResource(R.string.episodes), style = MaterialTheme.typography.titleLarge)
         if (seasons.size > 1) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(seasons) { number ->
+            val chosen = remember { FocusRequester() }
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.focusRestorer(chosen),
+            ) {
+                items(seasons, key = { it }) { number ->
                     val label = if (number == 0) {
                         stringResource(R.string.specials)
                     } else {
                         stringResource(R.string.season, number)
                     }
-                    if (number == season) {
-                        Button(onClick = {}) { Text(label) }
-                    } else {
-                        OutlinedButton(onClick = { season = number }) { Text(label) }
+                    FilterChip(
+                        selected = number == season,
+                        onClick = { season = number },
+                        modifier = if (number == season) Modifier.focusRequester(chosen) else Modifier,
+                    ) {
+                        Text(label)
                     }
                 }
             }

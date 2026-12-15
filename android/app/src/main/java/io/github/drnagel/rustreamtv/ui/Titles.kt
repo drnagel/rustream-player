@@ -9,24 +9,51 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import io.github.drnagel.rustreamtv.ffi.TitleCard
 
-/** A titled row of posters, for screens that don't need focus restoring. */
+/** A poster that remembers itself in [focus] when focused, and takes its requester back. */
+@Composable
+private fun RememberedCard(card: TitleCard, focus: CardFocus?, target: String?, onOpen: (TitleCard) -> Unit) {
+    val modifier = if (focus != null && target == cardKey(card)) {
+        Modifier.focusRequester(focus.requester)
+    } else {
+        Modifier
+    }
+    PosterCard(
+        card,
+        onClick = {
+            focus?.leaving()
+            onOpen(card)
+        },
+        modifier = modifier.onFocusChanged { if (it.isFocused) focus?.moved(card) },
+    )
+}
+
+/**
+ * A titled row of posters. With [focus], Back from a title returns to its card; [target] is the
+ * card that takes the focus requester (the remembered one, or the first one of the screen).
+ */
 @Composable
 internal fun TitleRow(
     title: String,
     cards: List<TitleCard>,
     onOpen: (TitleCard) -> Unit,
+    focus: CardFocus? = null,
+    target: String? = null,
     onFocus: () -> Unit = {},
 ) {
     Column(Modifier.fillMaxWidth()) {
@@ -38,30 +65,48 @@ internal fun TitleRow(
         LazyRow(
             contentPadding = PaddingValues(horizontal = 48.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.onFocusChanged { if (it.hasFocus) onFocus() },
         ) {
-            items(cards, key = { "${it.kind}/${it.id}" }) { card ->
-                PosterCard(
-                    card,
-                    onClick = { onOpen(card) },
-                    modifier = Modifier.onFocusChanged { if (it.isFocused) onFocus() },
-                )
+            items(cards, key = { cardKey(it) }) { card ->
+                RememberedCard(card, focus, target, onOpen)
             }
         }
     }
 }
 
-/** A grid of posters (Library). */
+/**
+ * A grid of posters (Library, Discover), with an optional [title] on top. [onFocusIndex] tells
+ * which card has the focus, so Discover can load more near the end.
+ */
 @Composable
-internal fun TitleGrid(cards: List<TitleCard>, onOpen: (TitleCard) -> Unit) {
+internal fun TitleGrid(
+    cards: List<TitleCard>,
+    onOpen: (TitleCard) -> Unit,
+    focus: CardFocus? = null,
+    title: String? = null,
+    state: LazyGridState = rememberLazyGridState(),
+    onFocusIndex: (Int) -> Unit = {},
+) {
+    // The remembered card, or the first one if it's gone.
+    val target = focus?.key?.takeIf { key -> cards.any { cardKey(it) == key } }
+        ?: cards.firstOrNull()?.let(::cardKey)
     LazyVerticalGrid(
         columns = GridCells.Adaptive(140.dp),
+        state = state,
         contentPadding = PaddingValues(horizontal = 48.dp, vertical = 32.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
-        items(cards, key = { "${it.kind}/${it.id}" }) { card ->
-            PosterCard(card, onClick = { onOpen(card) })
+        if (title != null) {
+            item(key = "title", span = { GridItemSpan(maxLineSpan) }) {
+                Text(title, style = MaterialTheme.typography.headlineSmall)
+            }
+        }
+        itemsIndexed(cards, key = { _, card -> cardKey(card) }) { index, card ->
+            Box(Modifier.onFocusChanged { if (it.hasFocus) onFocusIndex(index) }) {
+                RememberedCard(card, focus, target, onOpen)
+            }
         }
     }
 }

@@ -36,4 +36,22 @@
     <string name="pick_episode">Elegí un episodio para ver sus fuentes.</string>
     <string name="confirm_uninstall">Apretá OK de nuevo para desinstalar</string>
     <string name="search">Buscar</string>
+    <string name="menu_settings">Ajustes</string>
+    <string name="see_all">Ver todo</string>
+    <string name="discover">Descubrir</string>
+    <string name="all_genres">Todos los géneros</string>
+    <string name="no_catalogs">No hay catálogos. Instalá addons de catálogos desde Addons.</string>
+    <string name="catalog_error">No se pudo cargar este catálogo.</string>
+    <string name="no_titles">Este catálogo no tiene títulos.</string>
+    <string name="results">Resultados · %1$s</string>
+    <string name="voice_search">Voz</string>
+    <string name="audio_language">Idioma del audio</string>
+    <string name="subtitles_language">Idioma de los subtítulos</string>
+    <string name="language_default">Automático</string>
+    <string name="binge_watching">Reproducir el episodio siguiente automáticamente</string>
+    <string name="setting_on">Sí</string>
+    <string name="setting_off">No</string>
+    <string name="about">Acerca de</string>
+    <string name="version">RustreamTV %1$s</string>
+    <string name="about_text">Libre y de código abierto. Rustream no aloja ningún contenido: todo viene de los addons que instales.</string>
 </resources>

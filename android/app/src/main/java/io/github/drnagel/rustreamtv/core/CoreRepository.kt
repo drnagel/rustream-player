@@ -4,22 +4,31 @@ import android.content.Context
 import android.util.Log
 import io.github.drnagel.rustreamtv.BuildConfig
 import io.github.drnagel.rustreamtv.ffi.AddonItem
+import io.github.drnagel.rustreamtv.ffi.CatalogRow
 import io.github.drnagel.rustreamtv.ffi.CoreException
 import io.github.drnagel.rustreamtv.ffi.CoreListener
 import io.github.drnagel.rustreamtv.ffi.DetailsState
+import io.github.drnagel.rustreamtv.ffi.DiscoverPick
+import io.github.drnagel.rustreamtv.ffi.DiscoverState
 import io.github.drnagel.rustreamtv.ffi.HomeState
 import io.github.drnagel.rustreamtv.ffi.LoadStatus
+import io.github.drnagel.rustreamtv.ffi.SettingsState
 import io.github.drnagel.rustreamtv.ffi.StreamItem
 import io.github.drnagel.rustreamtv.ffi.TitleCard
+import io.github.drnagel.rustreamtv.ffi.discoverMore as coreDiscoverMore
 import io.github.drnagel.rustreamtv.ffi.installAddon
 import io.github.drnagel.rustreamtv.ffi.loadHome
+import io.github.drnagel.rustreamtv.ffi.openDiscover as coreOpenDiscover
 import io.github.drnagel.rustreamtv.ffi.openEpisode as coreOpenEpisode
 import io.github.drnagel.rustreamtv.ffi.openTitle
 import io.github.drnagel.rustreamtv.ffi.search as coreSearch
+import io.github.drnagel.rustreamtv.ffi.seeAll as coreSeeAll
+import io.github.drnagel.rustreamtv.ffi.selectDiscover as coreSelectDiscover
 import io.github.drnagel.rustreamtv.ffi.setInLibrary as coreSetInLibrary
 import io.github.drnagel.rustreamtv.ffi.startCore
 import io.github.drnagel.rustreamtv.ffi.streamUrl
 import io.github.drnagel.rustreamtv.ffi.uninstallAddon
+import io.github.drnagel.rustreamtv.ffi.updateSettings as coreUpdateSettings
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -43,6 +52,15 @@ object CoreRepository : CoreListener {
 
     private val addonsState = MutableStateFlow<List<AddonItem>>(emptyList())
     val addons: StateFlow<List<AddonItem>> = addonsState.asStateFlow()
+
+    private val discoverState = MutableStateFlow<DiscoverState?>(null)
+    val discover: StateFlow<DiscoverState?> = discoverState.asStateFlow()
+
+    private val settingsState = MutableStateFlow<SettingsState?>(null)
+    val settings: StateFlow<SettingsState?> = settingsState.asStateFlow()
+
+    /** What was last searched, so Search shows it again when the user comes back. */
+    val lastSearch = MutableStateFlow("")
 
     private val detailsState = MutableStateFlow<DetailsState?>(null)
     val details: StateFlow<DetailsState?> = detailsState.asStateFlow()
@@ -80,8 +98,22 @@ object CoreRepository : CoreListener {
     fun setInLibrary(inLibrary: Boolean) = call("change the library") { coreSetInLibrary(inLibrary) }
 
     fun search(query: String) {
-        if (query.isNotBlank()) call("search") { coreSearch(query) }
+        if (query.isBlank()) return
+        lastSearch.value = query.trim()
+        call("search") { coreSearch(query) }
     }
+
+    fun openDiscover() = call("open discover") { coreOpenDiscover() }
+
+    fun seeAll(row: CatalogRow) =
+        call("see all ${row.catalogId}") { coreSeeAll(row.addonUrl, row.kind, row.catalogId) }
+
+    fun selectDiscover(pick: DiscoverPick, index: Int) =
+        call("pick $pick $index") { coreSelectDiscover(pick, index.toUInt()) }
+
+    fun discoverMore() = call("load more") { coreDiscoverMore() }
+
+    fun updateSettings(settings: SettingsState) = call("save the settings") { coreUpdateSettings(settings) }
 
     /** Installs an addon from its manifest URL; returns the error to show, or null. */
     fun install(url: String): String? =
@@ -129,5 +161,13 @@ object CoreRepository : CoreListener {
 
     override fun addonsChanged(addons: List<AddonItem>) {
         addonsState.value = addons
+    }
+
+    override fun discoverChanged(state: DiscoverState) {
+        discoverState.value = state
+    }
+
+    override fun settingsChanged(settings: SettingsState) {
+        settingsState.value = settings
     }
 }

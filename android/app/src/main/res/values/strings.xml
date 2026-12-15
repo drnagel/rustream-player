@@ -37,4 +37,22 @@
     <string name="pick_episode">Pick an episode to see its streams.</string>
     <string name="confirm_uninstall">Press OK again to uninstall</string>
     <string name="search">Search</string>
+    <string name="menu_settings">Settings</string>
+    <string name="see_all">See all</string>
+    <string name="discover">Discover</string>
+    <string name="all_genres">All genres</string>
+    <string name="no_catalogs">No catalogs. Install catalog addons from Addons.</string>
+    <string name="catalog_error">Couldn\'t load this catalog.</string>
+    <string name="no_titles">There are no titles in this catalog.</string>
+    <string name="results">Results · %1$s</string>
+    <string name="voice_search">Voice</string>
+    <string name="audio_language">Audio language</string>
+    <string name="subtitles_language">Subtitles language</string>
+    <string name="language_default">Automatic</string>
+    <string name="binge_watching">Play the next episode automatically</string>
+    <string name="setting_on">On</string>
+    <string name="setting_off">Off</string>
+    <string name="about">About</string>
+    <string name="version">RustreamTV %1$s</string>
+    <string name="about_text">Free and open source. Rustream doesn\'t host any content: everything comes from the addons you install.</string>
 </resources>
