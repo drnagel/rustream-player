@@ -1,5 +1,6 @@
 package io.github.drnagel.rustreamtv
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -14,10 +15,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -30,31 +38,52 @@ import io.github.drnagel.rustreamtv.core.CoreRepository
 import io.github.drnagel.rustreamtv.ffi.TitleCard
 import io.github.drnagel.rustreamtv.ui.AddonsScreen
 import io.github.drnagel.rustreamtv.ui.DetailsScreen
+import io.github.drnagel.rustreamtv.ui.DiscoverScreen
+import io.github.drnagel.rustreamtv.ui.FocusMemory
 import io.github.drnagel.rustreamtv.ui.HomeScreen
 import io.github.drnagel.rustreamtv.ui.LibraryScreen
 import io.github.drnagel.rustreamtv.ui.PlayerScreen
 import io.github.drnagel.rustreamtv.ui.SearchScreen
+import io.github.drnagel.rustreamtv.ui.SettingsScreen
 
-/** The screens of the proof of concept. */
+/** The screens of the app. */
 internal sealed interface Screen {
     data object Home : Screen
     data object Search : Screen
+    data object Discover : Screen
     data object Library : Screen
     data object Addons : Screen
+    data object Settings : Screen
     data class Details(val kind: String, val id: String) : Screen
     data class Player(val url: String) : Screen
 }
 
+/** The stack the app starts with; a new one (debug intent) rebuilds the screens. */
+private data class Launch(val generation: Int, val screens: List<Screen>)
+
 class MainActivity : ComponentActivity() {
+    private var launch by mutableStateOf(Launch(0, listOf(Screen.Home)))
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val start = if (BuildConfig.DEBUG && savedInstanceState == null) debugStart() else null
+        if (BuildConfig.DEBUG && savedInstanceState == null) {
+            debugStart(intent)?.let { launch = Launch(0, it) }
+        }
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 Surface(modifier = Modifier.fillMaxSize(), shape = RectangleShape) {
-                    App(start ?: listOf(Screen.Home))
+                    key(launch.generation) { App(launch.screens) }
                 }
             }
+        }
+    }
+
+    // singleTask: a second "am start" arrives here instead of opening another instance.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (BuildConfig.DEBUG) {
+            debugStart(intent)?.let { launch = Launch(launch.generation + 1, it) }
         }
     }
 
@@ -62,49 +91,71 @@ class MainActivity : ComponentActivity() {
      * Debug builds only: open a screen straight from the intent, to test without an addon.
      *   adb shell am start -n io.github.drnagel.rustreamtv/.MainActivity --es video <url>
      *   adb shell am start -n io.github.drnagel.rustreamtv/.MainActivity --es page movie/tt0063350
+     * Both together open the page and then the video on top of it.
      */
-    private fun debugStart(): List<Screen>? {
-        intent.getStringExtra("video")?.takeIf { it.isNotBlank() }?.let { url ->
-            return listOf(Screen.Home, Screen.Player(url))
-        }
+    private fun debugStart(intent: Intent): List<Screen>? {
+        val screens = mutableListOf<Screen>(Screen.Home)
         val page = intent.getStringExtra("page")?.split("/", limit = 2)
         if (page != null && page.size == 2 && page.all { it.isNotBlank() }) {
             val (kind, id) = page
             CoreRepository.open(kind, id)
-            return listOf(Screen.Home, Screen.Details(kind, id))
+            screens += Screen.Details(kind, id)
         }
-        return null
+        intent.getStringExtra("video")?.takeIf { it.isNotBlank() }?.let { screens += Screen.Player(it) }
+        return screens.takeIf { it.size > 1 }
     }
 }
+
+/** A screen on the stack, with an id so its saved state (scroll, text) belongs to it alone. */
+private data class Entry(val id: Int, val screen: Screen)
 
 @Composable
 private fun App(start: List<Screen>) {
     // Simple back stack. The menu's sections replace it; Back from a section goes Home.
-    var stack by remember { mutableStateOf(start) }
-    val push = { screen: Screen -> stack = stack + screen }
+    var nextId by remember { mutableIntStateOf(start.size) }
+    var stack by remember { mutableStateOf(start.mapIndexed { i, s -> Entry(i, s) }) }
+    val saved = rememberSaveableStateHolder()
+    fun replace(screens: List<Entry>) {
+        (stack - screens.toSet()).forEach { saved.removeState(it.id) }
+        stack = screens
+    }
+    fun entry(screen: Screen) = Entry(nextId++, screen)
+    val push = { screen: Screen -> replace(stack + entry(screen)) }
     val open = { card: TitleCard ->
         CoreRepository.open(card)
         push(Screen.Details(card.kind, card.id))
     }
-    BackHandler(enabled = stack.size > 1 || stack.last() != Screen.Home) {
-        stack = if (stack.size > 1) stack.dropLast(1) else listOf(Screen.Home)
+    val top = stack.last()
+    BackHandler(enabled = stack.size > 1 || top.screen != Screen.Home) {
+        replace(if (stack.size > 1) stack.dropLast(1) else listOf(entry(Screen.Home)))
     }
 
-    when (val screen = stack.last()) {
-        is Screen.Details -> DetailsScreen(
-            kind = screen.kind,
-            id = screen.id,
-            onPlay = { url -> push(Screen.Player(url)) },
-        )
-        is Screen.Player -> PlayerScreen(url = screen.url)
-        else -> Row(Modifier.fillMaxSize()) {
-            SideMenu(current = screen, onSelect = { stack = listOf(it) })
-            Box(Modifier.weight(1f)) {
-                when (screen) {
-                    Screen.Search -> SearchScreen(onOpen = open)
-                    Screen.Library -> LibraryScreen(onOpen = open)
-                    Screen.Addons -> AddonsScreen()
-                    else -> HomeScreen(onOpen = open)
+    saved.SaveableStateProvider(top.id) {
+        when (val screen = top.screen) {
+            is Screen.Details -> DetailsScreen(
+                kind = screen.kind,
+                id = screen.id,
+                onPlay = { url -> push(Screen.Player(url)) },
+            )
+            is Screen.Player -> PlayerScreen(url = screen.url)
+            else -> Row(Modifier.fillMaxSize()) {
+                SideMenu(current = screen, onSelect = { replace(listOf(entry(it))) })
+                Box(Modifier.weight(1f)) {
+                    when (screen) {
+                        Screen.Search -> SearchScreen(onOpen = open)
+                        Screen.Discover -> DiscoverScreen(onOpen = open)
+                        Screen.Library -> LibraryScreen(onOpen = open)
+                        Screen.Addons -> AddonsScreen()
+                        Screen.Settings -> SettingsScreen()
+                        else -> HomeScreen(
+                            onOpen = open,
+                            onSeeAll = { row ->
+                                CoreRepository.seeAll(row)
+                                FocusMemory.focusFirst("discover")
+                                push(Screen.Discover)
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -112,19 +163,25 @@ private fun App(start: List<Screen>) {
 }
 
 /** The sections, on the left of every top-level screen. */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun SideMenu(current: Screen, onSelect: (Screen) -> Unit) {
     val sections = listOf(
         Screen.Home to R.string.menu_home,
         Screen.Search to R.string.menu_search,
+        Screen.Discover to R.string.discover,
         Screen.Library to R.string.menu_library,
         Screen.Addons to R.string.menu_addons,
+        Screen.Settings to R.string.menu_settings,
     )
+    // Entering the menu lands on the open section, not on the nearest one.
+    val active = remember { FocusRequester() }
     Column(
         Modifier
             .width(200.dp)
             .fillMaxHeight()
-            .padding(start = 24.dp, top = 32.dp),
+            .padding(start = 24.dp, top = 32.dp)
+            .focusRestorer(active),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
@@ -137,6 +194,7 @@ private fun SideMenu(current: Screen, onSelect: (Screen) -> Unit) {
                 selected = screen == current,
                 onClick = { if (screen != current) onSelect(screen) },
                 headlineContent = { Text(stringResource(label)) },
+                modifier = if (screen == current) Modifier.focusRequester(active) else Modifier,
             )
         }
     }

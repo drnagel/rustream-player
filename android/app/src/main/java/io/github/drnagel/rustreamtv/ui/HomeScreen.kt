@@ -43,7 +43,7 @@ import io.github.drnagel.rustreamtv.ffi.LoadStatus
 import io.github.drnagel.rustreamtv.ffi.TitleCard
 
 @Composable
-fun HomeScreen(onOpen: (TitleCard) -> Unit) {
+fun HomeScreen(onOpen: (TitleCard) -> Unit, onSeeAll: (CatalogRow) -> Unit) {
     val state by CoreRepository.home.collectAsStateWithLifecycle()
     val error by CoreRepository.error.collectAsStateWithLifecycle()
     val target = remember { FocusRequester() }
@@ -148,8 +148,30 @@ fun HomeScreen(onOpen: (TitleCard) -> Unit) {
                             },
                         )
                     }
+                    // The whole catalog, with its filters, opens in Discover.
+                    item(key = "see-all") {
+                        SeeAllCard(onClick = { onSeeAll(row) })
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SeeAllCard(onClick: () -> Unit) {
+    Card(
+        onClick = onClick,
+        modifier = Modifier
+            .width(140.dp)
+            .aspectRatio(2f / 3f),
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                stringResource(R.string.see_all),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(8.dp),
+            )
         }
     }
 }
