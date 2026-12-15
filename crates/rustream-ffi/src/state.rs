@@ -2,12 +2,14 @@
 //!
 //! Ningún tipo de stremio-core cruza el puente: Kotlin solo ve estos registros.
 
+use rustream_env::stremio_core::models::catalog_with_filters::CatalogWithFilters;
 use rustream_env::stremio_core::models::catalogs_with_extra::Catalog;
 use rustream_env::stremio_core::models::common::{Loadable, ResourceLoadable};
 use rustream_env::stremio_core::models::continue_watching_preview::Item as ContinueItem;
 use rustream_env::stremio_core::models::meta_details::MetaDetails;
-use rustream_env::stremio_core::types::addon::Descriptor;
+use rustream_env::stremio_core::types::addon::{Descriptor, ResourceRequest};
 use rustream_env::stremio_core::types::library::{LibraryBucket, LibraryItem};
+use rustream_env::stremio_core::types::profile::Settings;
 use rustream_env::stremio_core::types::resource::{
     MetaItemPreview, Stream, StreamSource as CoreSource,
 };
@@ -38,6 +40,8 @@ pub struct TitleCard {
 /// `catalog_name` es el nombre que da el addon, si da uno.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct CatalogRow {
+    /// Para "Ver todo": la URL del addon (con `kind` y `catalog_id` arma el pedido).
+    pub addon_url: String,
     pub addon_name: String,
     pub catalog_id: String,
     pub catalog_name: Option<String>,
@@ -170,6 +174,7 @@ pub fn home_state(catalogs: &[Catalog<MetaItemPreview>], addons: &[Descriptor]) 
             })
             .and_then(|c| c.name.clone());
         rows.push(CatalogRow {
+            addon_url: page.request.base.to_string(),
             addon_name: addon_name(addons, &page.request.base),
             catalog_id: id.into(),
             catalog_name,
@@ -232,6 +237,209 @@ pub fn addon_items(addons: &[Descriptor]) -> Vec<AddonItem> {
             removable: !a.flags.protected,
         })
         .collect()
+}
+
+/// Una opción de Descubrir (tipo, catálogo o género). En los tipos, `label` es el tipo tal
+/// cual ("movie", "series") para que Kotlin lo traduzca; en los géneros, `None` es "todos".
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Choice {
+    pub label: Option<String>,
+    pub selected: bool,
+}
+
+/// Qué lista de Descubrir se toca.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DiscoverPick {
+    Kind,
+    Catalog,
+    Genre,
+}
+
+/// La pantalla Descubrir ("Ver todo" de una fila de inicio).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DiscoverState {
+    /// `Error` si no hay catálogos o el catálogo falló; `Ready` con `items` vacío si no tiene
+    /// títulos.
+    pub status: LoadStatus,
+    pub kinds: Vec<Choice>,
+    pub catalogs: Vec<Choice>,
+    pub genres: Vec<Choice>,
+    pub items: Vec<TitleCard>,
+    pub can_load_more: bool,
+    pub loading_more: bool,
+}
+
+/// Los pedidos detrás de cada opción de Descubrir, en el mismo orden (no cruzan el puente).
+#[derive(Debug, Clone, Default)]
+pub struct DiscoverRequests {
+    pub kinds: Vec<ResourceRequest>,
+    pub catalogs: Vec<ResourceRequest>,
+    pub genres: Vec<ResourceRequest>,
+}
+
+impl DiscoverRequests {
+    pub fn get(&self, pick: DiscoverPick, index: usize) -> Option<&ResourceRequest> {
+        match pick {
+            DiscoverPick::Kind => &self.kinds,
+            DiscoverPick::Catalog => &self.catalogs,
+            DiscoverPick::Genre => &self.genres,
+        }
+        .get(index)
+    }
+}
+
+/// Arma Descubrir, como `refresh_discover` del escritorio: solo películas y series, sin guías
+/// de TV, y con el nombre del addon cuando dos catálogos se llaman igual.
+pub fn discover_state(
+    discover: &CatalogWithFilters<MetaItemPreview>,
+    addons: &[Descriptor],
+) -> (DiscoverState, DiscoverRequests) {
+    let selectable = &discover.selectable;
+    let mut requests = DiscoverRequests::default();
+    let kinds = selectable
+        .types
+        .iter()
+        .filter(|t| matches!(t.r#type.as_str(), "movie" | "series"))
+        .map(|t| {
+            requests.kinds.push(t.request.clone());
+            Choice {
+                label: Some(t.r#type.clone()),
+                selected: t.selected,
+            }
+        })
+        .collect();
+    let catalogs: Vec<_> = selectable
+        .catalogs
+        .iter()
+        .filter(|c| !c.is_epg_guide)
+        .collect();
+    let catalog_choices = catalogs
+        .iter()
+        .map(|c| {
+            requests.catalogs.push(c.request.clone());
+            let repeated = catalogs.iter().filter(|o| o.catalog == c.catalog).count() > 1;
+            let label = if repeated {
+                format!("{} · {}", c.catalog, addon_name(addons, &c.request.base))
+            } else {
+                c.catalog.clone()
+            };
+            Choice {
+                label: Some(label),
+                selected: c.selected,
+            }
+        })
+        .collect();
+    let genres = selectable
+        .extra
+        .iter()
+        .find(|e| e.name == "genre")
+        .map(|e| {
+            e.options
+                .iter()
+                .map(|o| {
+                    requests.genres.push(o.request.clone());
+                    Choice {
+                        label: o.value.clone(),
+                        selected: o.selected,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let items: Vec<TitleCard> = discover
+        .catalog
+        .iter()
+        .filter_map(|page| match &page.content {
+            Some(Loadable::Ready(items)) => Some(items.iter()),
+            _ => None,
+        })
+        .flatten()
+        .map(title_card)
+        .collect();
+    let last = discover.catalog.last().and_then(|p| p.content.as_ref());
+    let loading = matches!(last, None | Some(Loadable::Loading));
+    let status = if discover.selected.is_none() && discover.catalog.is_empty() {
+        if selectable.catalogs.is_empty() {
+            LoadStatus::Error
+        } else {
+            LoadStatus::Loading
+        }
+    } else if !items.is_empty() {
+        LoadStatus::Ready
+    } else {
+        match last {
+            Some(Loadable::Err(_)) => LoadStatus::Error,
+            Some(Loadable::Ready(_)) => LoadStatus::Ready,
+            _ => LoadStatus::Loading,
+        }
+    };
+    let state = DiscoverState {
+        status,
+        kinds,
+        catalogs: catalog_choices,
+        genres,
+        can_load_more: selectable.next_page.is_some() && !items.is_empty(),
+        loading_more: loading && !items.is_empty(),
+        items,
+    };
+    (state, requests)
+}
+
+/// Los ajustes del núcleo que muestra la pantalla de Ajustes. Los idiomas van en ISO 639-2
+/// ("spa", "eng"), como los guarda stremio-core; `None` es "el del video".
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SettingsState {
+    pub audio_language: Option<String>,
+    pub subtitles_language: Option<String>,
+    pub binge_watching: bool,
+}
+
+pub fn settings_state(settings: &Settings) -> SettingsState {
+    SettingsState {
+        audio_language: settings.audio_language.clone(),
+        subtitles_language: settings.subtitles_language.clone(),
+        binge_watching: settings.binge_watching,
+    }
+}
+
+/// Copia en `settings` lo que se cambia desde Android.
+pub fn apply_settings(settings: &mut Settings, state: &SettingsState) {
+    settings.audio_language.clone_from(&state.audio_language);
+    settings
+        .subtitles_language
+        .clone_from(&state.subtitles_language);
+    settings.binge_watching = state.binge_watching;
+}
+
+/// Los recursos de addons que fallaron, como "URL del addon (tipo/id): error", para el log.
+pub fn catalog_errors(catalogs: &[Catalog<MetaItemPreview>]) -> Vec<String> {
+    catalogs
+        .iter()
+        .filter_map(|c| c.first())
+        .filter_map(|page| match &page.content {
+            Some(Loadable::Err(e)) => Some(format!(
+                "{} ({}/{}): {e:?}",
+                page.request.base, page.request.path.r#type, page.request.path.id
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Lo mismo para la ficha abierta: la ficha y sus fuentes.
+pub fn details_errors(details: &MetaDetails) -> Vec<String> {
+    let meta = details.meta_items.iter().filter_map(|m| match &m.content {
+        Some(Loadable::Err(e)) => Some(format!("{} (meta): {e:?}", m.request.base)),
+        _ => None,
+    });
+    let streams = details.streams.iter().filter_map(|s| match &s.content {
+        Some(Loadable::Err(e)) => Some(format!(
+            "{} (streams {}): {e:?}",
+            s.request.base, s.request.path.id
+        )),
+        _ => None,
+    });
+    meta.chain(streams).collect()
 }
 
 /// Se puede reproducir directo (sin servidor de torrents) en el paso 1.
@@ -451,5 +659,25 @@ mod tests {
         let (state, streams) = details_state(&MetaDetails::default(), "movie", "tt1", &[]);
         assert_eq!(state.status, LoadStatus::Loading);
         assert!(streams.is_empty());
+    }
+
+    #[test]
+    fn discover_without_catalogs_is_an_error() {
+        let (state, requests) = discover_state(&CatalogWithFilters::default(), &[]);
+        assert_eq!(state.status, LoadStatus::Error);
+        assert!(state.items.is_empty() && !state.can_load_more);
+        assert!(requests.get(DiscoverPick::Catalog, 0).is_none());
+    }
+
+    #[test]
+    fn settings_round_trip() {
+        let mut settings = Settings::default();
+        let state = SettingsState {
+            audio_language: Some("spa".into()),
+            subtitles_language: None,
+            binge_watching: false,
+        };
+        apply_settings(&mut settings, &state);
+        assert_eq!(settings_state(&settings), state);
     }
 }

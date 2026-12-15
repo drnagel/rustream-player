@@ -5,8 +5,10 @@
 //! de las pantallas y se lo pasa a Kotlin por [`CoreListener`] (solo si cambió algo).
 //!
 //! Paso 1 (prueba de concepto): inicio, ficha de una película y fuentes directas.
-//! Paso 3: búsqueda, biblioteca, "Seguir viendo", episodios de series y addons.
+//! Paso 3: búsqueda, biblioteca, "Seguir viendo", episodios de series, addons, Descubrir
+//! ("Ver todo") y ajustes.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -18,14 +20,17 @@ use rustream_env::model::{
 use rustream_env::stremio_core::models::common::Loadable;
 use rustream_env::stremio_core::runtime::msg::{Action, ActionCtx};
 use rustream_env::stremio_core::runtime::RuntimeAction;
-use rustream_env::stremio_core::types::addon::{Descriptor, Manifest};
+use rustream_env::stremio_core::types::addon::{
+    Descriptor, Manifest, ResourcePath, ResourceRequest,
+};
 use rustream_env::stremio_core::types::resource::{Stream, StreamSource as CoreSource};
 use rustream_env::DesktopEnv;
 
 mod state;
 
 pub use state::{
-    AddonItem, CatalogRow, DetailsState, Episode, HomeState, LoadStatus, StreamItem, TitleCard,
+    AddonItem, CatalogRow, Choice, DetailsState, DiscoverPick, DiscoverState, Episode, HomeState,
+    LoadStatus, SettingsState, StreamItem, TitleCard,
 };
 
 uniffi::setup_scaffolding!();
@@ -43,6 +48,8 @@ pub trait CoreListener: Send + Sync {
     fn search_changed(&self, state: HomeState);
     fn library_changed(&self, items: Vec<TitleCard>);
     fn addons_changed(&self, addons: Vec<AddonItem>);
+    fn discover_changed(&self, state: DiscoverState);
+    fn settings_changed(&self, settings: SettingsState);
 }
 
 /// Errores que ve Kotlin. Los campos no se llaman `message` porque chocan con
@@ -91,6 +98,11 @@ struct View {
     search: Option<HomeState>,
     library: Option<Vec<TitleCard>>,
     addons: Option<Vec<AddonItem>>,
+    discover: Option<DiscoverState>,
+    discover_requests: state::DiscoverRequests,
+    settings: Option<SettingsState>,
+    /// Errores de addons ya registrados en el log, para no repetirlos en cada refresco.
+    logged_errors: HashSet<String>,
 }
 
 static CORE: OnceLock<Core> = OnceLock::new();
@@ -160,6 +172,7 @@ pub fn open_title(kind: String, id: String) -> Result<(), CoreError> {
     let core = core()?;
     {
         let mut view = lock(&core.view);
+        log::info!("open title {kind}/{id}");
         view.open = Some((kind.clone(), id.clone()));
         view.details = None;
         view.streams.clear();
@@ -180,6 +193,7 @@ pub fn open_episode(video_id: String) -> Result<(), CoreError> {
             .clone()
             .ok_or_else(|| invalid("no title is open"))?
     };
+    log::info!("open episode {video_id}");
     dispatch(actions::load_video_streams(&kind, &id, &video_id))
 }
 
@@ -191,6 +205,7 @@ pub fn set_in_library(in_library: bool) -> Result<(), CoreError> {
         .open
         .clone()
         .ok_or_else(|| invalid("no title is open"))?;
+    log::info!("set in library {id}: {in_library}");
     let action = if in_library {
         let preview = {
             let model = core
@@ -225,6 +240,7 @@ pub fn search(query: String) -> Result<(), CoreError> {
     if query.is_empty() {
         return Err(invalid("empty search"));
     }
+    log::info!("search \"{query}\"");
     dispatch(actions::search(query))?;
     dispatch(actions::load_catalogs_range(
         DesktopModelField::Search,
@@ -250,9 +266,74 @@ pub fn uninstall_addon(url: String) -> Result<(), CoreError> {
             .cloned()
     };
     let descriptor = descriptor.ok_or_else(|| invalid("unknown or protected addon"))?;
+    log::info!("uninstall addon {url}");
     dispatch(RuntimeAction {
         field: None,
         action: Action::Ctx(ActionCtx::UninstallAddon(descriptor)),
+    })
+}
+
+/// Abre Descubrir. Si todavía no se eligió nada, el núcleo elige el primer catálogo.
+#[uniffi::export]
+pub fn open_discover() -> Result<(), CoreError> {
+    let loaded = core()?
+        .runtime
+        .model()
+        .is_ok_and(|model| model.discover.selected.is_some());
+    if loaded {
+        return Ok(());
+    }
+    log::info!("open discover");
+    dispatch(actions::load_discover(None))
+}
+
+/// "Ver todo" de una fila de inicio: abre ese catálogo en Descubrir.
+#[uniffi::export]
+pub fn see_all(addon_url: String, kind: String, catalog_id: String) -> Result<(), CoreError> {
+    let base: url::Url = addon_url
+        .parse()
+        .map_err(|e| invalid(format!("invalid addon URL: {e}")))?;
+    log::info!("see all {addon_url} {kind}/{catalog_id}");
+    dispatch(actions::load_discover(Some(ResourceRequest {
+        base,
+        path: ResourcePath::without_extra("catalog", &kind, &catalog_id),
+    })))
+}
+
+/// Elige un tipo, un catálogo o un género en Descubrir (por su posición en la lista).
+#[uniffi::export]
+pub fn select_discover(pick: DiscoverPick, index: u32) -> Result<(), CoreError> {
+    let request = lock(&core()?.view)
+        .discover_requests
+        .get(pick, index as usize)
+        .cloned()
+        .ok_or_else(|| invalid("unknown option"))?;
+    log::info!("discover {pick:?} {index}");
+    dispatch(actions::load_discover(Some(request)))
+}
+
+/// Pide la página siguiente de Descubrir.
+#[uniffi::export]
+pub fn discover_more() -> Result<(), CoreError> {
+    dispatch(actions::discover_next_page())
+}
+
+/// Guarda los ajustes que se cambian desde Android (el resto queda como está).
+#[uniffi::export]
+pub fn update_settings(settings: SettingsState) -> Result<(), CoreError> {
+    let mut current = core()?
+        .runtime
+        .model()
+        .map_err(|_| invalid("the core is busy"))?
+        .ctx
+        .profile
+        .settings
+        .clone();
+    state::apply_settings(&mut current, &settings);
+    log::info!("update settings {settings:?}");
+    dispatch(RuntimeAction {
+        field: None,
+        action: Action::Ctx(ActionCtx::UpdateSettings(current)),
     })
 }
 
@@ -335,7 +416,7 @@ fn refresh() {
     };
     let open = lock(&core.view).open.clone();
     // Se arma todo con el modelo bloqueado y se llama a Kotlin después, sin el bloqueo.
-    let (home, details, search, library, addon_list) = {
+    let (home, details, search, library, addon_list, discover, settings, errors) = {
         let Ok(model) = core.runtime.model() else {
             return;
         };
@@ -356,9 +437,25 @@ fn refresh() {
         let search = state::home_state(&model.search.catalogs, addons);
         let library = state::library_cards(&model.ctx.library);
         let addon_list = state::addon_items(addons);
-        (home, details, search, library, addon_list)
+        let discover = state::discover_state(&model.discover, addons);
+        let settings = state::settings_state(&model.ctx.profile.settings);
+        let mut errors = state::catalog_errors(&model.board.catalogs);
+        errors.extend(state::catalog_errors(&model.search.catalogs));
+        errors.extend(state::details_errors(&model.meta_details));
+        (
+            home, details, search, library, addon_list, discover, settings, errors,
+        )
     };
-    let (home_changed, details_changed, search_changed, library_changed, addons_changed) = {
+    let (discover, discover_requests) = discover;
+    let (
+        home_changed,
+        details_changed,
+        search_changed,
+        library_changed,
+        addons_changed,
+        discover_changed,
+        settings_changed,
+    ) = {
         let mut view = lock(&core.view);
         let home_changed = view.home.as_ref() != Some(&home);
         if home_changed {
@@ -376,12 +473,22 @@ fn refresh() {
         let search_changed = changed(&mut view.search, &search);
         let library_changed = changed(&mut view.library, &library);
         let addons_changed = changed(&mut view.addons, &addon_list);
+        view.discover_requests = discover_requests;
+        let discover_changed = changed(&mut view.discover, &discover);
+        let settings_changed = changed(&mut view.settings, &settings);
+        for error in errors {
+            if view.logged_errors.insert(error.clone()) {
+                log::warn!("addon request failed: {error}");
+            }
+        }
         (
             home_changed,
             details_changed,
             search_changed,
             library_changed,
             addons_changed,
+            discover_changed,
+            settings_changed,
         )
     };
     if home_changed {
@@ -398,6 +505,12 @@ fn refresh() {
     }
     if addons_changed {
         core.listener.addons_changed(addon_list);
+    }
+    if discover_changed {
+        core.listener.discover_changed(discover);
+    }
+    if settings_changed {
+        core.listener.settings_changed(settings);
     }
 }
 
