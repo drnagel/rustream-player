@@ -180,9 +180,9 @@ private fun Streams(state: DetailsState, onPlay: (PlaybackStart) -> Unit, modifi
     // Focus the stream played last (when coming back from the player), else the first one that
     // can be played, else the first one, so the remote has somewhere to start.
     val played = FocusMemory.playedStreams[titleKey]
-    val targetPosition = streams.indexOfFirst { it.direct && it.index == played }
+    val targetPosition = streams.indexOfFirst { it.playable && it.index == played }
         .takeIf { it >= 0 }
-        ?: streams.indexOfFirst { it.direct }.takeIf { it >= 0 }
+        ?: streams.indexOfFirst { it.playable }.takeIf { it >= 0 }
         ?: 0
 
     LaunchedEffect(streams.isNotEmpty(), streams.getOrNull(targetPosition)?.index, state.videoId) {
@@ -211,11 +211,11 @@ private fun Streams(state: DetailsState, onPlay: (PlaybackStart) -> Unit, modifi
                             onPlay(start)
                         }
                     },
-                    enabled = stream.direct,
+                    enabled = stream.playable,
                     headlineContent = { Text(stream.title, maxLines = 2) },
                     supportingContent = {
                         Text(
-                            if (stream.direct) stream.addon
+                            if (stream.playable) stream.addon
                             else "${stream.addon} · ${stringResource(R.string.not_supported)}",
                         )
                     },

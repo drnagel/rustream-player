@@ -16,6 +16,7 @@ import io.github.drnagel.rustreamtv.ffi.PlaybackStart
 import io.github.drnagel.rustreamtv.ffi.PlayerState
 import io.github.drnagel.rustreamtv.ffi.SettingsState
 import io.github.drnagel.rustreamtv.ffi.StreamItem
+import io.github.drnagel.rustreamtv.ffi.TorrentInfo
 import io.github.drnagel.rustreamtv.ffi.TitleCard
 import io.github.drnagel.rustreamtv.ffi.discoverMore as coreDiscoverMore
 import io.github.drnagel.rustreamtv.ffi.installAddon
@@ -35,7 +36,10 @@ import io.github.drnagel.rustreamtv.ffi.search as coreSearch
 import io.github.drnagel.rustreamtv.ffi.seeAll as coreSeeAll
 import io.github.drnagel.rustreamtv.ffi.selectDiscover as coreSelectDiscover
 import io.github.drnagel.rustreamtv.ffi.setInLibrary as coreSetInLibrary
+import io.github.drnagel.rustreamtv.ffi.clearTorrentCache as coreClearTorrentCache
 import io.github.drnagel.rustreamtv.ffi.startCore
+import io.github.drnagel.rustreamtv.ffi.startTorrentServer
+import io.github.drnagel.rustreamtv.ffi.torrentStatus as coreTorrentStatus
 import io.github.drnagel.rustreamtv.ffi.stopPlayback as coreStopPlayback
 import io.github.drnagel.rustreamtv.ffi.uninstallAddon
 import io.github.drnagel.rustreamtv.ffi.updateSettings as coreUpdateSettings
@@ -50,6 +54,7 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 object CoreRepository : CoreListener {
     private const val TAG = "RustreamCore"
+    private const val TORRENT_CACHE_MAX = 4L * 1024 * 1024 * 1024
 
     private val homeState = MutableStateFlow(HomeState(LoadStatus.LOADING, emptyList(), emptyList()))
     val home: StateFlow<HomeState> = homeState.asStateFlow()
@@ -82,6 +87,7 @@ object CoreRepository : CoreListener {
         try {
             val dir = File(context.filesDir, "core").apply { mkdirs() }
             startCore(dir.absolutePath, this)
+            startTorrents(context)
             loadHome()
             // Debug builds only: the test addon (see PLAN.md).
             if (BuildConfig.DEBUG && BuildConfig.DEV_ADDON_URL.isNotEmpty()) {
@@ -92,6 +98,30 @@ object CoreRepository : CoreListener {
             startError.value = e.message ?: e.toString()
         }
     }
+
+    /**
+     * The torrent cache goes to the app's external files folder (not cacheDir, which the
+     * system can clear in the middle of a download), limited to 4 GB and never more than 60%
+     * of the free space (PLAN.md, Torrent cache). The server empties it when it starts.
+     */
+    private fun startTorrents(context: Context) {
+        val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "torrents").apply { mkdirs() }
+        val used = dir.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
+        val free = dir.usableSpace + used
+        val limit = minOf(TORRENT_CACHE_MAX, free * 6 / 10)
+        try {
+            startTorrentServer(dir.absolutePath, limit.toULong())
+        } catch (e: CoreException) {
+            // Without the server, torrents show as not playable; direct links still work.
+            Log.e(TAG, "Couldn't start the torrent server", e)
+        }
+    }
+
+    /** Empties the torrent cache, e.g. after a while in the background. */
+    fun clearTorrentCache() = coreClearTorrentCache()
+
+    /** Peers, speed and progress of the torrent being played, or null if it isn't one. */
+    fun torrentStatus(): TorrentInfo? = coreTorrentStatus()
 
     fun open(card: TitleCard) = open(card.kind, card.id)
 

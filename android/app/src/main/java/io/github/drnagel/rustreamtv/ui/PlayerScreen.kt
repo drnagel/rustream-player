@@ -1,6 +1,8 @@
 package io.github.drnagel.rustreamtv.ui
 
+import android.content.Context
 import android.net.Uri
+import androidx.annotation.OptIn
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -51,10 +53,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import androidx.tv.material3.Button
@@ -68,8 +75,11 @@ import io.github.drnagel.rustreamtv.core.CoreRepository
 import io.github.drnagel.rustreamtv.ffi.NextEpisode
 import io.github.drnagel.rustreamtv.ffi.PlaybackStart
 import io.github.drnagel.rustreamtv.ffi.SubtitleTrack
+import io.github.drnagel.rustreamtv.ffi.TorrentInfo
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /** Seconds before the next episode starts by itself (binge watching). */
 private const val NEXT_COUNTDOWN = 5
@@ -101,7 +111,7 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
     var current by remember(start) { mutableStateOf(start) }
     val settings by CoreRepository.settings.collectAsStateWithLifecycle()
     val state by CoreRepository.player.collectAsStateWithLifecycle()
-    val player = remember { ExoPlayer.Builder(context).build() }
+    val player = remember { buildPlayer(context) }
     val shifter = remember { SubtitleShifter(context) }
 
     var ended by remember { mutableStateOf(false) }
@@ -113,6 +123,10 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
     var panel by remember { mutableStateOf(Panel.None) }
     var lastKey by remember { mutableLongStateOf(0L) }
     var nextDismissed by remember(current) { mutableStateOf(false) }
+    // Not keyed by `current`: the player listener below writes them.
+    var loading by remember { mutableStateOf(true) }
+    var torrent by remember { mutableStateOf<TorrentInfo?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
 
     // Subtitles in the media item, local copies moved by the delay, and the one to select again
     // after the item is rebuilt (the old track groups no longer exist then).
@@ -129,6 +143,9 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
 
     LaunchedEffect(current) {
         ended = false
+        loading = true
+        torrent = null
+        error = null
         shifter.clear()
         player.setMediaItem(mediaItem(current.url, emptyList(), emptyMap()), current.resumeMs?.toLong() ?: 0L)
         player.playWhenReady = true
@@ -186,6 +203,16 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
         }
     }
 
+    // While a torrent loads, its peers, speed and progress (the server can take a while to find
+    // the metadata and the first pieces).
+    LaunchedEffect(current, loading) {
+        if (!loading) return@LaunchedEffect
+        while (true) {
+            torrent = withContext(Dispatchers.IO) { CoreRepository.torrentStatus() }
+            delay(1_000)
+        }
+    }
+
     // The controls hide by themselves; a menu stays until Back.
     LaunchedEffect(controls, lastKey, panel) {
         if (!controls || panel != Panel.None) return@LaunchedEffect
@@ -201,8 +228,13 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
+                loading = playbackState == Player.STATE_BUFFERING ||
+                    (playbackState == Player.STATE_IDLE && error == null)
                 when (playbackState) {
-                    Player.STATE_READY -> if (tracked) CoreRepository.playerLoaded()
+                    Player.STATE_READY -> {
+                        error = null
+                        if (tracked) CoreRepository.playerLoaded()
+                    }
                     Player.STATE_ENDED -> {
                         ended = true
                         controls = true
@@ -210,6 +242,12 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
                     }
                     else -> {}
                 }
+            }
+
+            override fun onPlayerError(e: PlaybackException) {
+                error = e.cause?.message ?: e.errorCodeName
+                loading = false
+                controls = true
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -327,6 +365,12 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
             modifier = Modifier.fillMaxSize(),
         )
 
+        LoadingInfo(
+            error = error,
+            torrent = torrent.takeIf { loading },
+            modifier = Modifier.align(Alignment.Center),
+        )
+
         AnimatedVisibility(visible = controls && panel == Panel.None, enter = fadeIn(), exit = fadeOut()) {
             Controls(
                 title = current.title,
@@ -428,6 +472,44 @@ private fun Controls(
             }
         }
     }
+}
+
+/** A playback error, or the torrent's state while it loads. */
+@Composable
+private fun LoadingInfo(error: String?, torrent: TorrentInfo?, modifier: Modifier) {
+    val text = when {
+        error != null -> stringResource(R.string.playback_error, error)
+        torrent == null -> return
+        torrent.searching -> stringResource(R.string.torrent_searching)
+        else -> stringResource(
+            R.string.torrent_status,
+            torrent.peers.toInt(),
+            String.format(Locale.getDefault(), "%.1f", torrent.downloadSpeed.toDouble() / 1_000_000),
+            torrent.percent.toInt(),
+        )
+    }
+    Text(
+        text,
+        style = MaterialTheme.typography.titleMedium,
+        modifier = modifier
+            .background(Color.Black.copy(alpha = 0.7f), MaterialTheme.shapes.medium)
+            .padding(horizontal = 24.dp, vertical = 12.dp),
+    )
+}
+
+/**
+ * Media3 with longer HTTP timeouts: the torrent server answers once it has the metadata and
+ * the first pieces, which can take much longer than the default 8 s.
+ */
+@OptIn(UnstableApi::class)
+private fun buildPlayer(context: Context): ExoPlayer {
+    val http = DefaultHttpDataSource.Factory()
+        .setConnectTimeoutMs(30_000)
+        .setReadTimeoutMs(120_000)
+        .setAllowCrossProtocolRedirects(true)
+    return ExoPlayer.Builder(context)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http)))
+        .build()
 }
 
 /** Progress and times. Focused, Left/Right seek. */

@@ -73,4 +73,7 @@
     <string name="delay_only_addons">El retraso funciona con subtítulos de addons.</string>
     <string name="track">Pista %1$d</string>
     <string name="next_episode_short">Próximo episodio</string>
+    <string name="torrent_searching">Buscando el torrent…</string>
+    <string name="torrent_status">%1$d peers · %2$s MB/s · %3$d %%</string>
+    <string name="playback_error">No se pudo reproducir esta fuente: %1$s</string>
 </resources>

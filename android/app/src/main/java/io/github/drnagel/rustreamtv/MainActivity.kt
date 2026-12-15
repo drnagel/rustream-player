@@ -2,6 +2,7 @@ package io.github.drnagel.rustreamtv
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -63,6 +64,9 @@ internal sealed interface Screen {
 /** The stack the app starts with; a new one (debug intent) rebuilds the screens. */
 private data class Launch(val generation: Int, val screens: List<Screen>)
 
+/** Time in the background after which the torrent cache is emptied. */
+private const val CLEAR_CACHE_AFTER_MS = 10 * 60 * 1000L
+
 class MainActivity : ComponentActivity() {
     private var launch by mutableStateOf(Launch(0, listOf(Screen.Home)))
 
@@ -77,6 +81,23 @@ class MainActivity : ComponentActivity() {
                     key(launch.generation) { App(launch.screens) }
                 }
             }
+        }
+    }
+
+    private var stoppedAt = 0L
+
+    override fun onStop() {
+        super.onStop()
+        stoppedAt = SystemClock.elapsedRealtime()
+    }
+
+    // Android gives no reliable "on exit", so the torrent cache is also emptied when the app
+    // comes back after a while in the background (PLAN.md, Torrent cache).
+    override fun onStart() {
+        super.onStart()
+        val away = SystemClock.elapsedRealtime() - stoppedAt
+        if (stoppedAt > 0 && away > CLEAR_CACHE_AFTER_MS && CoreRepository.player.value == null) {
+            CoreRepository.clearTorrentCache()
         }
     }
 
