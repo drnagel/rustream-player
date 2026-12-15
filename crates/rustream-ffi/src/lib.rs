@@ -7,6 +7,7 @@
 //! Paso 1 (prueba de concepto): inicio, ficha de una película y fuentes directas.
 //! Paso 3: búsqueda, biblioteca, "Seguir viendo", episodios de series, addons, Descubrir
 //! ("Ver todo") y ajustes.
+//! Paso 4 (en `player`): progreso, reanudar, subtítulos de addons y próximo episodio.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -23,10 +24,12 @@ use rustream_env::stremio_core::runtime::RuntimeAction;
 use rustream_env::stremio_core::types::addon::{
     Descriptor, Manifest, ResourcePath, ResourceRequest,
 };
-use rustream_env::stremio_core::types::resource::{Stream, StreamSource as CoreSource};
 use rustream_env::DesktopEnv;
 
+mod player;
 mod state;
+
+pub use player::{NextEpisode, PlaybackStart, PlayerState, SubtitleTrack};
 
 pub use state::{
     AddonItem, CatalogRow, Choice, DetailsState, DiscoverPick, DiscoverState, Episode, HomeState,
@@ -50,6 +53,7 @@ pub trait CoreListener: Send + Sync {
     fn addons_changed(&self, addons: Vec<AddonItem>);
     fn discover_changed(&self, state: DiscoverState);
     fn settings_changed(&self, settings: SettingsState);
+    fn player_changed(&self, state: PlayerState);
 }
 
 /// Errores que ve Kotlin. Los campos no se llaman `message` porque chocan con
@@ -94,13 +98,16 @@ struct View {
     home: Option<HomeState>,
     open: Option<(String, String)>,
     details: Option<DetailsState>,
-    streams: Vec<Stream>,
+    streams: Vec<state::PlayableStream>,
     search: Option<HomeState>,
     library: Option<Vec<TitleCard>>,
     addons: Option<Vec<AddonItem>>,
     discover: Option<DiscoverState>,
     discover_requests: state::DiscoverRequests,
     settings: Option<SettingsState>,
+    /// Lo que se está reproduciendo y el último estado del reproductor mandado a Kotlin.
+    playing: Option<player::Playing>,
+    player: Option<PlayerState>,
     /// Errores de addons ya registrados en el log, para no repetirlos en cada refresco.
     logged_errors: HashSet<String>,
 }
@@ -337,21 +344,6 @@ pub fn update_settings(settings: SettingsState) -> Result<(), CoreError> {
     })
 }
 
-/// URL para reproducir la fuente `index` de la ficha abierta. En el paso 1 solo fuentes
-/// directas (sin servidor de torrents).
-#[uniffi::export]
-pub fn stream_url(index: u32) -> Result<String, CoreError> {
-    let view = lock(&core()?.view);
-    let stream = view
-        .streams
-        .get(index as usize)
-        .ok_or_else(|| invalid("unknown stream"))?;
-    match &stream.source {
-        CoreSource::Url { url } => Ok(url.to_string()),
-        _ => Err(invalid("this kind of stream isn't supported yet")),
-    }
-}
-
 /// Instala (o actualiza) un addon desde la URL de su manifest. Se usa en desarrollo hasta que
 /// esté la pantalla de addons. La descarga sigue en segundo plano.
 #[uniffi::export]
@@ -414,9 +406,12 @@ fn refresh() {
     let Ok(core) = core() else {
         return;
     };
-    let open = lock(&core.view).open.clone();
+    let (open, playing) = {
+        let view = lock(&core.view);
+        (view.open.clone(), view.playing.is_some())
+    };
     // Se arma todo con el modelo bloqueado y se llama a Kotlin después, sin el bloqueo.
-    let (home, details, search, library, addon_list, discover, settings, errors) = {
+    let (home, details, search, library, addon_list, discover, settings, player, errors) = {
         let Ok(model) = core.runtime.model() else {
             return;
         };
@@ -439,11 +434,12 @@ fn refresh() {
         let addon_list = state::addon_items(addons);
         let discover = state::discover_state(&model.discover, addons);
         let settings = state::settings_state(&model.ctx.profile.settings);
+        let player = playing.then(|| player::player_state(&model.player, addons));
         let mut errors = state::catalog_errors(&model.board.catalogs);
         errors.extend(state::catalog_errors(&model.search.catalogs));
         errors.extend(state::details_errors(&model.meta_details));
         (
-            home, details, search, library, addon_list, discover, settings, errors,
+            home, details, search, library, addon_list, discover, settings, player, errors,
         )
     };
     let (discover, discover_requests) = discover;
@@ -455,6 +451,7 @@ fn refresh() {
         addons_changed,
         discover_changed,
         settings_changed,
+        player_changed,
     ) = {
         let mut view = lock(&core.view);
         let home_changed = view.home.as_ref() != Some(&home);
@@ -476,6 +473,9 @@ fn refresh() {
         view.discover_requests = discover_requests;
         let discover_changed = changed(&mut view.discover, &discover);
         let settings_changed = changed(&mut view.settings, &settings);
+        // Si mientras tanto se cerró el reproductor, no se manda nada.
+        let player = player.filter(|_| view.playing.is_some());
+        let player_changed = player.filter(|p| changed(&mut view.player, p));
         for error in errors {
             if view.logged_errors.insert(error.clone()) {
                 log::warn!("addon request failed: {error}");
@@ -489,6 +489,7 @@ fn refresh() {
             addons_changed,
             discover_changed,
             settings_changed,
+            player_changed,
         )
     };
     if home_changed {
@@ -511,6 +512,9 @@ fn refresh() {
     }
     if settings_changed {
         core.listener.settings_changed(settings);
+    }
+    if let Some(state) = player_changed {
+        core.listener.player_changed(state);
     }
 }
 

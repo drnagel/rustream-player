@@ -123,7 +123,7 @@ impl DetailsState {
     }
 }
 
-fn addon_name(addons: &[Descriptor], base: &url::Url) -> String {
+pub(crate) fn addon_name(addons: &[Descriptor], base: &url::Url) -> String {
     addons
         .iter()
         .find(|a| &a.transport_url == base)
@@ -464,12 +464,23 @@ fn stream_title(stream: &Stream) -> String {
 
 /// Arma la ficha abierta. Devuelve también las fuentes originales, en el mismo orden que
 /// `streams`, para poder reproducirlas por índice.
+/// Una fuente de la ficha, con lo que necesita el modelo del reproductor para guardar el
+/// progreso y buscar subtítulos y el próximo episodio.
+#[derive(Clone, Debug)]
+pub struct PlayableStream {
+    pub stream: Stream,
+    /// El pedido al addon que dio la fuente.
+    pub request: ResourceRequest,
+    /// El pedido de la ficha (para el título y los episodios).
+    pub meta_request: Option<ResourceRequest>,
+}
+
 pub fn details_state(
     details: &MetaDetails,
     kind: &str,
     id: &str,
     addons: &[Descriptor],
-) -> (DetailsState, Vec<Stream>) {
+) -> (DetailsState, Vec<PlayableStream>) {
     let mut state = DetailsState::loading(kind, id);
     let Some(selected) = &details.selected else {
         return (state, vec![]);
@@ -483,10 +494,14 @@ pub fn details_state(
         .as_ref()
         .map(|p| p.id.clone())
         .filter(|v| v != id);
-    let meta = details.meta_items.iter().find_map(|m| match &m.content {
-        Some(Loadable::Ready(meta)) => Some(meta),
-        _ => None,
-    });
+    let (meta, meta_request) = details
+        .meta_items
+        .iter()
+        .find_map(|m| match &m.content {
+            Some(Loadable::Ready(meta)) => Some((meta, m.request.clone())),
+            _ => None,
+        })
+        .unzip();
     match meta {
         Some(meta) => {
             state.name = meta.preview.name.clone();
@@ -538,7 +553,11 @@ pub fn details_state(
                     title: stream_title(stream),
                     direct: is_direct(stream),
                 });
-                originals.push(stream.clone());
+                originals.push(PlayableStream {
+                    stream: stream.clone(),
+                    request: list.request.clone(),
+                    meta_request: meta_request.clone(),
+                });
             }
         }
     }
