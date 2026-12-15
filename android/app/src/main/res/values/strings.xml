@@ -60,4 +60,18 @@
     <string name="no_subtitle_addon">No subtitle addon installed. You can add one in Addons.</string>
     <string name="subtitles_size">Subtitle size</string>
     <string name="subtitles_offset">Subtitle position (from the bottom)</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="rewind">−10 s</string>
+    <string name="forward">+30 s</string>
+    <string name="subtitles">Subtitles</string>
+    <string name="audio">Audio</string>
+    <string name="subtitles_off">Off</string>
+    <string name="subtitle_delay">Delay: %1$s</string>
+    <string name="delay_earlier">Earlier</string>
+    <string name="delay_later">Later</string>
+    <string name="searching_subtitles">Looking for subtitles…</string>
+    <string name="delay_only_addons">Delay works with subtitles from addons.</string>
+    <string name="track">Track %1$d</string>
+    <string name="next_episode_short">Next episode</string>
 </resources>

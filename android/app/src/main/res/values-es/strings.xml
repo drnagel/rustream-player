@@ -59,4 +59,18 @@
     <string name="no_subtitle_addon">No hay ningún addon de subtítulos instalado. Podés agregar uno en Addons.</string>
     <string name="subtitles_size">Tamaño de los subtítulos</string>
     <string name="subtitles_offset">Altura de los subtítulos (desde abajo)</string>
+    <string name="play">Reproducir</string>
+    <string name="pause">Pausa</string>
+    <string name="rewind">−10 s</string>
+    <string name="forward">+30 s</string>
+    <string name="subtitles">Subtítulos</string>
+    <string name="audio">Audio</string>
+    <string name="subtitles_off">Desactivados</string>
+    <string name="subtitle_delay">Retraso: %1$s</string>
+    <string name="delay_earlier">Antes</string>
+    <string name="delay_later">Después</string>
+    <string name="searching_subtitles">Buscando subtítulos…</string>
+    <string name="delay_only_addons">El retraso funciona con subtítulos de addons.</string>
+    <string name="track">Pista %1$d</string>
+    <string name="next_episode_short">Próximo episodio</string>
 </resources>
