@@ -55,4 +55,7 @@
     <string name="about">About</string>
     <string name="version">RustreamTV %1$s</string>
     <string name="about_text">Free and open source. Rustream doesn\'t host any content: everything comes from the addons you install.</string>
+    <string name="next_episode">Next episode: S%1$d E%2$d</string>
+    <string name="next_episode_in">Next episode in %1$d s</string>
+    <string name="no_subtitle_addon">No subtitle addon installed. You can add one in Addons.</string>
 </resources>

@@ -54,4 +54,7 @@
     <string name="about">Acerca de</string>
     <string name="version">RustreamTV %1$s</string>
     <string name="about_text">Libre y de código abierto. Rustream no aloja ningún contenido: todo viene de los addons que instales.</string>
+    <string name="next_episode">Próximo episodio: T%1$d E%2$d</string>
+    <string name="next_episode_in">Próximo episodio en %1$d s</string>
+    <string name="no_subtitle_addon">No hay ningún addon de subtítulos instalado. Podés agregar uno en Addons.</string>
 </resources>

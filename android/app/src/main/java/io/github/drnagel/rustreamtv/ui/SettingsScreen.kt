@@ -22,16 +22,6 @@ import androidx.tv.material3.Text
 import io.github.drnagel.rustreamtv.BuildConfig
 import io.github.drnagel.rustreamtv.R
 import io.github.drnagel.rustreamtv.core.CoreRepository
-import java.util.Locale
-
-/**
- * Languages offered for audio and subtitles: the ISO 639-2 code the core and the subtitle
- * addons use, and the BCP 47 tag that gives its name in the TV's language.
- */
-private val LANGUAGES = listOf(
-    "eng" to "en", "spa" to "es", "por" to "pt", "fre" to "fr", "ger" to "de", "ita" to "it",
-    "jpn" to "ja", "kor" to "ko", "chi" to "zh", "rus" to "ru",
-)
 
 @Composable
 fun SettingsScreen() {
@@ -93,10 +83,4 @@ private fun Languages(title: String, selected: String?, onChoose: (String?) -> U
             }
         }
     }
-}
-
-private fun languageName(code: String): String {
-    val tag = LANGUAGES.firstOrNull { it.first == code }?.second ?: return code
-    val locale = Locale.getDefault()
-    return Locale.forLanguageTag(tag).getDisplayLanguage(locale).replaceFirstChar { it.titlecase(locale) }
 }

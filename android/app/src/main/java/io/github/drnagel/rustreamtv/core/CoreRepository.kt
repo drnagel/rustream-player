@@ -12,6 +12,8 @@ import io.github.drnagel.rustreamtv.ffi.DiscoverPick
 import io.github.drnagel.rustreamtv.ffi.DiscoverState
 import io.github.drnagel.rustreamtv.ffi.HomeState
 import io.github.drnagel.rustreamtv.ffi.LoadStatus
+import io.github.drnagel.rustreamtv.ffi.PlaybackStart
+import io.github.drnagel.rustreamtv.ffi.PlayerState
 import io.github.drnagel.rustreamtv.ffi.SettingsState
 import io.github.drnagel.rustreamtv.ffi.StreamItem
 import io.github.drnagel.rustreamtv.ffi.TitleCard
@@ -21,12 +23,20 @@ import io.github.drnagel.rustreamtv.ffi.loadHome
 import io.github.drnagel.rustreamtv.ffi.openDiscover as coreOpenDiscover
 import io.github.drnagel.rustreamtv.ffi.openEpisode as coreOpenEpisode
 import io.github.drnagel.rustreamtv.ffi.openTitle
+import io.github.drnagel.rustreamtv.ffi.playNext as corePlayNext
+import io.github.drnagel.rustreamtv.ffi.playStream
+import io.github.drnagel.rustreamtv.ffi.playUrl
+import io.github.drnagel.rustreamtv.ffi.playerEnded as corePlayerEnded
+import io.github.drnagel.rustreamtv.ffi.playerLoaded as corePlayerLoaded
+import io.github.drnagel.rustreamtv.ffi.playerPaused as corePlayerPaused
+import io.github.drnagel.rustreamtv.ffi.playerSeek as corePlayerSeek
+import io.github.drnagel.rustreamtv.ffi.playerTime as corePlayerTime
 import io.github.drnagel.rustreamtv.ffi.search as coreSearch
 import io.github.drnagel.rustreamtv.ffi.seeAll as coreSeeAll
 import io.github.drnagel.rustreamtv.ffi.selectDiscover as coreSelectDiscover
 import io.github.drnagel.rustreamtv.ffi.setInLibrary as coreSetInLibrary
 import io.github.drnagel.rustreamtv.ffi.startCore
-import io.github.drnagel.rustreamtv.ffi.streamUrl
+import io.github.drnagel.rustreamtv.ffi.stopPlayback as coreStopPlayback
 import io.github.drnagel.rustreamtv.ffi.uninstallAddon
 import io.github.drnagel.rustreamtv.ffi.updateSettings as coreUpdateSettings
 import java.io.File
@@ -134,14 +144,58 @@ object CoreRepository : CoreListener {
         }
     }
 
-    /** URL to play [stream], or null if it can't be played yet. */
-    fun urlFor(stream: StreamItem): String? =
+    /** Starts playing [stream] (progress is saved); null if it can't be played yet. */
+    fun play(stream: StreamItem): PlaybackStart? =
         try {
-            streamUrl(stream.index)
+            playerStateFlow.value = null
+            playStream(stream.index)
         } catch (e: CoreException) {
-            Log.w(TAG, "No URL for stream ${stream.index}", e)
+            Log.w(TAG, "Can't play stream ${stream.index}", e)
             null
         }
+
+    /** Debug builds: plays [url] as a stream of [kind]/[id], so the core saves its progress. */
+    fun playUrlFor(kind: String, id: String, videoId: String?, url: String): PlaybackStart? =
+        try {
+            playerStateFlow.value = null
+            playUrl(kind, id, videoId, url)
+        } catch (e: CoreException) {
+            Log.w(TAG, "Can't play $url", e)
+            null
+        }
+
+    /**
+     * Goes on to the next episode. Returns how to play it, or null when its streams were opened
+     * on the details page instead (or there's none).
+     */
+    fun playNext(): PlaybackStart? =
+        try {
+            playerStateFlow.value = null
+            corePlayNext()
+        } catch (e: CoreException) {
+            Log.w(TAG, "Can't play the next episode", e)
+            null
+        }
+
+    private val playerStateFlow = MutableStateFlow<PlayerState?>(null)
+    val player: StateFlow<PlayerState?> = playerStateFlow.asStateFlow()
+
+    fun playerLoaded() = call("send the video params") { corePlayerLoaded() }
+
+    fun playerTime(timeMs: Long, durationMs: Long) =
+        call("save the progress") { corePlayerTime(timeMs.toULong(), durationMs.toULong()) }
+
+    fun playerSeek(timeMs: Long, durationMs: Long) =
+        call("save the seek") { corePlayerSeek(timeMs.toULong(), durationMs.toULong()) }
+
+    fun playerPaused(paused: Boolean) = call("save the pause") { corePlayerPaused(paused) }
+
+    fun playerEnded() = call("end the playback") { corePlayerEnded() }
+
+    fun stopPlayback() {
+        playerStateFlow.value = null
+        call("stop the playback") { coreStopPlayback() }
+    }
 
     override fun homeChanged(state: HomeState) {
         homeState.value = state
@@ -169,5 +223,9 @@ object CoreRepository : CoreListener {
 
     override fun settingsChanged(settings: SettingsState) {
         settingsState.value = settings
+    }
+
+    override fun playerChanged(state: PlayerState) {
+        playerStateFlow.value = state
     }
 }

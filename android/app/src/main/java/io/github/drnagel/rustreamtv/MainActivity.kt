@@ -35,6 +35,7 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import androidx.tv.material3.darkColorScheme
 import io.github.drnagel.rustreamtv.core.CoreRepository
+import io.github.drnagel.rustreamtv.ffi.PlaybackStart
 import io.github.drnagel.rustreamtv.ffi.TitleCard
 import io.github.drnagel.rustreamtv.ui.AddonsScreen
 import io.github.drnagel.rustreamtv.ui.DetailsScreen
@@ -55,7 +56,8 @@ internal sealed interface Screen {
     data object Addons : Screen
     data object Settings : Screen
     data class Details(val kind: String, val id: String) : Screen
-    data class Player(val url: String) : Screen
+    /** [tracked]: the core knows what plays (progress, subtitles, next episode). */
+    data class Player(val start: PlaybackStart, val tracked: Boolean) : Screen
 }
 
 /** The stack the app starts with; a new one (debug intent) rebuilds the screens. */
@@ -91,17 +93,25 @@ class MainActivity : ComponentActivity() {
      * Debug builds only: open a screen straight from the intent, to test without an addon.
      *   adb shell am start -n io.github.drnagel.rustreamtv/.MainActivity --es video <url>
      *   adb shell am start -n io.github.drnagel.rustreamtv/.MainActivity --es page movie/tt0063350
-     * Both together open the page and then the video on top of it.
+     * Both together open the page and play the video as a stream of that title, so the core
+     * saves the progress (Continue watching, resume). For an episode add --es episode <video id>.
      */
     private fun debugStart(intent: Intent): List<Screen>? {
         val screens = mutableListOf<Screen>(Screen.Home)
         val page = intent.getStringExtra("page")?.split("/", limit = 2)
-        if (page != null && page.size == 2 && page.all { it.isNotBlank() }) {
+            ?.takeIf { it.size == 2 && it.all(String::isNotBlank) }
+        if (page != null) {
             val (kind, id) = page
             CoreRepository.open(kind, id)
             screens += Screen.Details(kind, id)
         }
-        intent.getStringExtra("video")?.takeIf { it.isNotBlank() }?.let { screens += Screen.Player(it) }
+        val video = intent.getStringExtra("video")?.takeIf { it.isNotBlank() }
+        if (video != null) {
+            val tracked = page?.let { (kind, id) ->
+                CoreRepository.playUrlFor(kind, id, intent.getStringExtra("episode"), video)
+            }
+            screens += Screen.Player(tracked ?: PlaybackStart(video, video, null), tracked = tracked != null)
+        }
         return screens.takeIf { it.size > 1 }
     }
 }
@@ -135,9 +145,13 @@ private fun App(start: List<Screen>) {
             is Screen.Details -> DetailsScreen(
                 kind = screen.kind,
                 id = screen.id,
-                onPlay = { url -> push(Screen.Player(url)) },
+                onPlay = { start -> push(Screen.Player(start, tracked = true)) },
             )
-            is Screen.Player -> PlayerScreen(url = screen.url)
+            is Screen.Player -> PlayerScreen(
+                start = screen.start,
+                tracked = screen.tracked,
+                onClose = { replace(stack.dropLast(1)) },
+            )
             else -> Row(Modifier.fillMaxSize()) {
                 SideMenu(current = screen, onSelect = { replace(listOf(entry(it))) })
                 Box(Modifier.weight(1f)) {

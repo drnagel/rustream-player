@@ -40,11 +40,12 @@ import coil3.compose.AsyncImage
 import io.github.drnagel.rustreamtv.R
 import io.github.drnagel.rustreamtv.core.CoreRepository
 import io.github.drnagel.rustreamtv.ffi.DetailsState
+import io.github.drnagel.rustreamtv.ffi.PlaybackStart
 import io.github.drnagel.rustreamtv.ffi.Episode
 import io.github.drnagel.rustreamtv.ffi.LoadStatus
 
 @Composable
-fun DetailsScreen(kind: String, id: String, onPlay: (String) -> Unit) {
+fun DetailsScreen(kind: String, id: String, onPlay: (PlaybackStart) -> Unit) {
     val details by CoreRepository.details.collectAsStateWithLifecycle()
     val state = details?.takeIf { it.kind == kind && it.id == id }
 
@@ -171,7 +172,7 @@ private fun EpisodeItem(episode: Episode, selected: Boolean, modifier: Modifier)
 }
 
 @Composable
-private fun Streams(state: DetailsState, onPlay: (String) -> Unit, modifier: Modifier) {
+private fun Streams(state: DetailsState, onPlay: (PlaybackStart) -> Unit, modifier: Modifier) {
     val target = remember { FocusRequester() }
     val streams = state.streams
     val titleKey = "${state.kind}/${state.id}/${state.videoId.orEmpty()}"
@@ -205,9 +206,9 @@ private fun Streams(state: DetailsState, onPlay: (String) -> Unit, modifier: Mod
                 ListItem(
                     selected = false,
                     onClick = {
-                        CoreRepository.urlFor(stream)?.let { url ->
+                        CoreRepository.play(stream)?.let { start ->
                             FocusMemory.playedStreams[titleKey] = stream.index
-                            onPlay(url)
+                            onPlay(start)
                         }
                     },
                     enabled = stream.direct,
