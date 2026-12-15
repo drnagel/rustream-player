@@ -141,8 +141,20 @@ All this work happens on the `tv` branch (see [`CONTRIBUTING.md`](../../CONTRIBU
      - With no subtitle addon installed, the player says so at the top for a few seconds (Media3's menu can't show a message; a menu of our own would).
      - Next episode: at the end, a button offers the next episode. If the core already has a stream for it (same addon and binge group) it plays straight away; otherwise the details page opens with the next episode's streams. With binge watching on, it starts by itself after 5 s.
      - Debug: `--es page series/<id> --es video <url>` (and `--es episode <video id>` for an episode) plays the URL as a stream of that title through the core (`play_url`), so Continue watching and resume can be tried without an addon with direct streams.
-   - **Still to do:** a subtitle menu of our own (choose among the addons' subtitles, delay), "Next episode" before the credits, and checking the whole flow on the emulator and the stick.
+   - **Status (Dec 2026), second part** (also untested on a TV; Android CI builds it):
+     - The player has controls of its own in Compose instead of Media3's: OK shows them, Left/Right seek 10/30 s when they're hidden, the media keys work, and they hide after 5 s. Buttons: play/pause, back 10 s, forward 30 s, Subtitles, Audio (only with more than one track) and Next episode.
+     - Subtitles menu: off, every text track (embedded and from addons, with the addon's name), and the notice when no subtitle addon is installed (asked for in the 15 Dec mail; it replaces the banner) or "Searching for subtitles…" while the addons answer.
+     - Delay (±0.25 s per press): only for addon subtitles. The file is downloaded once and a copy with the times moved is written to `cacheDir/subtitles` (SRT and VTT times; `SubtitleShift.kt`), then the media item is rebuilt at the same position and the track selected again. Embedded subtitles have no delay (Media3 has no offset for them).
+     - Audio menu: the audio tracks with language and channels.
+     - Next episode: offered 40 s before the end (the credits); Back hides it. At the end it stays, with the 5 s countdown if binge watching is on.
+   - **Still to do:** checking the whole flow on the emulator and the stick.
 5. **Torrents.** Start `rustream-server` on the device, play torrents from addons, and add the [cache limits](#torrent-cache).
+   - **Status (Dec 2026), first part** (Android CI builds it, including `aws-lc-sys` for Android with the NDK and no CMake; nothing is tested on a TV yet):
+     - `rustream-ffi` starts the same `rustream-server` as the desktop when the app starts (`start_torrent_server`), with the cache in `getExternalFilesDir(null)/torrents`. The server code is unchanged.
+     - Cache: limited to 4 GB and never more than 60 % of the free space; emptied when the app starts and when it comes back after more than 10 minutes in the background without playing (`clear_torrent_cache`). Older torrents are deleted first by the server's existing limit.
+     - Torrent streams are now playable in the details page (when the server is running). The URL has the desktop's form (`/{infoHash}/{fileIdx}?tr=…&f=…`). The file name sent to the subtitle addons comes from the addon's hints, else from the torrent.
+     - While a torrent loads, the player shows "Looking for the torrent…" or peers, speed and progress (`torrent_status`). Media3's HTTP timeouts are longer (30 s connect, 120 s read). Playback errors are shown on screen.
+   - **Still to do:** test on the emulator and the stick (speed, memory, cache size); evicting already-played parts of the file being streamed (librqbit doesn't); a cache size setting (4 to 5 GB); filtering or warning about 4K and remuxes in the stream list.
 6. **Packaging and CI.**
    - Icon and TV banner, app name "RustreamTV", application id `io.github.drnagel.rustreamtv`.
    - A CI job that builds the APK on every push to `tv` (and later on `main`, once `tv` is merged).
