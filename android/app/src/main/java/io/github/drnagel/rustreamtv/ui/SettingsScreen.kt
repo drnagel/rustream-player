@@ -48,6 +48,16 @@ fun SettingsScreen() {
             }
         }
         item {
+            Percentages(stringResource(R.string.subtitles_size), SUBTITLE_SIZES, settings.subtitlesSize.toInt()) {
+                CoreRepository.updateSettings(settings.copy(subtitlesSize = it.toUByte()))
+            }
+        }
+        item {
+            Percentages(stringResource(R.string.subtitles_offset), SUBTITLE_OFFSETS, settings.subtitlesOffset.toInt()) {
+                CoreRepository.updateSettings(settings.copy(subtitlesOffset = it.toUByte()))
+            }
+        }
+        item {
             ListItem(
                 selected = false,
                 onClick = { CoreRepository.updateSettings(settings.copy(bingeWatching = !settings.bingeWatching)) },
@@ -63,6 +73,25 @@ fun SettingsScreen() {
                 Text(stringResource(R.string.about), style = MaterialTheme.typography.titleLarge)
                 Text(stringResource(R.string.version, BuildConfig.VERSION_NAME))
                 Text(stringResource(R.string.about_text), modifier = Modifier.fillMaxWidth(0.8f))
+            }
+        }
+    }
+}
+
+private val SUBTITLE_SIZES = listOf(75, 100, 125, 150, 200)
+private val SUBTITLE_OFFSETS = listOf(0, 5, 10, 15, 20)
+
+/** A setting chosen among a few percentages. */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun Percentages(title: String, options: List<Int>, selected: Int, onChoose: (Int) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(title, style = MaterialTheme.typography.titleLarge)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(options, key = { it }) { value ->
+                FilterChip(selected = value == selected, onClick = { if (value != selected) onChoose(value) }) {
+                    Text("$value%")
+                }
             }
         }
     }

@@ -57,4 +57,6 @@
     <string name="next_episode">Próximo episodio: T%1$d E%2$d</string>
     <string name="next_episode_in">Próximo episodio en %1$d s</string>
     <string name="no_subtitle_addon">No hay ningún addon de subtítulos instalado. Podés agregar uno en Addons.</string>
+    <string name="subtitles_size">Tamaño de los subtítulos</string>
+    <string name="subtitles_offset">Altura de los subtítulos (desde abajo)</string>
 </resources>

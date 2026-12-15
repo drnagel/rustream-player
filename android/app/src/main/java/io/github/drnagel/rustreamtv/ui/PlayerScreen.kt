@@ -30,6 +30,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
 import androidx.tv.material3.Button
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -160,6 +161,8 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
         }
     }
 
+    val size = settings?.subtitlesSize?.toInt() ?: 100
+    val offset = settings?.subtitlesOffset?.toInt() ?: 5
     Box(Modifier.fillMaxSize()) {
         AndroidView(
             factory = { ctx ->
@@ -169,6 +172,11 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
                     isFocusable = true
                     requestFocus()
                 }
+            },
+            // Size and height of the subtitles, from Settings.
+            update = { view ->
+                view.subtitleView?.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * size / 100f)
+                view.subtitleView?.setBottomPaddingFraction(offset / 100f)
             },
             modifier = Modifier.fillMaxSize(),
         )

@@ -392,6 +392,10 @@ pub struct SettingsState {
     pub audio_language: Option<String>,
     pub subtitles_language: Option<String>,
     pub binge_watching: bool,
+    /// Tamaño de los subtítulos, en % del normal.
+    pub subtitles_size: u8,
+    /// Distancia de los subtítulos al borde de abajo, en % del alto.
+    pub subtitles_offset: u8,
 }
 
 pub fn settings_state(settings: &Settings) -> SettingsState {
@@ -399,6 +403,8 @@ pub fn settings_state(settings: &Settings) -> SettingsState {
         audio_language: settings.audio_language.clone(),
         subtitles_language: settings.subtitles_language.clone(),
         binge_watching: settings.binge_watching,
+        subtitles_size: settings.subtitles_size,
+        subtitles_offset: settings.subtitles_offset,
     }
 }
 
@@ -409,6 +415,8 @@ pub fn apply_settings(settings: &mut Settings, state: &SettingsState) {
         .subtitles_language
         .clone_from(&state.subtitles_language);
     settings.binge_watching = state.binge_watching;
+    settings.subtitles_size = state.subtitles_size;
+    settings.subtitles_offset = state.subtitles_offset;
 }
 
 /// Los recursos de addons que fallaron, como "URL del addon (tipo/id): error", para el log.
@@ -695,6 +703,8 @@ mod tests {
             audio_language: Some("spa".into()),
             subtitles_language: None,
             binge_watching: false,
+            subtitles_size: 150,
+            subtitles_offset: 10,
         };
         apply_settings(&mut settings, &state);
         assert_eq!(settings_state(&settings), state);
