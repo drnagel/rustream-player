@@ -28,9 +28,11 @@ internal fun sameLanguage(a: String, b: String): Boolean =
 
 /** The language's name in the TV's language, or the code if it isn't known. */
 internal fun languageName(code: String): String {
-    val tag = tagOf(code) ?: return code
+    // Media3 gives BCP 47 tags ("es"); the addons give ISO 639-2 codes ("spa").
+    val tag = tagOf(code) ?: code
     val locale = Locale.getDefault()
     val language = Locale.forLanguageTag(tag)
     val name = if (tag.contains('-')) language.getDisplayName(locale) else language.getDisplayLanguage(locale)
+    if (name.isBlank() || name == tag) return code
     return name.replaceFirstChar { it.titlecase(locale) }
 }
