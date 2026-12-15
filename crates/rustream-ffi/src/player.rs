@@ -12,7 +12,7 @@ use rustream_env::stremio_core::types::library::LibraryBucket;
 use rustream_env::stremio_core::types::player::VideoParams;
 use rustream_env::stremio_core::types::resource::{Stream, StreamSource as CoreSource};
 
-use crate::{core, dispatch, invalid, lock, CoreError};
+use crate::{core, dispatch, invalid, lock, torrents, CoreError};
 
 /// Nombre del dispositivo en el progreso guardado.
 const DEVICE: &str = "rustreamtv";
@@ -69,14 +69,23 @@ pub(crate) struct Playing {
     kind: String,
     meta_id: String,
     video_id: String,
-    url: String,
+    pub(crate) url: String,
     meta_request: Option<ResourceRequest>,
     /// Ya se mandaron los datos del archivo (para pedir subtítulos).
     sent_params: bool,
+    /// Datos del archivo que da el addon (ayudan a encontrar subtítulos).
+    hints: FileHints,
 }
 
-/// Empieza a reproducir la fuente `index` de la ficha abierta. Por ahora solo fuentes directas
-/// (los torrents llegan en el paso 5).
+#[derive(Debug, Clone, Default)]
+struct FileHints {
+    filename: Option<String>,
+    size: Option<u64>,
+    hash: Option<String>,
+}
+
+/// Empieza a reproducir la fuente `index` de la ficha abierta: un link directo o un torrent
+/// (por el servidor local).
 #[uniffi::export]
 pub fn play_stream(index: u32) -> Result<PlaybackStart, CoreError> {
     let core = core()?;
@@ -106,7 +115,7 @@ pub fn play_stream(index: u32) -> Result<PlaybackStart, CoreError> {
             .unwrap_or_default();
         (playable, kind, meta_id, video_id, title)
     };
-    let url = direct_url(&playable.stream)?;
+    let url = torrents::stream_url(&playable.stream)?;
     let resume_ms = core
         .runtime
         .model()
@@ -123,6 +132,7 @@ pub fn play_stream(index: u32) -> Result<PlaybackStart, CoreError> {
             url: url.clone(),
             meta_request: None,
             sent_params: false,
+            hints: FileHints::default(),
         },
     )?;
     Ok(PlaybackStart {
@@ -184,6 +194,7 @@ pub fn play_url(
             url: url.clone(),
             meta_request: None,
             sent_params: false,
+            hints: FileHints::default(),
         },
     )?;
     Ok(PlaybackStart {
@@ -200,6 +211,7 @@ fn start(
     mut playing: Playing,
 ) -> Result<(), CoreError> {
     log::info!("play {}/{}", playing.kind, playing.video_id);
+    let stream_hints = stream.behavior_hints.clone();
     dispatch(actions::load_player(Selected {
         stream,
         stream_request,
@@ -211,6 +223,12 @@ fn start(
         )),
     }))?;
     playing.meta_request = meta_request;
+    let hints = &stream_hints;
+    playing.hints = FileHints {
+        filename: hints.filename.clone(),
+        size: hints.video_size,
+        hash: hints.video_hash.clone(),
+    };
     let core = core()?;
     let mut view = lock(&core.view);
     view.playing = Some(playing);
@@ -222,18 +240,26 @@ fn start(
 /// subtítulos a los addons (sin esto, un addon como OpenSubtitles no recibe nada).
 #[uniffi::export]
 pub fn player_loaded() -> Result<(), CoreError> {
-    let filename = {
+    let (filename, hints) = {
         let mut view = lock(&core()?.view);
         let Some(playing) = view.playing.as_mut().filter(|p| !p.sent_params) else {
             return Ok(());
         };
         playing.sent_params = true;
-        file_name(&playing.url)
+        // El nombre que da el addon; si no, el del torrent; si no, el de la URL. La URL de un
+        // torrent termina en el número de archivo, que no sirve como nombre.
+        let filename = playing
+            .hints
+            .filename
+            .clone()
+            .or_else(|| torrents::torrent_file_name(&playing.url))
+            .or_else(|| file_name(&playing.url).filter(|n| n.parse::<u32>().is_err()));
+        (filename, playing.hints.clone())
     };
     dispatch(actions::player(ActionPlayer::VideoParamsChanged {
         video_params: Some(VideoParams {
-            hash: None,
-            size: None,
+            hash: hints.hash,
+            size: hints.size,
             filename,
             fps_milli: None,
             embedded_subtitle_signature: None,
@@ -336,7 +362,8 @@ pub fn play_next() -> Result<Option<PlaybackStart>, CoreError> {
         Some(info) => format!("{name} · S{}E{}", info.season, info.episode),
         None => name,
     };
-    if let Some((stream, url)) = stream.and_then(|s| direct_url(&s).ok().map(|u| (s, u))) {
+    if let Some((stream, url)) = stream.and_then(|s| torrents::stream_url(&s).ok().map(|u| (s, u)))
+    {
         start(
             stream,
             request,
@@ -372,13 +399,6 @@ pub fn play_next() -> Result<Option<PlaybackStart>, CoreError> {
 
 fn is_playing() -> Result<bool, CoreError> {
     Ok(lock(&core()?.view).playing.is_some())
-}
-
-fn direct_url(stream: &Stream) -> Result<String, CoreError> {
-    match &stream.source {
-        CoreSource::Url { url } => Ok(url.to_string()),
-        _ => Err(invalid("this kind of stream isn't supported yet")),
-    }
 }
 
 /// El nombre del archivo en la URL, que ayuda a los addons de subtítulos a encontrarlo.
@@ -452,7 +472,7 @@ pub(crate) fn player_state(player: &Player, addons: &[Descriptor]) -> PlayerStat
             has_stream: player
                 .next_stream
                 .as_ref()
-                .is_some_and(|s| direct_url(s).is_ok()),
+                .is_some_and(torrents::is_playable),
         })
     });
     PlayerState {

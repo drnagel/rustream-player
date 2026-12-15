@@ -28,8 +28,10 @@ use rustream_env::DesktopEnv;
 
 mod player;
 mod state;
+mod torrents;
 
 pub use player::{NextEpisode, PlaybackStart, PlayerState, SubtitleTrack};
+pub use torrents::TorrentInfo;
 
 pub use state::{
     AddonItem, CatalogRow, Choice, DetailsState, DiscoverPick, DiscoverState, Episode, HomeState,

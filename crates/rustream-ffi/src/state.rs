@@ -10,9 +10,7 @@ use rustream_env::stremio_core::models::meta_details::MetaDetails;
 use rustream_env::stremio_core::types::addon::{Descriptor, ResourceRequest};
 use rustream_env::stremio_core::types::library::{LibraryBucket, LibraryItem};
 use rustream_env::stremio_core::types::profile::Settings;
-use rustream_env::stremio_core::types::resource::{
-    MetaItemPreview, Stream, StreamSource as CoreSource,
-};
+use rustream_env::stremio_core::types::resource::{MetaItemPreview, Stream};
 
 /// Cuántos títulos muestra cada fila de inicio (cada póster ocupa memoria en el stick).
 pub const HOME_ROW_ITEMS: usize = 20;
@@ -85,7 +83,7 @@ pub struct StreamItem {
     pub index: u32,
     pub addon: String,
     pub title: String,
-    pub direct: bool,
+    pub playable: bool,
 }
 
 /// La ficha de un título con sus fuentes.
@@ -450,11 +448,6 @@ pub fn details_errors(details: &MetaDetails) -> Vec<String> {
     meta.chain(streams).collect()
 }
 
-/// Se puede reproducir directo (sin servidor de torrents) en el paso 1.
-pub fn is_direct(stream: &Stream) -> bool {
-    matches!(stream.source, CoreSource::Url { .. })
-}
-
 /// Texto de una fuente: nombre y descripción del addon, en una línea.
 fn stream_title(stream: &Stream) -> String {
     let parts: Vec<String> = [stream.name.as_deref(), stream.description.as_deref()]
@@ -559,7 +552,7 @@ pub fn details_state(
                     index: originals.len() as u32,
                     addon: addon.clone(),
                     title: stream_title(stream),
-                    direct: is_direct(stream),
+                    playable: crate::torrents::is_playable(stream),
                 });
                 originals.push(PlayableStream {
                     stream: stream.clone(),
@@ -675,8 +668,9 @@ mod tests {
             r#"{"infoHash":"08ada5a7a6183aae1e09d831df6748d566095a10","fileIdx":5}"#,
         )
         .unwrap();
-        assert!(is_direct(&direct));
-        assert!(!is_direct(&torrent));
+        assert!(crate::torrents::is_playable(&direct));
+        // Sin el servidor de torrents en marcha, un torrent no se puede reproducir.
+        assert!(!crate::torrents::is_playable(&torrent));
         assert_eq!(stream_title(&direct), "Public Domain 720p · Archive.org");
         assert_eq!(stream_title(&torrent), "Stream");
     }
