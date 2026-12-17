@@ -1,28 +1,41 @@
 // Colores, iconos vectoriales y el componente Icon.
 
 export global Theme {
-    // Fondos oscuros con un toque azulado, para que combinen con el ícono.
-    out property <color> bg: #0a0c11;
-    out property <color> panel: #10131a;
-    out property <color> card: #171b24;
-    out property <color> border: #262b37;
-    // Acento verde azulado apagado: solo para detalles chicos (etiquetas, "hoy", marcas).
-    out property <color> accent: #5fa89d;
-    // Fondo suave neutro (íconos de complementos, avisos).
-    out property <color> accent-soft: #ffffff12;
-    // Lo seleccionado (barra lateral, chips, listas, episodio activo): gris suave con texto
-    // blanco, sin color, para que no distraiga.
-    out property <color> selected: #ffffff1c;
-    out property <color> selected-border: #ffffff38;
+    // Desde 0.6.0: fondos oscuros con un toque violeta y acento violeta (pedido del usuario,
+    // inspirado en el violeta de Stremio). Todo son colores planos o degradados simples, sin
+    // desenfoques en las pantallas, para no gastar más GPU.
+    out property <color> bg: #0d0b13;
+    out property <color> panel: #120f1b;
+    out property <color> card: #1a1625;
+    // Una tarjeta o fila bajo el mouse.
+    out property <color> card-hover: #241e34;
+    out property <color> card-hover-border: #a58bff38;
+    out property <color> border: #2a2340;
+    // Acento violeta: detalles (etiquetas, "hoy", marcas, "PLAYER").
+    out property <color> accent: #a58bff;
+    // Fondo suave (íconos de complementos, avisos).
+    out property <color> accent-soft: #a58bff1a;
+    // Lo seleccionado (barra lateral, chips, listas, episodio activo): violeta translúcido con
+    // texto blanco, sin colores vivos.
+    out property <color> selected: #8b6cf033;
+    out property <color> selected-border: #a58bff59;
     // Borde de un campo con foco o de un póster bajo el mouse.
-    out property <color> focus: #ffffff4a;
+    out property <color> focus: #a58bff8c;
     // Interruptores prendidos.
-    out property <color> toggle-on: #2f7a72;
-    // Relleno de los botones principales: el degradado del ícono, apagado, con texto blanco.
-    out property <brush> accent-fill: @linear-gradient(90deg, #1d6863 0%, #2a4a85 100%);
-    out property <brush> accent-fill-hover: @linear-gradient(90deg, #237770 0%, #31579a 100%);
-    out property <color> text: #eef1f6;
-    out property <color> muted: #8b93a7;
+    out property <color> toggle-on: #6f50d8;
+    // Relleno de los botones principales: degradado violeta con texto blanco.
+    out property <brush> accent-fill: @linear-gradient(90deg, #7650e0 0%, #5a3ec4 100%);
+    out property <brush> accent-fill-hover: @linear-gradient(90deg, #845ff0 0%, #674bd4 100%);
+    // Resplandor violeta arriba de las pantallas (un degradado, se dibuja una vez por cuadro).
+    out property <color> glow: #6a4bd02e;
+    // Barra lateral: degradado vertical apenas más claro arriba.
+    out property <brush> panel-fill: @linear-gradient(180deg, #17122a 0%, #110e19 60%, #0f0c16 100%);
+    // Menús y carteles que flotan.
+    out property <color> popup: #1d1829f5;
+    out property <color> popup-border: #ffffff1f;
+    out property <color> text: #f2eff9;
+    out property <color> text-2: #aca5bf;
+    out property <color> muted: #948da8;
 }
 
 

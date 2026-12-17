@@ -29,7 +29,7 @@ use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, VecMode
 use crate::i18n::{tr, trf};
 use crate::images::{self, Kind};
 use crate::streams::{self, Quality};
-use crate::{AppWindow, CatalogRow, Episode, StreamGroup, StreamSource, Title};
+use crate::{AppWindow, CatalogRow, Episode, LangFlag, StreamGroup, StreamSource, Title};
 
 /// Cuántos catálogos de inicio se piden a los addons.
 const BOARD_CATALOGS: usize = 20;
@@ -971,10 +971,23 @@ impl Bridge {
         let is_series = kind == "series" || !seasons.is_empty();
         app.set_is_series(is_series);
         let stream_video = selected.stream_path.as_ref().map(|p| p.id.clone());
+        // El episodio que se está viendo (de la biblioteca) y su avance.
+        let in_progress = details.library_item.as_ref().and_then(|item| {
+            let state = &item.state;
+            let video = state.video_id.clone()?;
+            let progress = if state.duration > 0 && state.time_offset > 0 {
+                (state.time_offset as f32 / state.duration as f32).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            Some((video, progress))
+        });
         if seasons != self.seasons {
-            // Si ya hay un episodio elegido, se muestra su temporada.
+            // Si ya hay un episodio elegido, se muestra su temporada; si no, la del episodio
+            // que se está viendo.
             self.selected_season = stream_video
                 .as_ref()
+                .or(in_progress.as_ref().map(|(video, _)| video))
                 .and_then(|vid| videos.iter().find(|v| &v.id == vid))
                 .and_then(|v| v.series_info.as_ref())
                 .and_then(|info| seasons.iter().position(|s| *s == info.season))
@@ -997,6 +1010,14 @@ impl Bridge {
                 .map(|video| {
                     let mut episode = episode(video);
                     episode.watched = watched.is_some_and(|w| w.get_video(&video.id));
+                    if let Some((_, progress)) =
+                        in_progress.as_ref().filter(|(id, _)| *id == video.id)
+                    {
+                        // Uno ya visto no muestra la barra (el core deja el último en 100 %).
+                        if !episode.watched && *progress < 0.95 {
+                            episode.progress = *progress;
+                        }
+                    }
                     if let Some(image) = self.image_opt(video.thumbnail.as_ref(), Kind::Thumbnail) {
                         episode.thumbnail = image;
                         episode.has_thumbnail = true;
@@ -1008,7 +1029,14 @@ impl Bridge {
             let thumbnails = episodes.iter().filter(|e| e.has_thumbnail).count();
             let seen = episodes.iter().filter(|e| e.watched).count();
             app.set_season_watched(!episodes.is_empty() && seen == episodes.len());
-            let key = format!("{id}|{season}|{}|{thumbnails}|{seen}", episodes.len());
+            let progress = in_progress
+                .as_ref()
+                .map(|(video, p)| format!("{video}{p:.2}"))
+                .unwrap_or_default();
+            let key = format!(
+                "{id}|{season}|{}|{thumbnails}|{seen}|{progress}",
+                episodes.len()
+            );
             if key != self.episodes_key {
                 self.episodes_key = key;
                 app.set_selected_season(self.selected_season as i32);
@@ -1394,6 +1422,7 @@ fn episode(video: &Video) -> Episode {
             .map(|d| d.format(tr("%b %-d, %Y")).to_string())
             .unwrap_or_default()
             .into(),
+        upcoming: video.released.is_some_and(|d| d > chrono::Utc::now()),
         ..Default::default()
     }
 }
@@ -1503,6 +1532,16 @@ fn stream_source(addon: &str, stream: &Stream) -> StreamSource {
             (String::new(), false)
         }
     };
+    let flags: Vec<LangFlag> = details
+        .languages
+        .iter()
+        .filter_map(|key| {
+            Some(LangFlag {
+                flag: crate::flags::of_language(key)?,
+                name: tr(key).into(),
+            })
+        })
+        .collect();
     StreamSource {
         addon: addon.into(),
         quality: if label.is_empty() {
@@ -1524,12 +1563,29 @@ fn stream_source(addon: &str, stream: &Stream) -> StreamSource {
             .into(),
         origin: origin.into(),
         has_seeders: details.seeders.is_some(),
-        languages: details.languages.join(", ").into(),
+        flags: ModelRc::new(VecModel::from(
+            flags.iter().take(MAX_FLAGS).cloned().collect::<Vec<_>>(),
+        )),
+        more_flags: flags.len().saturating_sub(MAX_FLAGS) as i32,
+        languages: flags
+            .iter()
+            .map(|f| f.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+            .into(),
+        // Los idiomas sin bandera ("Multi audio") van como etiquetas.
         tags: ModelRc::new(VecModel::from(
             details
                 .tags
                 .iter()
                 .map(SharedString::from)
+                .chain(
+                    details
+                        .languages
+                        .iter()
+                        .filter(|key| crate::flags::country_of_language(key).is_none())
+                        .map(|key| SharedString::from(tr(key))),
+                )
                 .collect::<Vec<_>>(),
         )),
         instant: details.instant,
@@ -1540,6 +1596,9 @@ fn stream_source(addon: &str, stream: &Stream) -> StreamSource {
         index: -1,
     }
 }
+
+/// Banderas que se muestran en una fuente (las demás se cuentan: "+3").
+const MAX_FLAGS: usize = 10;
 
 fn join_info(prefix: &str, info: &str) -> String {
     if info.is_empty() {

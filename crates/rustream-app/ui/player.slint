@@ -154,6 +154,9 @@ component ActionItem inherits Rectangle {
 
 component MenuItem inherits Rectangle {
     in property <string> label;
+    // Bandera del idioma (opcional).
+    in property <image> flag;
+    in property <bool> has-flag;
     // Segunda línea opcional (de dónde viene el subtítulo).
     in property <string> detail;
     in property <bool> selected;
@@ -175,6 +178,13 @@ component MenuItem inherits Rectangle {
                 tint: white;
                 y: (parent.height - self.height) / 2;
             }
+        }
+        if root.has-flag: Image {
+            source: root.flag;
+            width: 21px;
+            height: 14px;
+            y: (parent.height - self.height) / 2;
+            image-fit: fill;
         }
         VerticalLayout {
             alignment: center;
@@ -398,6 +408,8 @@ component SubtitlesPanel inherits Rectangle {
                             alignment: start;
                             for l in PlayerState.sub-languages: MenuItem {
                                 label: l.name + "  ·  " + l.count;
+                                flag: l.flag;
+                                has-flag: l.has-flag;
                                 selected: l.selected;
                                 highlighted: l.name == PlayerState.sub-language;
                                 clicked => { PlayerState.choose-sub-language(l.name); }
@@ -879,6 +891,8 @@ export component PlayerPage inherits Rectangle {
                     }
                     for t in PlayerState.audio-tracks: MenuItem {
                         label: t.label;
+                        flag: t.flag;
+                        has-flag: t.has-flag;
                         selected: t.selected;
                         clicked => { PlayerState.select-audio(t.id); }
                     }

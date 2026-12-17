@@ -1,7 +1,8 @@
 // Rustream Player — ventana principal. Los datos los llena el código Rust desde stremio-core.
 
 import { Theme, Icons, Icon } from "theme.slint";
-import { Title, CatalogRow, StreamSource, StreamGroup, Episode, AddonInfo, TrackItem, SubLanguage, SubOption, CalendarDay, CalendarEpisode } from "types.slint";
+import { PillButton } from "widgets.slint";
+import { Title, CatalogRow, LangFlag, StreamSource, StreamGroup, Episode, AddonInfo, TrackItem, SubLanguage, SubOption, CalendarDay, CalendarEpisode } from "types.slint";
 import { AddonsPage } from "addons.slint";
 import { SettingsPage } from "settings.slint";
 import { AboutPage } from "about.slint";
@@ -17,7 +18,7 @@ import "fonts/PlusJakartaSans-SemiBold.ttf";
 import "fonts/PlusJakartaSans-Bold.ttf";
 import "fonts/PlusJakartaSans-ExtraBold.ttf";
 
-export { Title, CatalogRow, StreamSource, StreamGroup, Episode, AddonInfo, TrackItem, SubLanguage, SubOption, CalendarDay, CalendarEpisode, PlayerState }
+export { Title, CatalogRow, LangFlag, StreamSource, StreamGroup, Episode, AddonInfo, TrackItem, SubLanguage, SubOption, CalendarDay, CalendarEpisode, PlayerState }
 
 component SearchBox inherits Rectangle {
     in-out property <string> text <=> input.text;
@@ -49,10 +50,113 @@ component SearchBox inherits Rectangle {
             Text {
                 visible: input.text == "";
                 x: 0;
-                text: @tr("Search movies and series…");
+                text: @tr("Search or paste a magnet link…");
                 color: Theme.muted;
                 font-size: 14px;
                 vertical-alignment: center;
+            }
+        }
+    }
+}
+
+/// Botón "Abrir enlace" (al lado de la búsqueda): un panel para pegar un magnet, un infoHash o
+/// la URL de un video y reproducirlo.
+component OpenLinkButton inherits Rectangle {
+    callback open(string) -> bool;
+    property <bool> invalid;
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    background: ta.has-hover || popup.is-open ? #ffffff1f : Theme.card;
+    Icon {
+        d: Icons.link;
+        size: 18px;
+        tint: ta.has-hover || popup.is-open ? Theme.text : Theme.muted;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.invalid = false;
+            popup.show();
+        }
+    }
+    popup := PopupWindow {
+        x: 0;
+        y: root.height + 8px;
+        width: 460px;
+        height: panel.preferred-height;
+        close-policy: close-on-click-outside;
+        panel := Rectangle {
+            border-radius: 14px;
+            background: Theme.popup;
+            border-width: 1px;
+            border-color: Theme.popup-border;
+            drop-shadow-blur: 18px;
+            drop-shadow-color: #00000090;
+            VerticalLayout {
+                padding: 18px;
+                spacing: 12px;
+                Text {
+                    text: @tr("Open a link");
+                    color: Theme.text;
+                    font-size: 15px;
+                    font-weight: 700;
+                }
+                Text {
+                    text: @tr("Paste a magnet link, an infoHash or a video URL to play it without an addon.");
+                    color: Theme.text-2;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+                Rectangle {
+                    height: 40px;
+                    border-radius: 10px;
+                    background: #ffffff0d;
+                    border-width: 1px;
+                    border-color: root.invalid ? #ff6b6b : link-input.has-focus ? Theme.focus : #ffffff1a;
+                    link-input := TextInput {
+                        x: 12px;
+                        width: parent.width - 24px;
+                        color: Theme.text;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                        single-line: true;
+                        init => { self.focus(); }
+                        edited => { root.invalid = false; }
+                        accepted => { play-btn.clicked(); }
+                    }
+                    if link-input.text == "": Text {
+                        x: 12px;
+                        text: "magnet:?xt=urn:btih:…";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    if root.invalid: Text {
+                        text: @tr("That isn't a magnet link, an infoHash or a URL.");
+                        color: #ff8a80;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                    }
+                    if !root.invalid: Rectangle { horizontal-stretch: 1; }
+                    play-btn := PillButton {
+                        label: @tr("Play");
+                        icon: Icons.play;
+                        clicked => {
+                            if (root.open(link-input.text)) {
+                                link-input.text = "";
+                                popup.close();
+                            } else {
+                                root.invalid = true;
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -153,6 +257,13 @@ export component AppWindow inherits Window {
     callback resume-title(Title);
     callback dismiss-title(Title);
     callback search(string);
+    /// Reproduce un enlace pegado (magnet, infoHash o URL de video). `false` si no es un enlace.
+    callback open-link(string) -> bool;
+    // A qué pantalla vuelve el reproductor (el detalle, o la de antes si se abrió un enlace).
+    in-out property <int> player-return-page: 1;
+    // Lo que muestra el reproductor cuando se abrió un enlace (no pisa el título del detalle).
+    in property <Title> link-item;
+    in-out property <bool> playing-link;
     callback select-season(int);
     callback select-episode(Episode);
     callback play-stream(StreamSource);
@@ -228,6 +339,14 @@ export component AppWindow inherits Window {
     callback set-check-updates(bool);
     callback open-url(string);
 
+    // Resplandor violeta arriba a la derecha (un solo degradado; no se dibuja en el reproductor).
+    if root.page != 2: Rectangle {
+        x: root.width - self.width * 0.62;
+        y: -self.height * 0.55;
+        width: 1100px;
+        height: 900px;
+        background: @radial-gradient(circle, Theme.glow 0%, Theme.glow.transparentize(0.6) 35%, transparent 70%);
+    }
     // Mientras se reproduce se oculta el resto de la interfaz: el video ocupa toda la ventana.
     Rectangle {
         visible: root.page != 2;
@@ -262,10 +381,17 @@ export component AppWindow inherits Window {
                         text <=> root.search-query;
                         accepted(q) => {
                             if (q != "") {
-                                root.search(q);
-                                root.page = 3;
+                                if (root.open-link(q)) {
+                                    root.search-query = "";
+                                } else {
+                                    root.search(q);
+                                    root.page = 3;
+                                }
                             }
                         }
+                    }
+                    OpenLinkButton {
+                        open(text) => { return root.open-link(text); }
                     }
                     Rectangle { horizontal-stretch: 1; }
                     // Aviso de versión nueva
@@ -500,10 +626,12 @@ export component AppWindow inherits Window {
     }
 
     if root.page == 2: PlayerPage {
-        item: root.selected;
+        item: root.playing-link ? root.link-item : root.selected;
         back => {
             PlayerState.stop();
-            root.page = 1;
+            root.page = root.player-return-page;
+            root.player-return-page = 1;
+            root.playing-link = false;
         }
     }
 }

@@ -63,7 +63,14 @@ pub fn install(app: &AppWindow) {
 pub fn back(app: &AppWindow) {
     if app.get_page() == PLAYER_PAGE {
         app.global::<PlayerState>().invoke_stop();
-        app.set_page(DETAIL_PAGE);
+        // Un enlace pegado vuelve a la pantalla desde donde se abrió.
+        app.set_page(if app.get_playing_link() {
+            app.get_player_return_page()
+        } else {
+            DETAIL_PAGE
+        });
+        app.set_player_return_page(DETAIL_PAGE);
+        app.set_playing_link(false);
         return;
     }
     let target = HISTORY.with(|h| {

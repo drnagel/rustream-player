@@ -457,7 +457,7 @@ export component SettingsPage inherits ScrollPage {
         SectionTitle { text: @tr("About"); }
         Card {
             height: about-row.preferred-height;
-            background: about-ta.has-hover ? #1d2230 : Theme.card;
+            background: about-ta.has-hover ? Theme.card-hover : Theme.card;
             about-row := HorizontalLayout {
                 padding: 18px;
                 spacing: 16px;

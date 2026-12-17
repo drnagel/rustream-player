@@ -4,6 +4,7 @@ mod addons;
 mod bridge;
 mod calendar;
 mod cast;
+mod flags;
 mod history;
 mod i18n;
 mod images;
@@ -11,6 +12,7 @@ mod links;
 #[cfg(target_os = "macos")]
 mod macos;
 mod mouse;
+mod open_link;
 mod playback;
 mod settings;
 mod settings_page;
@@ -144,6 +146,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     app.on_play_stream(|source| {
         if source.playable {
             playback::play(source.index);
+        }
+    });
+    // Un enlace pegado (magnet, infoHash o URL de video) se reproduce sin pasar por un addon.
+    app.on_open_link({
+        let weak = app.as_weak();
+        move |text| {
+            let (Some(link), Some(app)) = (open_link::parse(&text), weak.upgrade()) else {
+                return false;
+            };
+            app.set_link_item(Title {
+                name: link.title().into(),
+                ..Default::default()
+            });
+            app.set_playing_link(true);
+            let page = app.get_page();
+            app.set_player_return_page(if page == 2 { 0 } else { page });
+            playback::play_url(&link.play_url());
+            true
         }
     });
     app.on_play_first(|| {

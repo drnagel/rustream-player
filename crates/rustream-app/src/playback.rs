@@ -1030,10 +1030,15 @@ impl Playback {
             .iter()
             .filter(|t| t.kind == TrackKind::Audio)
             .enumerate()
-            .map(|(n, t)| TrackItem {
-                id: t.id as i32,
-                label: track_label(t, n + 1).into(),
-                selected: t.selected,
+            .map(|(n, t)| {
+                let flag = track_flag(t);
+                TrackItem {
+                    id: t.id as i32,
+                    label: track_label(t, n + 1).into(),
+                    selected: t.selected,
+                    has_flag: flag.is_some(),
+                    flag: flag.unwrap_or_default(),
+                }
             })
             .collect();
 
@@ -1046,6 +1051,8 @@ impl Playback {
                     language.selected |= option.selected;
                 }
                 None => languages.push(SubLanguage {
+                    has_flag: language_flag(&option.language).is_some(),
+                    flag: language_flag(&option.language).unwrap_or_default(),
                     name: option.language.clone(),
                     count: 1,
                     selected: option.selected,
@@ -1498,6 +1505,34 @@ fn track_label(track: &rustream_player::Track, n: usize) -> String {
         parts.push(codec.to_uppercase());
     }
     parts.join(" · ")
+}
+
+/// La bandera de una pista de audio, por su idioma. En español y portugués el título dice si
+/// es latino o de Brasil ("Latin American", "Brazilian").
+fn track_flag(track: &rustream_player::Track) -> Option<slint::Image> {
+    let code = track.lang.as_deref()?.to_ascii_lowercase();
+    let key = LANGUAGES
+        .iter()
+        .find(|(_, codes)| codes.contains(&code.as_str()))?
+        .0;
+    let title = track.title.as_deref().unwrap_or_default().to_lowercase();
+    let key = match key {
+        "Spanish"
+            if title.contains("latin") || matches!(code.as_str(), "es-419" | "es-mx" | "ea") =>
+        {
+            "Spanish (Latin America)"
+        }
+        "Portuguese" if title.contains("brazil") || title.contains("brasil") => {
+            "Portuguese (Brazil)"
+        }
+        key => key,
+    };
+    crate::flags::of_language(key)
+}
+
+/// La bandera de un idioma tal como se muestra ("Español").
+fn language_flag(name: &str) -> Option<slint::Image> {
+    language_key(name).and_then(crate::flags::of_language)
 }
 
 /// Las opciones de subtítulos: pistas del archivo y subtítulos de los addons (uno cargado en

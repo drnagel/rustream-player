@@ -6,8 +6,14 @@ import { NavItem } from "widgets.slint";
 export component Sidebar inherits Rectangle {
     in-out property <int> nav;
     callback navigate(int);
-    background: Theme.panel;
+    background: Theme.panel-fill;
     width: 220px;
+    // Línea suave del lado derecho.
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: #ffffff0a;
+    }
     VerticalLayout {
         padding: 18px;
         padding-top: 28px;

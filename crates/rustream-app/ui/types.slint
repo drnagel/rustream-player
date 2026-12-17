@@ -34,6 +34,12 @@ export struct CatalogRow {
     see-all: bool,
 }
 
+/// Un idioma con su bandera (fuentes, pistas de audio).
+export struct LangFlag {
+    flag: image,
+    name: string,
+}
+
 /// Una fuente para reproducir, devuelta por un addon.
 export struct StreamSource {
     addon: string,
@@ -48,6 +54,10 @@ export struct StreamSource {
     // Sitio de donde viene el torrent ("ThePirateBay").
     origin: string,
     has-seeders: bool,
+    // Idiomas con bandera (hasta 10) y cuántos más hay.
+    flags: [LangFlag],
+    more-flags: int,
+    // Los nombres de todos los idiomas, para el cartel que aparece al pasar el mouse.
     languages: string,
     // HDR, HEVC, REMUX…
     tags: [string],
@@ -71,6 +81,10 @@ export struct Episode {
     thumbnail: image,
     has-thumbnail: bool,
     watched: bool,
+    // Avance del episodio que se está viendo (0 si no se empezó).
+    progress: float,
+    // Todavía no salió.
+    upcoming: bool,
 }
 
 /// Las fuentes de un addon, ya ordenadas por calidad.
@@ -97,11 +111,16 @@ export struct TrackItem {
     id: int,
     label: string,
     selected: bool,
+    // Bandera del idioma de la pista (si se conoce).
+    flag: image,
+    has-flag: bool,
 }
 
 /// Un idioma con subtítulos disponibles (del archivo o de los addons).
 export struct SubLanguage {
     name: string,
+    flag: image,
+    has-flag: bool,
     count: int,
     // Si el subtítulo activo es de este idioma.
     selected: bool,

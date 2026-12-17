@@ -91,6 +91,7 @@ impl Playback {
                 id: i as i32,
                 label: d.name.as_str().into(),
                 selected: current == Some(d.ip),
+                ..Default::default()
             })
             .collect();
         state.set_cast_devices(ModelRc::new(VecModel::from(items)));

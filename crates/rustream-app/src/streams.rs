@@ -71,7 +71,8 @@ pub struct Details {
     pub seeders: Option<u32>,
     /// Sitio o tracker de donde sale (Torrentio: "⚙️ ThePirateBay").
     pub origin: Option<String>,
-    pub languages: Vec<String>,
+    /// Claves en inglés ("Spanish"), que se traducen al mostrarlas.
+    pub languages: Vec<&'static str>,
     /// HDR, Dolby Vision, HEVC, REMUX…
     pub tags: Vec<String>,
     /// Ya está en la caché de un servicio debrid: arranca enseguida.
@@ -194,13 +195,13 @@ fn is_emoji_modifier(c: char) -> bool {
     matches!(c as u32, 0xFE00..=0xFE0F | 0x200D)
 }
 
-/// Idiomas a partir de las banderas (🇪🇸 → Spanish) y de algunas palabras, ya traducidos al
-/// idioma de la interfaz.
-fn languages(text: &str) -> Vec<String> {
-    let mut found: Vec<String> = vec![];
-    let mut push = |name: &str| {
-        if !found.iter().any(|f| f == name) {
-            found.push(name.to_string());
+/// Idiomas a partir de las banderas (🇪🇸 → Spanish) y de algunas palabras, en inglés (claves
+/// que se traducen al mostrarlas y que dan la bandera, ver `flags.rs`).
+fn languages(text: &str) -> Vec<&'static str> {
+    let mut found: Vec<&'static str> = vec![];
+    let mut push = |name: &'static str| {
+        if !found.contains(&name) {
+            found.push(name);
         }
     };
     let chars: Vec<char> = text.chars().collect();
@@ -210,7 +211,7 @@ fn languages(text: &str) -> Vec<String> {
             let letter = |c: char| (b'A' + (c as u32 - 0x1F1E6) as u8) as char;
             let country: String = [letter(chars[i]), letter(chars[i + 1])].iter().collect();
             if let Some(name) = country_language(&country) {
-                push(tr(name));
+                push(name);
             }
             i += 2;
         } else {
@@ -219,12 +220,12 @@ fn languages(text: &str) -> Vec<String> {
     }
     let lower = text.to_lowercase();
     if lower.contains("latino") {
-        push(tr("Spanish (Latin America)"));
+        push("Spanish (Latin America)");
     }
     if lower.contains("multi audio") || lower.contains("multi-audio") {
-        push(tr("Multi audio"));
-    } else if lower.contains("dual audio") {
-        push(tr("Dual audio"));
+        push("Multi audio");
+    } else if lower.contains("dual audio") || lower.contains("dual-audio") {
+        push("Dual audio");
     }
     found
 }

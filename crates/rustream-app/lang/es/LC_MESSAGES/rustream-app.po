@@ -589,9 +589,6 @@ msgstr "Guardado. La carpeta nueva se usa la próxima vez que abras Rustream."
 msgid "Search again"
 msgstr "Buscar de nuevo"
 
-msgid "Search movies and series…"
-msgstr "Buscar películas y series…"
-
 msgid "Searching the network…"
 msgstr "Buscando en la red…"
 
@@ -1106,3 +1103,26 @@ msgstr "Marcar temporada como vista"
 
 msgid "Mark season as unwatched"
 msgstr "Marcar temporada como no vista"
+
+msgid "{n} episode"
+msgid_plural "{n} episodes"
+msgstr[0] "{n} episodio"
+msgstr[1] "{n} episodios"
+
+msgid "Upcoming"
+msgstr "Próximamente"
+
+msgid "{}% watched"
+msgstr "{} % visto"
+
+msgid "Search or paste a magnet link…"
+msgstr "Buscar o pegar un enlace magnet…"
+
+msgid "Open a link"
+msgstr "Abrir un enlace"
+
+msgid "Paste a magnet link, an infoHash or a video URL to play it without an addon."
+msgstr "Pegá un enlace magnet, un infoHash o la URL de un video para verlo sin un complemento."
+
+msgid "That isn't a magnet link, an infoHash or a URL."
+msgstr "Eso no es un enlace magnet, un infoHash ni una URL."

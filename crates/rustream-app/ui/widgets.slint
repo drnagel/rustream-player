@@ -116,7 +116,7 @@ export component Chip inherits Rectangle {
     animate background { duration: 100ms; }
     txt := Text {
         text: root.label;
-        color: root.active ? Theme.text : #c3c8d4;
+        color: root.active ? Theme.text : #ccc6d9;
         font-size: 13px;
         font-weight: root.active ? 600 : 400;
     }
@@ -272,9 +272,9 @@ export component Dropdown inherits Rectangle {
         close-policy: close-on-click-outside;
         Rectangle {
             border-radius: 12px;
-            background: #1b1f29;
+            background: Theme.popup;
             border-width: 1px;
-            border-color: #ffffff1f;
+            border-color: Theme.popup-border;
             drop-shadow-blur: 18px;
             drop-shadow-color: #00000090;
             Flickable {
