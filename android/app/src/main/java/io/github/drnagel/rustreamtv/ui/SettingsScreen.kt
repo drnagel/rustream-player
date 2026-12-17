@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -22,6 +23,7 @@ import androidx.tv.material3.Text
 import io.github.drnagel.rustreamtv.BuildConfig
 import io.github.drnagel.rustreamtv.R
 import io.github.drnagel.rustreamtv.core.CoreRepository
+import java.text.NumberFormat
 
 @Composable
 fun SettingsScreen() {
@@ -68,6 +70,7 @@ fun SettingsScreen() {
                 modifier = Modifier.fillMaxWidth(0.8f),
             )
         }
+        item { CacheSize() }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.about), style = MaterialTheme.typography.titleLarge)
@@ -80,6 +83,35 @@ fun SettingsScreen() {
 
 private val SUBTITLE_SIZES = listOf(75, 100, 125, 150, 200)
 private val SUBTITLE_OFFSETS = listOf(0, 5, 10, 15, 20)
+
+/** El tamaño máximo de la caché de torrents. */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun CacheSize() {
+    val context = LocalContext.current
+    val selected by CoreRepository.cacheSizeMb.collectAsStateWithLifecycle()
+    val limit by CoreRepository.cacheLimit.collectAsStateWithLifecycle()
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(stringResource(R.string.cache_size), style = MaterialTheme.typography.titleLarge)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(CoreRepository.CACHE_SIZES_MB, key = { it }) { megabytes ->
+                FilterChip(
+                    selected = megabytes == selected,
+                    onClick = { CoreRepository.setCacheSize(context, megabytes) },
+                ) {
+                    Text(gigabytes(megabytes * 1024L * 1024))
+                }
+            }
+        }
+        Text(stringResource(R.string.cache_size_note, gigabytes(limit)))
+    }
+}
+
+/** "4 GB", "4,5 GB": con la coma o el punto del idioma de la TV. */
+private fun gigabytes(bytes: Long): String {
+    val value = bytes / (1024.0 * 1024 * 1024)
+    return NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }.format(value) + " GB"
+}
 
 /** A setting chosen among a few percentages. */
 @OptIn(ExperimentalTvMaterial3Api::class)

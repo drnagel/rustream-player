@@ -54,7 +54,21 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 object CoreRepository : CoreListener {
     private const val TAG = "RustreamCore"
-    private const val TORRENT_CACHE_MAX = 4L * 1024 * 1024 * 1024
+
+    /** Tamaños de caché de torrents que se pueden elegir en Ajustes, en MB. */
+    val CACHE_SIZES_MB = listOf(4096, 4608, 5120)
+    private const val PREFS = "rustreamtv"
+    private const val PREF_CACHE_MB = "torrent_cache_mb"
+
+    private val cacheSizeState = MutableStateFlow(CACHE_SIZES_MB.first())
+
+    /** El tamaño elegido; el servidor lo toma al arrancar la app. */
+    val cacheSizeMb: StateFlow<Int> = cacheSizeState.asStateFlow()
+
+    private val cacheLimitState = MutableStateFlow(0L)
+
+    /** El límite que usa ahora el servidor, en bytes: puede ser menor si falta espacio. */
+    val cacheLimit: StateFlow<Long> = cacheLimitState.asStateFlow()
 
     private val homeState = MutableStateFlow(HomeState(LoadStatus.LOADING, emptyList(), emptyList()))
     val home: StateFlow<HomeState> = homeState.asStateFlow()
@@ -101,20 +115,29 @@ object CoreRepository : CoreListener {
 
     /**
      * The torrent cache goes to the app's external files folder (not cacheDir, which the
-     * system can clear in the middle of a download), limited to 4 GB and never more than 60%
+     * system can clear in the middle of a download), limited to the size chosen in Settings and never more than 60%
      * of the free space (PLAN.md, Torrent cache). The server empties it when it starts.
      */
     private fun startTorrents(context: Context) {
         val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "torrents").apply { mkdirs() }
         val used = dir.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
         val free = dir.usableSpace + used
-        val limit = minOf(TORRENT_CACHE_MAX, free * 6 / 10)
+        cacheSizeState.value = prefs(context).getInt(PREF_CACHE_MB, CACHE_SIZES_MB.first())
+        val limit = minOf(cacheSizeState.value * 1024L * 1024, free * 6 / 10)
+        cacheLimitState.value = limit
         try {
             startTorrentServer(dir.absolutePath, limit.toULong())
         } catch (e: CoreException) {
             // Without the server, torrents show as not playable; direct links still work.
             Log.e(TAG, "Couldn't start the torrent server", e)
         }
+    }
+
+    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun setCacheSize(context: Context, megabytes: Int) {
+        prefs(context).edit().putInt(PREF_CACHE_MB, megabytes).apply()
+        cacheSizeState.value = megabytes
     }
 
     /** Empties the torrent cache, e.g. after a while in the background. */
