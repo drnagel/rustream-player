@@ -26,7 +26,7 @@ Native UI built with [Slint](https://slint.dev) · playback by [mpv](https://mpv
 
 - **Native and lightweight.** A real desktop app for macOS, Windows and Linux, not a web page in a window. Video is drawn by mpv inside the window, so almost any format plays without transcoding.
 - **Works with Stremio addons.** Catalogs, metadata, streams and subtitles come from the addons you install (Cinemeta, Torrentio, OpenSubtitles and many more). Paste a `manifest.json` URL, or let Rustream open `stremio://` install links if you turn that on in Settings.
-- **Built-in torrent streaming.** An open-source streaming server written in Rust (librqbit) listens only on `127.0.0.1` and plays torrents while they download. You choose the cache folder and size, can free the space with one click, and can have it emptied when you quit.
+- **Built-in torrent streaming.** An open-source streaming server written in Rust (librqbit) listens only on `127.0.0.1` and plays torrents while they download. You choose the cache folder and size, can free the space with one click, and can have it emptied when you quit. You can also paste a magnet link, an infoHash or a video URL to play it without an addon.
 - **Subtitles done right.** Embedded tracks and addon subtitles grouped by language; remembers your language, size, position, color and background; per-video delay with `z` / `x`.
 - **Continue watching and next episode.** Progress is saved locally, resumes where you left off, and jumps to the next episode with `n`.
 - **Cast to Chromecast.** Send the current video, with addon subtitles, to a Chromecast on your network.
@@ -38,11 +38,11 @@ Native UI built with [Slint](https://slint.dev) · playback by [mpv](https://mpv
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/movie.jpg" alt="Movie details with available streams"><br><sub><b>Details and streams.</b> Quality, size, seeders and source at a glance, with filters and sorting.</sub></td>
+    <td width="50%"><img src="docs/screenshots/movie.jpg" alt="Movie details with available streams"><br><sub><b>Details and streams.</b> Quality, size, seeders, source and language flags at a glance, with filters and sorting.</sub></td>
     <td width="50%"><img src="docs/screenshots/player.jpg" alt="Player"><br><sub><b>Player.</b> mpv inside the window, with menus for subtitles, audio, speed and Chromecast.</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/series.jpg" alt="Series details with episodes"><br><sub><b>Series.</b> Seasons and episodes with thumbnails.</sub></td>
+    <td><img src="docs/screenshots/series.jpg" alt="Series details with episodes"><br><sub><b>Series.</b> Pick a season and see each episode's thumbnail, progress and watched mark.</sub></td>
     <td><img src="docs/screenshots/discover.jpg" alt="Discover"><br><sub><b>Discover.</b> Browse every addon catalog by type and genre.</sub></td>
   </tr>
   <tr>
