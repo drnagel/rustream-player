@@ -97,6 +97,12 @@ private const val REWIND_MS = 10_000L
 private const val FORWARD_MS = 30_000L
 private const val DELAY_STEP_MS = 250L
 
+/** How long the "+30 s" hint stays after seeking with the controls hidden. */
+private const val SEEK_HINT_MS = 1_500L
+
+/** Extra subtitle height while the controls show, so the bar doesn't cover them. */
+private const val CONTROLS_SUB_LIFT = 0.22f
+
 private enum class Panel { None, Subtitles, Audio }
 
 /**
@@ -123,6 +129,9 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
     var panel by remember { mutableStateOf(Panel.None) }
     var lastKey by remember { mutableLongStateOf(0L) }
     var nextDismissed by remember(current) { mutableStateOf(false) }
+    // "+30 s · 12:34" after seeking with the controls hidden, so the jump is visible.
+    var seekHint by remember { mutableStateOf<String?>(null) }
+    var seekHintAt by remember { mutableLongStateOf(0L) }
     // Not keyed by `current`: the player listener below writes them.
     var loading by remember { mutableStateOf(true) }
     var torrent by remember { mutableStateOf<TorrentInfo?>(null) }
@@ -176,7 +185,7 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
 
     // Delay: the selected addon subtitle is replaced by a copy with its times moved.
     val selectedText = selectedTextId(tracks)
-    val selectedAddonTrack = applied.firstOrNull { it.id == selectedText }
+    val selectedAddonTrack = selectedText?.let { id -> applied.firstOrNull { sameTrackId(id, it.id) } }
     LaunchedEffect(delayMs) {
         val track = selectedAddonTrack ?: return@LaunchedEffect
         delay(600) // several presses make one change
@@ -258,7 +267,9 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
             override fun onTracksChanged(newTracks: Tracks) {
                 tracks = newTracks
                 val id = reselect ?: return
-                val group = newTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.getTrackFormat(0).id == id }
+                val group = newTracks.groups.firstOrNull {
+                    it.type == C.TRACK_TYPE_TEXT && it.getTrackFormat(0).id?.let { formatId -> sameTrackId(formatId, id) } == true
+                }
                 if (group != null) {
                     reselect = null
                     select(player, C.TRACK_TYPE_TEXT, group)
@@ -300,6 +311,16 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
         val target = (player.currentPosition + ms).coerceIn(0, player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
         player.seekTo(target)
         position = target
+        if (!controls) {
+            val step = "${if (ms > 0) "+" else "−"}${kotlin.math.abs(ms) / 1_000} s"
+            seekHint = "$step · ${formatClock(target)}"
+            seekHintAt = System.nanoTime()
+        }
+    }
+    LaunchedEffect(seekHintAt) {
+        if (seekHint == null) return@LaunchedEffect
+        delay(SEEK_HINT_MS)
+        seekHint = null
     }
     fun togglePlay() {
         if (ended) {
@@ -359,11 +380,26 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
             update = { view ->
                 val size = settings?.subtitlesSize?.toInt() ?: 100
                 val offset = settings?.subtitlesOffset?.toInt() ?: 5
+                // While the controls show, the subtitles go up above the bar.
+                val lift = if (controls && panel == Panel.None) CONTROLS_SUB_LIFT else 0f
                 view.subtitleView?.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * size / 100f)
-                view.subtitleView?.setBottomPaddingFraction(offset / 100f)
+                view.subtitleView?.setBottomPaddingFraction(offset / 100f + lift)
             },
             modifier = Modifier.fillMaxSize(),
         )
+
+        val hint = seekHint
+        if (hint != null && !controls) {
+            Text(
+                hint,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 48.dp)
+                    .background(Color.Black.copy(alpha = 0.7f), MaterialTheme.shapes.medium)
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+            )
+        }
 
         LoadingInfo(
             error = error,
@@ -396,10 +432,15 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
                 canDelay = selectedAddonTrack != null,
                 onSelect = { group -> select(player, C.TRACK_TYPE_TEXT, group) },
                 onDelay = { delayMs += it },
+                onClose = { panel = Panel.None },
             )
         }
         if (panel == Panel.Audio) {
-            AudioPanel(tracks = tracks, onSelect = { group -> select(player, C.TRACK_TYPE_AUDIO, group) })
+            AudioPanel(
+                tracks = tracks,
+                onSelect = { group -> select(player, C.TRACK_TYPE_AUDIO, group) },
+                onClose = { panel = Panel.None },
+            )
         }
 
         if (showNext && next != null && panel == Panel.None) {
@@ -548,16 +589,66 @@ private fun SeekBar(position: Long, duration: Long, onSeek: (Long) -> Unit) {
     }
 }
 
-/** A menu on the right, over the video. */
+/** Key of the "Off" item and of the delay buttons in [PanelFocus]; tracks use their index. */
+private const val ITEM_OFF = -1
+private const val ITEM_EARLIER = -2
+private const val ITEM_LATER = -3
+
+/**
+ * Keeps the remote's focus inside a menu whose items are rebuilt when the tracks change
+ * (choosing a track or moving the delay rebuilds them, and the focused item disappears).
+ */
+private class PanelFocus(var last: Int) {
+    private val requesters = mutableMapOf<Int, FocusRequester>()
+    var focused = false
+
+    fun requester(key: Int): FocusRequester = requesters.getOrPut(key) { FocusRequester() }
+
+    /** Focuses the last focused item, or "Off" / the first track if it's gone. */
+    fun restore() {
+        for (key in listOf(last, ITEM_OFF, 0)) {
+            if (runCatching { requester(key).requestFocus() }.isSuccess) return
+        }
+    }
+
+    fun item(key: Int): Modifier = Modifier
+        .focusRequester(requester(key))
+        .onFocusChanged { if (it.isFocused) last = key }
+}
+
+/** After the tracks change, gives the focus back to the menu if it lost it. */
 @Composable
-private fun SidePanel(title: String, content: @Composable () -> Unit) {
+private fun KeepPanelFocus(focus: PanelFocus, vararg keys: Any?) {
+    LaunchedEffect(*keys) {
+        delay(100) // the focus moves when the rebuilt items are placed
+        if (!focus.focused) focus.restore()
+    }
+}
+
+/**
+ * A menu on the right, over the video. Back closes it: it's caught here because Compose would
+ * use the first Back to clear the focus instead.
+ */
+@Composable
+private fun SidePanel(
+    title: String,
+    focus: PanelFocus,
+    onClose: () -> Unit,
+    content: @Composable () -> Unit,
+) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
         Surface(
             shape = MaterialTheme.shapes.medium,
             modifier = Modifier
                 .fillMaxHeight()
                 .width(420.dp)
-                .padding(24.dp),
+                .padding(24.dp)
+                .onFocusChanged { focus.focused = it.hasFocus }
+                .onPreviewKeyEvent { event ->
+                    if (event.key != Key.Back) return@onPreviewKeyEvent false
+                    if (event.type == KeyEventType.KeyUp) onClose()
+                    true
+                },
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(title, style = MaterialTheme.typography.titleLarge)
@@ -577,12 +668,14 @@ private fun SubtitlesPanel(
     canDelay: Boolean,
     onSelect: (Tracks.Group?) -> Unit,
     onDelay: (Long) -> Unit,
+    onClose: () -> Unit,
 ) {
     val groups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT && it.isSupported }
     val noneSelected = groups.none { it.isSelected }
-    val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
-    SidePanel(stringResource(R.string.subtitles)) {
+    val focus = remember { PanelFocus(groups.indexOfFirst { it.isSelected }.takeIf { it >= 0 } ?: ITEM_OFF) }
+    KeepPanelFocus(focus, tracks, canDelay)
+    val labels = subtitleLabels(groups)
+    SidePanel(stringResource(R.string.subtitles), focus, onClose) {
         // Asked by Demian: with no subtitle addon, say so here.
         if (tracked && !hasAddon) {
             Text(stringResource(R.string.no_subtitle_addon), style = MaterialTheme.typography.bodyMedium)
@@ -591,9 +684,13 @@ private fun SubtitlesPanel(
         }
         if (canDelay) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = { onDelay(-DELAY_STEP_MS) }) { Text(stringResource(R.string.delay_earlier)) }
+                OutlinedButton(onClick = { onDelay(-DELAY_STEP_MS) }, modifier = focus.item(ITEM_EARLIER)) {
+                    Text(stringResource(R.string.delay_earlier))
+                }
                 Text(stringResource(R.string.subtitle_delay, formatDelay(delayMs)))
-                OutlinedButton(onClick = { onDelay(DELAY_STEP_MS) }) { Text(stringResource(R.string.delay_later)) }
+                OutlinedButton(onClick = { onDelay(DELAY_STEP_MS) }, modifier = focus.item(ITEM_LATER)) {
+                    Text(stringResource(R.string.delay_later))
+                }
             }
         } else if (!noneSelected) {
             Text(stringResource(R.string.delay_only_addons), style = MaterialTheme.typography.bodySmall)
@@ -604,14 +701,15 @@ private fun SubtitlesPanel(
                     selected = noneSelected,
                     onClick = { onSelect(null) },
                     headlineContent = { Text(stringResource(R.string.subtitles_off)) },
-                    modifier = Modifier.focusRequester(first),
+                    modifier = focus.item(ITEM_OFF),
                 )
             }
             items(groups.withIndex().toList(), key = { it.index }) { (index, group) ->
                 ListItem(
                     selected = group.isSelected,
                     onClick = { onSelect(group) },
-                    headlineContent = { Text(trackLabel(group, index), maxLines = 2) },
+                    headlineContent = { Text(labels.getOrNull(index) ?: trackLabel(group, index), maxLines = 2) },
+                    modifier = focus.item(index),
                 )
             }
         }
@@ -619,22 +717,18 @@ private fun SubtitlesPanel(
 }
 
 @Composable
-private fun AudioPanel(tracks: Tracks, onSelect: (Tracks.Group?) -> Unit) {
+private fun AudioPanel(tracks: Tracks, onSelect: (Tracks.Group?) -> Unit, onClose: () -> Unit) {
     val groups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.isSupported }
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    SidePanel(stringResource(R.string.audio)) {
+    val focus = remember { PanelFocus(groups.indexOfFirst { it.isSelected }.coerceAtLeast(0)) }
+    KeepPanelFocus(focus, tracks)
+    SidePanel(stringResource(R.string.audio), focus, onClose) {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             items(groups.withIndex().toList(), key = { it.index }) { (index, group) ->
                 ListItem(
                     selected = group.isSelected,
                     onClick = { onSelect(group) },
                     headlineContent = { Text(trackLabel(group, index)) },
-                    modifier = if (group.isSelected || (index == 0 && groups.none { it.isSelected })) {
-                        Modifier.focusRequester(focus)
-                    } else {
-                        Modifier
-                    },
+                    modifier = focus.item(index),
                 )
             }
         }
@@ -656,6 +750,23 @@ private fun trackLabel(group: Tracks.Group, index: Int): String {
     }
     val name = format.label ?: language ?: stringResource(R.string.track, index + 1)
     return listOfNotNull(name, channels).joinToString(" · ")
+}
+
+/** Track labels, numbered when several are the same ("Spanish · OpenSubtitles v3 · 2"). */
+@Composable
+private fun subtitleLabels(groups: List<Tracks.Group>): List<String> {
+    val base = groups.mapIndexed { index, group -> trackLabel(group, index) }
+    val totals = base.groupingBy { it }.eachCount()
+    val seen = mutableMapOf<String, Int>()
+    return base.map { label ->
+        if ((totals[label] ?: 0) < 2) {
+            label
+        } else {
+            val n = (seen[label] ?: 0) + 1
+            seen[label] = n
+            "$label · $n"
+        }
+    }
 }
 
 @Composable
@@ -723,6 +834,13 @@ private fun select(player: Player, type: Int, group: Tracks.Group?) {
 /** Id of the selected text track (the addon subtitle's id for the addons' ones). */
 private fun selectedTextId(tracks: Tracks): String? =
     tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.isSelected }?.getTrackFormat(0)?.id
+
+/**
+ * Whether a Media3 track id belongs to the subtitle [id]. With side-loaded subtitles Media3 merges
+ * several sources and prefixes each track id with its source index ("1:<id>").
+ */
+internal fun sameTrackId(formatId: String, id: String): Boolean =
+    formatId == id || (formatId.endsWith(":$id") && formatId.substringBefore(':').all { it.isDigit() })
 
 private fun formatClock(ms: Long): String {
     val total = ms / 1_000
