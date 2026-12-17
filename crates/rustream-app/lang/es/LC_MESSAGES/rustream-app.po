@@ -1126,3 +1126,12 @@ msgstr "Pegá un enlace magnet, un infoHash o la URL de un video para verlo sin 
 
 msgid "That isn't a magnet link, an infoHash or a URL."
 msgstr "Eso no es un enlace magnet, un infoHash ni una URL."
+
+msgid "Last used"
+msgstr "Usada la última vez"
+
+msgid "Downloaded"
+msgstr "Descargada"
+
+msgid "{}% downloaded"
+msgstr "{} % descargado"

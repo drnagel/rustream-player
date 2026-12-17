@@ -446,9 +446,9 @@ export component StreamRow inherits Rectangle {
     property <bool> hovered: (ta.has-hover || root.flags-hover) && root.source.playable;
     height: 74px;
     border-radius: 10px;
-    background: root.hovered ? Theme.card-hover : Theme.card;
+    background: root.hovered ? Theme.card-hover : root.source.last-used ? #8b6cf014 : Theme.card;
     border-width: 1px;
-    border-color: root.hovered ? Theme.card-hover-border : transparent;
+    border-color: root.hovered ? Theme.card-hover-border : root.source.last-used ? Theme.selected-border : transparent;
     opacity: root.source.playable ? 1 : 0.55;
     animate background { duration: 100ms; }
     ta := TouchArea {
@@ -498,6 +498,12 @@ export component StreamRow inherits Rectangle {
                 spacing: 6px;
                 alignment: start;
                 height: 20px;
+                if root.source.last-used: Tag { text: @tr("Last used"); tint: Theme.accent; }
+                if root.source.downloaded >= 0.995: Tag { text: @tr("Downloaded"); tint: #51cf66; }
+                if root.source.downloaded >= 0.01 && root.source.downloaded < 0.995: Tag {
+                    text: @tr("{}% downloaded", Math.floor(root.source.downloaded * 100));
+                    tint: #74c0fc;
+                }
                 if root.source.instant: Tag { text: @tr("Instant"); tint: #51cf66; }
                 for t in root.source.tags: Tag { text: t; }
                 // Banderas de los idiomas; con el mouse encima, sus nombres.
@@ -595,6 +601,21 @@ export component StreamRow inherits Rectangle {
                 tint: white;
                 x: (parent.width - self.width) / 2 + 1px;
             }
+        }
+    }
+    // Cuánto se vio con esta fuente (la de la última vez), abajo de la fila.
+    if root.source.watched > 0.005: Rectangle {
+        x: 14px;
+        y: parent.height - 7px;
+        width: parent.width - 28px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: #ffffff1a;
+        Rectangle {
+            x: 0;
+            width: parent.width * root.source.watched;
+            border-radius: 1.5px;
+            background: Theme.accent;
         }
     }
     // Cartel con los nombres de los idiomas, encima de todo lo de la fila.

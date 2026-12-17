@@ -377,6 +377,7 @@ export component AppWindow inherits Window {
                     padding-left: 28px;
                     padding-right: 28px;
                     spacing: 16px;
+                    Rectangle { horizontal-stretch: 1; }
                     SearchBox {
                         text <=> root.search-query;
                         accepted(q) => {
@@ -393,7 +394,12 @@ export component AppWindow inherits Window {
                     OpenLinkButton {
                         open(text) => { return root.open-link(text); }
                     }
-                    Rectangle { horizontal-stretch: 1; }
+                    // Lado derecho, con el mismo estiramiento que el izquierdo: la búsqueda queda
+                    // centrada (si aparece el aviso de versión nueva, se corre un poco, sin
+                    // taparlo).
+                    HorizontalLayout {
+                    horizontal-stretch: 1;
+                    alignment: end;
                     // Aviso de versión nueva
                     if root.update-banner: Rectangle {
                         height: 40px;
@@ -448,6 +454,7 @@ export component AppWindow inherits Window {
                                 }
                             }
                         }
+                    }
                     }
                 }
                 Rectangle {

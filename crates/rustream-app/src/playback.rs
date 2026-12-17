@@ -523,6 +523,35 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Cuánto se bajó de un archivo de un torrent: lo que dice el servidor si el torrent sigue
+/// abierto (y se anota) o, si no, lo último que se anotó.
+pub fn torrent_progress(hash: &str, file: Option<usize>) -> Option<f32> {
+    // `try_borrow`: el detalle se puede rearmar mientras playback está en uso.
+    let live = PLAYBACK.with(|cell| {
+        let p = cell.try_borrow().ok()?;
+        p.as_ref()?.server.as_ref()?.status(hash, file)
+    });
+    match live {
+        Some(status) if status.file_length > 0 => {
+            crate::downloads::record(hash, file, status.file_progress);
+            crate::downloads::get(hash, file).or(Some(status.file_progress as f32))
+        }
+        _ => crate::downloads::get(hash, file),
+    }
+}
+
+/// La clave de un torrent de una fuente (infoHash en hexadecimal y archivo).
+pub fn torrent_of(stream: &Stream) -> Option<(String, Option<usize>)> {
+    match &stream.source {
+        CoreSource::Torrent {
+            info_hash,
+            file_idx,
+            ..
+        } => Some((hex(info_hash), file_idx.map(usize::from))),
+        _ => None,
+    }
+}
+
 /// Reproduce una fuente guardada (por ejemplo, la última de un título de Seguir viendo).
 pub(crate) fn play_saved(item: PlayItem, context: PlayContext) {
     start(item, context);
@@ -531,14 +560,7 @@ pub(crate) fn play_saved(item: PlayItem, context: PlayContext) {
 fn start(item: PlayItem, context: PlayContext) {
     let server = with(|p| p.server.as_ref().map(|s| s.url().to_string())).flatten();
     let url = stream_url(&item.stream, server.as_deref());
-    let torrent = match &item.stream.source {
-        CoreSource::Torrent {
-            info_hash,
-            file_idx,
-            ..
-        } => Some((hex(info_hash), file_idx.map(usize::from))),
-        _ => None,
-    };
+    let torrent = torrent_of(&item.stream);
     let hints = FileHints {
         filename: item.stream.behavior_hints.filename.clone(),
         size: item.stream.behavior_hints.video_size,
@@ -701,6 +723,7 @@ fn set_cursor_visible(window: &slint::Window, visible: bool) {
 }
 
 fn stop() {
+    crate::downloads::flush();
     let had_session = with(|p| {
         p.stop_cast();
         p.current_url = None;
@@ -853,6 +876,11 @@ impl Playback {
             .torrent
             .as_ref()
             .and_then(|(hash, file)| self.server.as_ref()?.status(hash, *file));
+        if let (Some((hash, file)), Some(status)) = (&session.torrent, &torrent_status) {
+            if every_second {
+                crate::downloads::record(hash, *file, status.file_progress);
+            }
+        }
         if every_second || self.ticks == 1 {
             let info = match (&session.torrent, &torrent_status) {
                 (Some(_), Some(status)) => torrent_info(status),

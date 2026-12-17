@@ -69,6 +69,12 @@ export struct StreamSource {
     playable: bool,
     // Posición en la lista interna de fuentes (para reproducirla con stremio-core).
     index: int,
+    // La que se usó la última vez para este video.
+    last-used: bool,
+    // Cuánto se vio con esta fuente (0 a 1; 0 si nada o no es la última usada).
+    watched: float,
+    // Cuánto se bajó del torrent (0 a 1; -1 si no se sabe).
+    downloaded: float,
 }
 
 /// Un episodio de una serie.

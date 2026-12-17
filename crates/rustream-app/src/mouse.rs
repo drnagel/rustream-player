@@ -115,6 +115,10 @@ pub fn install(app: &AppWindow) -> slint::Timer {
                 }
                 EventResult::PreventDefault
             }
+            WinitEvent::Resized(_) => {
+                window.with_winit_window(crate::window_size::track);
+                EventResult::Propagate
+            }
             // El sistema cambió la escala (otra pantalla): Slint la aplica sin el zoom.
             WinitEvent::ScaleFactorChanged { .. } => {
                 let weak = weak.clone();

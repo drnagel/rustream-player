@@ -4,6 +4,7 @@ mod addons;
 mod bridge;
 mod calendar;
 mod cast;
+mod downloads;
 mod flags;
 mod history;
 mod i18n;
@@ -18,6 +19,7 @@ mod settings;
 mod settings_page;
 mod streams;
 mod updates;
+mod window_size;
 mod zoom;
 
 use rustream_env::DesktopEnv;
@@ -87,6 +89,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if settings.borrow().clear_cache_on_exit {
         rustream_server::clear_cache_dir(&torrent_dir);
     }
+    downloads::init(data_dir.clone(), torrent_dir.clone());
     DesktopEnv::init(data_dir)?;
     let (runtime, rx) = rustream_env::model::start_runtime()?;
 
@@ -281,6 +284,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let _ = slint::quit_event_loop();
         });
     }
+
+    // Tamaño de la ventana: el último o, la primera vez, según el monitor.
+    window_size::init(&app, settings.clone());
 
     app.run()?;
     // Guarda el progreso si se cerró la ventana durante la reproducción.

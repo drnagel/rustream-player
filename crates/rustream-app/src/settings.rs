@@ -92,6 +92,9 @@ pub struct Settings {
     /// Posición (en % de la duración) desde la que una película o episodio se da por visto, por
     /// los créditos. Se suma a la regla de stremio-core (70 % del tiempo realmente mirado).
     pub watched_percent: u32,
+    /// Último tamaño de la ventana (lógico) y si estaba maximizada (ver `window_size.rs`).
+    pub window_size: Option<(f64, f64)>,
+    pub window_maximized: bool,
     path: PathBuf,
 }
 
@@ -156,6 +159,10 @@ impl Settings {
                 .as_u64()
                 .filter(|v| WATCHED_PERCENTS.contains(&(*v as u32)))
                 .map_or(DEFAULT_WATCHED_PERCENT, |v| v as u32),
+            window_size: value["lastWindowSize"]
+                .as_array()
+                .and_then(|a| Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?))),
+            window_maximized: value["lastWindowMaximized"].as_bool().unwrap_or(false),
             path,
         }
     }
@@ -179,6 +186,8 @@ impl Settings {
             "zoom": self.zoom,
             "audioLanguage": self.audio_language,
             "watchedPercent": self.watched_percent,
+            "lastWindowSize": self.window_size.map(|(w, h)| [w, h]),
+            "lastWindowMaximized": self.window_maximized,
         });
         let tmp = self.path.with_extension("tmp");
         std::fs::write(&tmp, serde_json::to_vec_pretty(&value)?)?;

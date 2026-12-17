@@ -1055,12 +1055,41 @@ impl Bridge {
             .iter()
             .chain(details.streams.iter())
             .collect();
+        // La fuente que se usó la última vez para este video (la guarda el core al reproducir)
+        // y cuánto se vio.
+        let video_key = stream_video.clone().unwrap_or_else(|| id.clone());
+        let last_used = model
+            .ctx
+            .streams
+            .items
+            .get(&StreamsItemKey {
+                meta_id: id.clone(),
+                video_id: video_key.clone(),
+            })
+            .map(|item| item.stream.clone());
+        let watched_part = details
+            .library_item
+            .as_ref()
+            .map(|item| &item.state)
+            .filter(|state| {
+                state.video_id.as_deref() == Some(video_key.as_str()) && state.duration > 0
+            })
+            .map_or(0.0, |state| {
+                (state.time_offset as f32 / state.duration as f32).clamp(0.0, 1.0)
+            });
         // Una lista por addon, en el orden de los addons instalados. `items` guarda la fuente
         // original de stremio-core de cada fila, para reproducirla.
         let mut groups: Vec<(String, Vec<StreamSource>)> = vec![];
         let mut items: Vec<PlayItem> = vec![];
         let mut register = |addon: &str, stream: &Stream, request: Option<&ResourceRequest>| {
             let mut row = stream_source(addon, stream);
+            if last_used.as_ref() == Some(stream) {
+                row.last_used = true;
+                row.watched = watched_part;
+            }
+            if let Some((hash, file)) = crate::playback::torrent_of(stream) {
+                row.downloaded = crate::playback::torrent_progress(&hash, file).unwrap_or(-1.0);
+            }
             row.index = items.len() as i32;
             items.push(PlayItem {
                 stream: stream.clone(),
@@ -1114,6 +1143,14 @@ impl Bridge {
             }
         }
 
+        // La fuente de la última vez va primera en su grupo, con cualquier orden.
+        for (_, streams) in &mut groups {
+            if let Some(i) = streams.iter().position(|s| s.last_used) {
+                let row = streams.remove(i);
+                streams.insert(0, row);
+            }
+        }
+
         // Filtro por calidad: "Any" más las calidades que aparecen.
         let mut present: Vec<Quality> = groups
             .iter()
@@ -1164,7 +1201,19 @@ impl Bridge {
             visible
                 .iter()
                 .flat_map(|(_, streams)| streams.iter())
-                .map(|s| format!("{}{}{}{}{}", s.addon, s.quality, s.title, s.info, s.url))
+                .map(|s| {
+                    format!(
+                        "{}{}{}{}{}{}{:.2}{:.2}",
+                        s.addon,
+                        s.quality,
+                        s.title,
+                        s.info,
+                        s.url,
+                        s.last_used,
+                        s.watched,
+                        s.downloaded
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join("|")
         );
@@ -1594,6 +1643,9 @@ fn stream_source(addon: &str, stream: &Stream) -> StreamSource {
         url: url.into(),
         playable,
         index: -1,
+        last_used: false,
+        watched: 0.0,
+        downloaded: -1.0,
     }
 }
 
