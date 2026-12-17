@@ -108,7 +108,7 @@ private fun CacheSize() {
 }
 
 /** "4 GB", "4,5 GB": con la coma o el punto del idioma de la TV. */
-private fun gigabytes(bytes: Long): String {
+internal fun gigabytes(bytes: Long): String {
     val value = bytes / (1024.0 * 1024 * 1024)
     return NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }.format(value) + " GB"
 }

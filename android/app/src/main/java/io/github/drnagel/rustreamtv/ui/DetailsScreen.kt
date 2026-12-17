@@ -222,10 +222,14 @@ private fun Streams(state: DetailsState, onPlay: (PlaybackStart) -> Unit, modifi
                     enabled = stream.playable,
                     headlineContent = { Text(stream.title, maxLines = 2) },
                     supportingContent = {
-                        Text(
-                            if (stream.playable) stream.addon
-                            else "${stream.addon} · ${stringResource(R.string.not_supported)}",
-                        )
+                        // Solo se avisa: la fuente se puede elegir igual.
+                        val note = when {
+                            !stream.playable -> stringResource(R.string.not_supported)
+                            else -> stream.oversize?.let {
+                                stringResource(R.string.too_big_for_cache, gigabytes(it.toLong()))
+                            }
+                        }
+                        Text(listOfNotNull(stream.addon, note).joinToString(" · "))
                     },
                     modifier = focus,
                 )

@@ -78,4 +78,5 @@
     <string name="playback_error">No se pudo reproducir esta fuente: %1$s</string>
     <string name="cache_size">Tamaño de la caché de torrents</string>
     <string name="cache_size_note">Ahora hasta %1$s (nunca más del 60 %% del espacio libre). Un tamaño nuevo se aplica la próxima vez que arranque la app.</string>
+    <string name="too_big_for_cache">⚠ No entra en la caché (%1$s)</string>
 </resources>
