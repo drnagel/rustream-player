@@ -84,6 +84,8 @@ pub struct StreamItem {
     pub addon: String,
     pub title: String,
     pub playable: bool,
+    /// El tamaño en bytes, solo si es un torrent que no entra en la caché.
+    pub oversize: Option<u64>,
 }
 
 /// La ficha de un título con sus fuentes.
@@ -565,6 +567,7 @@ pub fn details_state(
                     addon: addon.clone(),
                     title: stream_title(stream),
                     playable: crate::torrents::is_playable(stream),
+                    oversize: crate::torrents::oversize(stream),
                 });
                 originals.push(PlayableStream {
                     stream: stream.clone(),

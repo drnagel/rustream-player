@@ -3,6 +3,7 @@
 //! Media3 lee el archivo del torrent por HTTP desde `127.0.0.1`, como mpv en el escritorio.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use rustream_env::stremio_core::types::resource::{Stream, StreamSource as CoreSource};
@@ -10,6 +11,9 @@ use rustream_env::stremio_core::types::resource::{Stream, StreamSource as CoreSo
 use crate::{core, invalid, lock, CoreError};
 
 static SERVER: Mutex<Option<rustream_server::Server>> = Mutex::new(None);
+
+/// Límite de la caché del servidor en marcha, en bytes (0 si no arrancó).
+static CACHE_LIMIT: AtomicU64 = AtomicU64::new(0);
 
 /// Estado del torrent que se reproduce, para mostrarlo mientras carga.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -45,6 +49,7 @@ pub fn start_torrent_server(cache_dir: String, cache_limit: u64) -> Result<(), C
         freed / 1_000_000
     );
     *server = Some(started);
+    CACHE_LIMIT.store(cache_limit, Ordering::Relaxed);
     Ok(())
 }
 
@@ -97,6 +102,51 @@ pub(crate) fn is_playable(stream: &Stream) -> bool {
         CoreSource::Torrent { .. } => server_running(),
         _ => false,
     }
+}
+
+/// El tamaño de una fuente que no entra en la caché, en bytes (`None` si entra, si no se
+/// sabe o si no es un torrent).
+pub(crate) fn oversize(stream: &Stream) -> Option<u64> {
+    larger_than(stream, CACHE_LIMIT.load(Ordering::Relaxed))
+}
+
+fn larger_than(stream: &Stream, limit: u64) -> Option<u64> {
+    if limit == 0 || !matches!(stream.source, CoreSource::Torrent { .. }) {
+        return None;
+    }
+    stream_size(stream).filter(|size| *size > limit)
+}
+
+/// El tamaño del archivo: el que declara el addon o, si no, el que escribe en el texto de la
+/// fuente ("💾 2.1 GB").
+fn stream_size(stream: &Stream) -> Option<u64> {
+    stream
+        .behavior_hints
+        .video_size
+        .filter(|size| *size > 0)
+        .or_else(|| {
+            [stream.description.as_deref(), stream.name.as_deref()]
+                .into_iter()
+                .flatten()
+                .find_map(size_in_text)
+        })
+}
+
+/// El primer "número + MB/GB/TB" de un texto, en bytes.
+fn size_in_text(text: &str) -> Option<u64> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    words.windows(2).find_map(|pair| {
+        let unit = pair[1].trim_matches(|c: char| !c.is_alphanumeric());
+        let factor: u64 = match unit.to_ascii_uppercase().as_str() {
+            "TB" | "TIB" => 1 << 40,
+            "GB" | "GIB" => 1 << 30,
+            "MB" | "MIB" => 1 << 20,
+            _ => return None,
+        };
+        let number = pair[0].trim_start_matches(|c: char| !c.is_ascii_digit());
+        let value: f64 = number.replace(',', ".").parse().ok()?;
+        Some((value * factor as f64) as u64)
+    })
 }
 
 /// La URL que se le pasa a Media3. Los torrents van por el servidor local, con la misma forma
@@ -202,5 +252,34 @@ mod tests {
                 percent: 25
             }
         );
+    }
+
+    #[test]
+    fn only_torrents_over_the_limit_are_oversize() {
+        let torrent = |extra: &str| -> Stream {
+            serde_json::from_str(&format!(
+                r#"{{"infoHash":"0123456789abcdef0123456789abcdef01234567"{extra}}}"#
+            ))
+            .unwrap()
+        };
+        let limit = 4 << 30;
+        let text = torrent(r#","description":"Movie\n👤 5 💾 40,5 GB""#);
+        assert_eq!(
+            larger_than(&text, limit),
+            Some((40.5 * 1_073_741_824.0) as u64)
+        );
+        // El tamaño declarado vale más que el texto.
+        let hints = torrent(r#","description":"40 GB","behaviorHints":{"videoSize":1000}"#);
+        assert_eq!(larger_than(&hints, limit), None);
+        assert_eq!(
+            larger_than(&torrent(r#","name":"1080p 2.1 GB""#), limit),
+            None
+        );
+        assert_eq!(larger_than(&torrent(""), limit), None);
+        assert_eq!(larger_than(&text, 0), None);
+        let direct: Stream =
+            serde_json::from_str(r#"{"url":"https://example.com/v.mkv","description":"40 GB"}"#)
+                .unwrap();
+        assert_eq!(larger_than(&direct, limit), None);
     }
 }
