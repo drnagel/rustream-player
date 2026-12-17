@@ -13,14 +13,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -41,12 +49,17 @@ fun SearchScreen(onOpen: (TitleCard) -> Unit) {
     val searched by CoreRepository.lastSearch.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf(CoreRepository.lastSearch.value) }
     val focus = rememberCardFocus("search")
+    val listState = rememberLazyListState()
+    // After a search, until the user moves: the focus stays on the first result, even when
+    // slower addons answer later and their rows go above the ones already shown.
+    var autoFocus by remember { mutableStateOf(false) }
 
     fun submit() {
         if (query.isBlank()) return
         // The focus goes to the first result once they arrive.
         focus.forget()
         focus.leaving()
+        autoFocus = true
         CoreRepository.search(query)
     }
 
@@ -66,9 +79,17 @@ fun SearchScreen(onOpen: (TitleCard) -> Unit) {
 
     val rows = state.rows
     val ready = rows.isNotEmpty() && state.status != LoadStatus.LOADING
-    val target = focus.key?.takeIf { key -> rows.any { row -> row.items.any { cardKey(it) == key } } }
-        ?: rows.firstOrNull()?.items?.firstOrNull()?.let(::cardKey)
+    val firstKey = rows.firstOrNull()?.items?.firstOrNull()?.let(::cardKey)
+    val target = focus.key?.takeIf { key -> !autoFocus && rows.any { row -> row.items.any { cardKey(it) == key } } }
+        ?: firstKey
     focus.Restore(ready, searched)
+    LaunchedEffect(firstKey, ready) {
+        if (!ready || !autoFocus || firstKey == null) return@LaunchedEffect
+        withFrameNanos { }
+        listState.scrollToItem(0)
+        withFrameNanos { }
+        runCatching { focus.requester.requestFocus() }
+    }
 
     Column(Modifier.fillMaxSize().padding(top = 32.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
         Row(
@@ -95,6 +116,11 @@ fun SearchScreen(onOpen: (TitleCard) -> Unit) {
             rows.isEmpty() && state.status == LoadStatus.LOADING -> Message(stringResource(R.string.loading))
             rows.isEmpty() -> Message(stringResource(R.string.no_results))
             else -> LazyColumn(
+                state = listState,
+                modifier = Modifier.onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown && event.key in MOVE_KEYS) autoFocus = false
+                    false
+                },
                 contentPadding = PaddingValues(bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
@@ -105,6 +131,8 @@ fun SearchScreen(onOpen: (TitleCard) -> Unit) {
         }
     }
 }
+
+private val MOVE_KEYS = setOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight)
 
 /** "Results · Movies", with the addon's name if more than one addon has results of that kind. */
 @Composable

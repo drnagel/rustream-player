@@ -6,6 +6,7 @@ import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,9 +25,10 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -175,7 +177,8 @@ private fun App(start: List<Screen>) {
             )
             else -> Row(Modifier.fillMaxSize()) {
                 SideMenu(current = screen, onSelect = { replace(listOf(entry(it))) })
-                Box(Modifier.weight(1f)) {
+                // Up or Down past the screen's edge stays on the screen (it used to jump to the menu).
+                Box(Modifier.weight(1f).verticalFocusWall()) {
                     when (screen) {
                         Screen.Search -> SearchScreen(onOpen = open)
                         Screen.Discover -> DiscoverScreen(onOpen = open)
@@ -199,6 +202,7 @@ private fun App(start: List<Screen>) {
 
 /** The sections, on the left of every top-level screen. */
 @OptIn(ExperimentalComposeUiApi::class)
+@Suppress("DEPRECATION") // `enter`/`exit`, replaced by `onEnter`/`onExit` in newer Compose
 @Composable
 private fun SideMenu(current: Screen, onSelect: (Screen) -> Unit) {
     val sections = listOf(
@@ -209,14 +213,16 @@ private fun SideMenu(current: Screen, onSelect: (Screen) -> Unit) {
         Screen.Addons to R.string.menu_addons,
         Screen.Settings to R.string.menu_settings,
     )
-    // Entering the menu lands on the open section, not on the nearest one.
+    // Entering the menu lands on the open section, not on the nearest one, and Up/Down at its
+    // ends don't leave it.
     val active = remember { FocusRequester() }
     Column(
         Modifier
             .width(200.dp)
             .fillMaxHeight()
             .padding(start = 24.dp, top = 32.dp)
-            .focusRestorer(active),
+            .focusProperties { enter = { active } }
+            .verticalFocusWall(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
@@ -234,3 +240,18 @@ private fun SideMenu(current: Screen, onSelect: (Screen) -> Unit) {
         }
     }
 }
+
+/** Focus can't leave this group going up or down; left and right work as usual. */
+@OptIn(ExperimentalComposeUiApi::class)
+@Suppress("DEPRECATION")
+private fun Modifier.verticalFocusWall(): Modifier = this
+    .focusProperties {
+        exit = { direction ->
+            if (direction == FocusDirection.Up || direction == FocusDirection.Down) {
+                FocusRequester.Cancel
+            } else {
+                FocusRequester.Default
+            }
+        }
+    }
+    .focusGroup()
