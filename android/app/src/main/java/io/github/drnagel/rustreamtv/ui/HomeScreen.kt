@@ -58,6 +58,24 @@ fun HomeScreen(onOpen: (TitleCard) -> Unit, onSeeAll: (CatalogRow) -> Unit) {
         delay(3_000)
         waitedEnough = true
     }
+    // With something in "Continue watching", the screen starts there (unless the user last moved
+    // to a catalog): its card, the remembered one or the first.
+    val continueFocus = rememberCardFocus(CONTINUE_SCREEN)
+    val continueTarget = continueFocus.key?.takeIf { key -> state.continueWatching.any { cardKey(it) == key } }
+        ?: state.continueWatching.firstOrNull()?.let(::cardKey)
+    val startOnContinue = continueTarget != null &&
+        (FocusMemory.homeRow == null || FocusMemory.homeRow == CONTINUE_ROW)
+    LaunchedEffect(startOnContinue, continueTarget) {
+        if (!startOnContinue || userMoved || autoFocused == continueTarget) return@LaunchedEffect
+        listState.scrollToItem(0)
+        withFrameNanos { }
+        autoFocused = continueTarget
+        runCatching { continueFocus.requester.requestFocus() }
+    }
+    val onContinueFocus = {
+        userMoved = true
+        FocusMemory.homeRow = CONTINUE_ROW
+    }
 
     if (state.rows.isEmpty() && state.continueWatching.isEmpty()) {
         val message = when {
@@ -77,7 +95,14 @@ fun HomeScreen(onOpen: (TitleCard) -> Unit, onSeeAll: (CatalogRow) -> Unit) {
     if (state.rows.isEmpty()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 32.dp)) {
             item {
-                TitleRow(stringResource(R.string.continue_watching), state.continueWatching, onOpen)
+                TitleRow(
+                    title = stringResource(R.string.continue_watching),
+                    cards = state.continueWatching,
+                    onOpen = onOpen,
+                    focus = continueFocus,
+                    target = continueTarget,
+                    onFocus = onContinueFocus,
+                )
             }
         }
         return
@@ -92,7 +117,7 @@ fun HomeScreen(onOpen: (TitleCard) -> Unit, onSeeAll: (CatalogRow) -> Unit) {
     val rowOffset = if (state.continueWatching.isEmpty()) 0 else 1
 
     LaunchedEffect(ready, targetKey) {
-        if (!ready || userMoved || autoFocused == targetKey) return@LaunchedEffect
+        if (startOnContinue || !ready || userMoved || autoFocused == targetKey) return@LaunchedEffect
         listState.scrollToItem(targetRow + rowOffset)
         rowStates[rowKey(state.rows[targetRow])]?.scrollToItem(targetCard)
         withFrameNanos { }
@@ -112,7 +137,9 @@ fun HomeScreen(onOpen: (TitleCard) -> Unit, onSeeAll: (CatalogRow) -> Unit) {
                     title = stringResource(R.string.continue_watching),
                     cards = state.continueWatching,
                     onOpen = onOpen,
-                    onFocus = { userMoved = true },
+                    focus = continueFocus,
+                    target = continueTarget,
+                    onFocus = onContinueFocus,
                 )
             }
         }
@@ -175,6 +202,12 @@ private fun SeeAllCard(onClick: () -> Unit) {
         }
     }
 }
+
+/** [FocusMemory.homeRow] when the focus was last in "Continue watching". */
+private const val CONTINUE_ROW = "continue-watching"
+
+/** Its cards are remembered like a screen of posters, under this name. */
+private const val CONTINUE_SCREEN = "home-continue"
 
 private fun rowKey(row: CatalogRow) = "${row.addonName}/${row.kind}/${row.catalogId}"
 

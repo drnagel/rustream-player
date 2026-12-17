@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -115,9 +116,16 @@ private fun Episodes(state: DetailsState, modifier: Modifier) {
     val target = remember { FocusRequester() }
     val targetPosition = episodes.indexOfFirst { it.videoId == state.videoId }.coerceAtLeast(0)
 
-    // Nothing to play yet: start on the episodes.
-    LaunchedEffect(state.id, state.streams.isEmpty()) {
-        if (state.streams.isEmpty()) runCatching { target.requestFocus() }
+    // Another episode chosen without the list (the player moved on to the next one): show its
+    // season.
+    LaunchedEffect(current) {
+        if (current != null) season = current
+    }
+    // Nothing to play yet: start on the episodes, on the chosen one.
+    LaunchedEffect(state.id, state.videoId, state.streams.isEmpty()) {
+        if (state.streams.isNotEmpty()) return@LaunchedEffect
+        withFrameNanos { } // the season's episodes may change first
+        runCatching { target.requestFocus() }
     }
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
