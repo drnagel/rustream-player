@@ -183,9 +183,15 @@ pub fn play_url(
         behavior_hints: Default::default(),
     };
     let title = format!("{kind}/{video_id}");
+    // Pedido de fuentes armado a mano: el core solo calcula el próximo episodio cuando hay uno
+    // (usa su `path.id` como episodio actual). No se pide nada con él.
+    let stream_request = meta_request.as_ref().map(|meta| ResourceRequest {
+        base: meta.base.clone(),
+        path: ResourcePath::without_extra("stream", &kind, &video_id),
+    });
     start(
         stream,
-        None,
+        stream_request,
         meta_request,
         Playing {
             kind,

@@ -399,7 +399,13 @@ fn init_logging() {
     android_logger::init_once(
         android_logger::Config::default()
             .with_tag("RustreamCore")
-            .with_max_level(log::LevelFilter::Info),
+            .with_max_level(log::LevelFilter::Info)
+            // La DHT de librqbit anota cada consulta: solo sus avisos.
+            .with_filter(
+                android_logger::FilterBuilder::new()
+                    .parse("info,librqbit_dht=warn")
+                    .build(),
+            ),
     );
 }
 

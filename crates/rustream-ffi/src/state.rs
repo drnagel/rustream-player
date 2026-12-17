@@ -311,15 +311,27 @@ pub fn discover_state(
         .iter()
         .filter(|c| !c.is_epg_guide)
         .collect();
+    // Sin nombre en el manifest, el core usa el id del catálogo ("publicdomainmovies"): ahí se
+    // muestra el nombre del addon, como en las filas de Inicio.
+    let catalog_name = |c: &&_| -> String {
+        let c: &rustream_env::stremio_core::models::catalog_with_filters::SelectableCatalog = c;
+        if c.catalog == c.request.path.id {
+            addon_name(addons, &c.request.base)
+        } else {
+            c.catalog.clone()
+        }
+    };
+    let names: Vec<String> = catalogs.iter().map(catalog_name).collect();
     let catalog_choices = catalogs
         .iter()
-        .map(|c| {
+        .zip(&names)
+        .map(|(c, name)| {
             requests.catalogs.push(c.request.clone());
-            let repeated = catalogs.iter().filter(|o| o.catalog == c.catalog).count() > 1;
+            let repeated = names.iter().filter(|n| *n == name).count() > 1;
             let label = if repeated {
-                format!("{} · {}", c.catalog, addon_name(addons, &c.request.base))
+                format!("{name} · {}", addon_name(addons, &c.request.base))
             } else {
-                c.catalog.clone()
+                name.clone()
             };
             Choice {
                 label: Some(label),
