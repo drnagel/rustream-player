@@ -106,6 +106,9 @@ private const val SEEK_HINT_MS = 1_500L
  */
 private const val CONTROLS_SUB_HEIGHT = 0.27f
 
+/** Espera antes de redibujar un subtítulo en pausa. */
+private const val REDRAW_DELAY_MS = 500L
+
 private enum class Panel { None, Subtitles, Audio }
 
 /**
@@ -146,6 +149,9 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
     val localCopies = remember(current) { mutableStateMapOf<String, Uri>() }
     var delayMs by remember(current) { mutableLongStateOf(0L) }
     var reselect by remember { mutableStateOf<String?>(null) }
+
+    // Cuenta las pistas de subtítulos reelegidas en pausa, para redibujar cada una.
+    var redraw by remember { mutableIntStateOf(0) }
 
     fun rebuild() {
         val at = player.currentPosition
@@ -200,6 +206,16 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
         }
         reselect = track.id
         rebuild()
+    }
+
+    // En pausa la pista nueva no dibuja nada hasta que la posición cambia. Tiene que moverse
+    // al menos 1 ms (ExoPlayer ignora un salto al mismo milisegundo), y recién cuando el
+    // reproductor está listo y el archivo de subtítulos tuvo tiempo de cargarse.
+    LaunchedEffect(redraw) {
+        if (redraw == 0) return@LaunchedEffect
+        while (player.playbackState == Player.STATE_BUFFERING) delay(50)
+        delay(REDRAW_DELAY_MS)
+        if (!player.playWhenReady) player.seekTo((player.currentPosition - 1).coerceAtLeast(0))
     }
 
     // Time and progress, twice a second; the core gets it once a second while playing.
@@ -276,9 +292,7 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
                 if (group != null) {
                     reselect = null
                     select(player, C.TRACK_TYPE_TEXT, group)
-                    // In pause the new track draws nothing until the position moves: seeking to
-                    // the same place makes it show the line of this moment.
-                    if (!player.playWhenReady) player.seekTo(player.currentPosition)
+                    if (!player.playWhenReady) redraw++
                 }
             }
 
