@@ -19,14 +19,14 @@ Out of scope for the first version: Chromecast sending (the TV is already the sc
 
 ## Reference device
 
-The first target is a low-end Google TV stick, so that anything that works there works everywhere:
+The first target is a common Google TV device with little memory and storage, so that anything that works there works everywhere:
 
-- **Onn Full HD Streaming Stick (3rd generation), Google TV.**
-- 4-core Cortex-A35, Mali-G31 MP2 GPU (probably an Amlogic S805X2), **1.5 GB RAM**, **8 GB storage**, 1080p output, Wi-Fi 5, voice remote.
+- **Chromecast with Google TV (4K).** (It replaces the Onn Full HD stick of the first version of this plan.)
+- Amlogic S905D3G, **2 GB RAM**, **8 GB storage**, 4K HDR output, hardware HEVC, VP9 and AV1, voice remote. It probably runs a **32-bit userland** (`armeabi-v7a`) even though the CPU is 64-bit: release builds already include that ABI, and a debug build for it needs `-PrustreamAbis=armeabi-v7a`.
 
 To confirm on the real device in the first steps:
 
-- Android version and API level (the listing says 10; these sticks often ship Android TV 12). Aim for **minSdk 24** (Android 7) or higher if there's a reason.
+- Android version and API level. Aim for **minSdk 24** (Android 7) or higher if there's a reason.
 - **Which ABIs it runs:** `adb shell getprop ro.product.cpu.abilist`. Low-RAM Android TV builds often run a **32-bit userland** even on a 64-bit CPU. In that case the Rust libraries must also be built for `armeabi-v7a`.
 - Hardware decoding: H.264, HEVC (8 and 10 bit), VP9, AV1. Check with an app such as "Codec Info" or with ExoPlayer's logs.
 - How much RAM is really free for the app, and how much storage is free after the system and other apps.
@@ -92,7 +92,7 @@ The stick has 8 GB in total, so the desktop behavior (unlimited cache, optionall
 - A **cache size limit of 4 to 5 GB**, adjustable in Settings within that range, and never more than 60% of the storage that is actually free.
 - While playing, **delete the oldest data first** to make room: other torrents first, then parts of the current file that were already played.
 - **Empty the cache when the app starts and when it has been in the background for a while**, because Android doesn't give a reliable "on exit".
-- Files that don't make sense on a 1080p stick (4K, remuxes of tens of GB) should be filtered out or shown with a warning in the stream list. `streams.rs` already detects quality and size.
+- Files that don't fit in the cache (remuxes of tens of GB) should be shown with a warning in the stream list (decided: warn, don't hide). `streams.rs` already detects quality and size.
 
 librqbit doesn't evict pieces of a file that is still being streamed. This needs to be designed in `rustream-server` (the eviction strategy, and how it interacts with librqbit's piece tracking). Direct links and debrid streams don't use the cache and work without these limits.
 
@@ -154,7 +154,9 @@ All this work happens on the `tv` branch (see [`CONTRIBUTING.md`](../../CONTRIBU
      - Cache: limited to 4 GB and never more than 60 % of the free space; emptied when the app starts and when it comes back after more than 10 minutes in the background without playing (`clear_torrent_cache`). Older torrents are deleted first by the server's existing limit.
      - Torrent streams are now playable in the details page (when the server is running). The URL has the desktop's form (`/{infoHash}/{fileIdx}?tr=…&f=…`). The file name sent to the subtitle addons comes from the addon's hints, else from the torrent.
      - While a torrent loads, the player shows "Looking for the torrent…" or peers, speed and progress (`torrent_status`). Media3's HTTP timeouts are longer (30 s connect, 120 s read). Playback errors are shown on screen.
-   - **Still to do:** test on the emulator and the stick (speed, memory, cache size); evicting already-played parts of the file being streamed (librqbit doesn't); a cache size setting (4 to 5 GB); filtering or warning about 4K and remuxes in the stream list.
+   - **Emulator test (17 Dec, Android TV image, API 36):** the *Night of the Living Dead* torrent starts about 4.5 s after OK, Continue watching resumes, the cache empties after 10 minutes in the background and on restart, OpenSubtitles subtitles show, and the next episode works with an addon's streams. Memory: about 180 MB PSS while playing a torrent, 150 MB after.
+   - **Fixed after it** (not yet tested on a TV): the delay buttons never showed (Media3 prefixes side-loaded track ids with their source index, `1:<id>`, so the addon subtitle wasn't recognized); the subtitle and audio menus keep the focus when the tracks are rebuilt and close with one Back; `--es page … --es video …` also offers the next episode (`play_url` gives the core a stream request); entering the side menu lands on the open section, and Up/Down don't leave the menu or the screen; Search keeps the focus on the first result while slower addons add rows above; repeated subtitle names are numbered; seeking with the controls hidden shows "+30 s · time"; subtitles move up while the controls show; Discover shows the addon's name for catalogs without one; `librqbit_dht` only logs warnings.
+   - **Still to do:** test on the stick (speed, memory, cache size); evicting already-played parts of the file being streamed (librqbit doesn't); a cache size setting (4 to 5 GB); a warning on streams that don't fit in the cache (4K is fine on the reference device; huge remuxes aren't). Sometimes OK on Play didn't resume in the emulator (adb key timing?): check with a real remote.
 6. **Packaging and CI.**
    - Icon and TV banner, app name "RustreamTV", application id `io.github.drnagel.rustreamtv`.
    - A CI job that builds the APK on every push to `tv` (and later on `main`, once `tv` is merged).
