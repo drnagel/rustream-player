@@ -89,7 +89,7 @@ Read these files in this order to understand the flow before writing the bridge:
 
 The stick has 8 GB in total, so the desktop behavior (unlimited cache, optionally emptied on exit) is not enough:
 
-- A **cache size limit of 4 to 5 GB**, adjustable in Settings within that range, and never more than 60% of the storage that is actually free.
+- A **cache size limit of 4 to 5 GB**, adjustable in Settings within that range, and never more than 80% of the storage that is actually free (raised from 60% on 17 Dec, so the setting has an effect on an 8 GB device).
 - While playing, **delete the oldest data first** to make room: other torrents first, then parts of the current file that were already played.
 - **Empty the cache when the app starts and when it has been in the background for a while**, because Android doesn't give a reliable "on exit".
 - Files that don't fit in the cache (remuxes of tens of GB) should be shown with a warning in the stream list (decided: warn, don't hide). `streams.rs` already detects quality and size.
@@ -162,6 +162,7 @@ All this work happens on the `tv` branch (see [`CONTRIBUTING.md`](../../CONTRIBU
    - **Stream size warning (17 Dec):** torrent streams bigger than the cache limit in use show "Too big for the cache (size)" in the details page and can still be chosen. The size is the addon's `videoSize`, else the first "N GB" in its text (`oversize` in `rustream-ffi`, with a test). Tested on the emulator with a local test addon.
    - **32-bit build (17 Dec):** `./gradlew assembleDebug -PrustreamAbis=armeabi-v7a` builds (target `armv7-linux-androideabi`) and the APK carries only that ABI. Not run: the emulator images are arm64 only.
    - **Evicting played parts, analysis (17 Dec, not started):** librqbit's stream reader already waits for, and requests, a piece it doesn't have, so forgetting played pieces would make a rewind download them again. librqbit has no public way to forget a piece: it needs a patched copy in `vendor/` (clear the have bit, queue the piece again, fix the counters) plus punching holes in the file from `rustream-server` (shared with the desktop). Open risks: peers were already told we have those pieces (BitTorrent has no way to take it back), and hole punching may not work on Android's external storage (FUSE).
+   - **Cache cap (17 Dec):** raised from 60% to 80% of the free space. On the emulator (about 4.9 GB free) the limit in use goes from 2.9 to 3.9 GB.
    - **Still to do:** test on the real device, a Chromecast with Google TV (speed, memory, cache size); evicting already-played parts of the file being streamed (librqbit doesn't). OK on Play not resuming was probably the first Back clearing the focus; check with a real remote.
 6. **Packaging and CI.**
    - Icon and TV banner, app name "RustreamTV", application id `io.github.drnagel.rustreamtv`.

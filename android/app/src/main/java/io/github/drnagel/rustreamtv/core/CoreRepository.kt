@@ -115,7 +115,7 @@ object CoreRepository : CoreListener {
 
     /**
      * The torrent cache goes to the app's external files folder (not cacheDir, which the
-     * system can clear in the middle of a download), limited to the size chosen in Settings and never more than 60%
+     * system can clear in the middle of a download), limited to the size chosen in Settings and never more than 80%
      * of the free space (PLAN.md, Torrent cache). The server empties it when it starts.
      */
     private fun startTorrents(context: Context) {
@@ -123,7 +123,7 @@ object CoreRepository : CoreListener {
         val used = dir.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
         val free = dir.usableSpace + used
         cacheSizeState.value = prefs(context).getInt(PREF_CACHE_MB, CACHE_SIZES_MB.first())
-        val limit = minOf(cacheSizeState.value * 1024L * 1024, free * 6 / 10)
+        val limit = minOf(cacheSizeState.value * 1024L * 1024, free * 8 / 10)
         cacheLimitState.value = limit
         try {
             startTorrentServer(dir.absolutePath, limit.toULong())

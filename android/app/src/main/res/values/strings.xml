@@ -78,6 +78,6 @@
     <string name="torrent_status">%1$d peers · %2$s MB/s · %3$d %%</string>
     <string name="playback_error">Couldn\'t play this source: %1$s</string>
     <string name="cache_size">Torrent cache size</string>
-    <string name="cache_size_note">Up to %1$s right now (never more than 60%% of the free space). A new size applies the next time the app starts.</string>
+    <string name="cache_size_note">Up to %1$s right now (never more than 80%% of the free space). A new size applies the next time the app starts.</string>
     <string name="too_big_for_cache">⚠ Too big for the cache (%1$s)</string>
 </resources>
