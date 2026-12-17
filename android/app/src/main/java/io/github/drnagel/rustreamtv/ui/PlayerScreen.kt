@@ -100,8 +100,11 @@ private const val DELAY_STEP_MS = 250L
 /** How long the "+30 s" hint stays after seeking with the controls hidden. */
 private const val SEEK_HINT_MS = 1_500L
 
-/** Extra subtitle height while the controls show, so the bar doesn't cover them. */
-private const val CONTROLS_SUB_LIFT = 0.22f
+/**
+ * Lowest subtitle height while the controls show, so the bar doesn't cover them. It's a floor,
+ * not an addition: a height already above the bar stays where it is.
+ */
+private const val CONTROLS_SUB_HEIGHT = 0.27f
 
 private enum class Panel { None, Subtitles, Audio }
 
@@ -273,6 +276,9 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
                 if (group != null) {
                     reselect = null
                     select(player, C.TRACK_TYPE_TEXT, group)
+                    // In pause the new track draws nothing until the position moves: seeking to
+                    // the same place makes it show the line of this moment.
+                    if (!player.playWhenReady) player.seekTo(player.currentPosition)
                 }
             }
 
@@ -347,6 +353,15 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
             .focusRequester(rootFocus)
             .onPreviewKeyEvent { event ->
                 lastKey = System.nanoTime()
+                // Back with the controls showing hides them (or closes the player once it ended).
+                // It's caught here because Compose would use the first Back to clear the focus.
+                // The next-episode button handles its own Back.
+                if (event.key == Key.Back && controls && panel == Panel.None && !nextFocused) {
+                    if (event.type == KeyEventType.KeyUp) {
+                        if (ended) onClose() else controls = false
+                    }
+                    return@onPreviewKeyEvent true
+                }
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.key) {
                     Key.MediaPlayPause -> { togglePlay(); return@onPreviewKeyEvent true }
@@ -381,9 +396,9 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
                 val size = settings?.subtitlesSize?.toInt() ?: 100
                 val offset = settings?.subtitlesOffset?.toInt() ?: 5
                 // While the controls show, the subtitles go up above the bar.
-                val lift = if (controls && panel == Panel.None) CONTROLS_SUB_LIFT else 0f
+                val floor = if (controls && panel == Panel.None) CONTROLS_SUB_HEIGHT else 0f
                 view.subtitleView?.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * size / 100f)
-                view.subtitleView?.setBottomPaddingFraction(offset / 100f + lift)
+                view.subtitleView?.setBottomPaddingFraction(maxOf(offset / 100f, floor))
             },
             modifier = Modifier.fillMaxSize(),
         )
