@@ -2,6 +2,7 @@ package io.github.drnagel.rustreamtv.ui
 
 import android.content.Context
 import android.net.Uri
+import android.view.LayoutInflater
 import androidx.annotation.OptIn
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -398,7 +399,8 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
     ) {
         AndroidView(
             factory = { ctx ->
-                PlayerView(ctx).apply {
+                // TextureView (layout player_view): el SurfaceView no se ve en algunas cajas.
+                (LayoutInflater.from(ctx).inflate(R.layout.player_view, null) as PlayerView).apply {
                     this.player = player
                     useController = false
                     keepScreenOn = true

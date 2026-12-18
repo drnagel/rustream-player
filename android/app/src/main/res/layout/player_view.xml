@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Vista del reproductor con TextureView: en algunas cajas (Allwinner H616) el SurfaceView
+     no deja ver el video bajo la ventana de Compose. Sin controles propios: los dibuja Compose. -->
+<androidx.media3.ui.PlayerView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:focusable="false"
+    app:surface_type="texture_view"
+    app:use_controller="false" />
