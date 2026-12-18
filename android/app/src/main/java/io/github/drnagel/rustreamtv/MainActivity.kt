@@ -6,6 +6,7 @@ import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
@@ -23,6 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
@@ -31,12 +34,12 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.ListItem
+import androidx.compose.ui.unit.sp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
-import androidx.tv.material3.darkColorScheme
 import io.github.drnagel.rustreamtv.core.CoreRepository
 import io.github.drnagel.rustreamtv.ffi.PlaybackStart
 import io.github.drnagel.rustreamtv.ffi.TitleCard
@@ -44,6 +47,12 @@ import io.github.drnagel.rustreamtv.ui.AddonsScreen
 import io.github.drnagel.rustreamtv.ui.DetailsScreen
 import io.github.drnagel.rustreamtv.ui.DiscoverScreen
 import io.github.drnagel.rustreamtv.ui.FocusMemory
+import io.github.drnagel.rustreamtv.ui.FocusPanel
+import io.github.drnagel.rustreamtv.ui.Icons
+import io.github.drnagel.rustreamtv.ui.Palette
+import io.github.drnagel.rustreamtv.ui.StrokeIcon
+import io.github.drnagel.rustreamtv.ui.appColors
+import io.github.drnagel.rustreamtv.ui.appTypography
 import io.github.drnagel.rustreamtv.ui.HomeScreen
 import io.github.drnagel.rustreamtv.ui.LibraryScreen
 import io.github.drnagel.rustreamtv.ui.PlayerScreen
@@ -78,9 +87,12 @@ class MainActivity : ComponentActivity() {
             debugStart(intent)?.let { launch = Launch(0, it) }
         }
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            MaterialTheme(colorScheme = appColors(), typography = appTypography()) {
                 Surface(modifier = Modifier.fillMaxSize(), shape = RectangleShape) {
-                    key(launch.generation) { App(launch.screens) }
+                    // Resplandor violeta arriba, como en el escritorio.
+                    Box(Modifier.fillMaxSize().background(Palette.Glow)) {
+                        key(launch.generation) { App(launch.screens) }
+                    }
                 }
             }
         }
@@ -206,37 +218,62 @@ private fun App(start: List<Screen>) {
 @Composable
 private fun SideMenu(current: Screen, onSelect: (Screen) -> Unit) {
     val sections = listOf(
-        Screen.Home to R.string.menu_home,
-        Screen.Search to R.string.menu_search,
-        Screen.Discover to R.string.discover,
-        Screen.Library to R.string.menu_library,
-        Screen.Addons to R.string.menu_addons,
-        Screen.Settings to R.string.menu_settings,
+        Triple(Screen.Home, R.string.menu_home, Icons.HOME),
+        Triple(Screen.Search, R.string.menu_search, Icons.SEARCH),
+        Triple(Screen.Discover, R.string.discover, Icons.DISCOVER),
+        Triple(Screen.Library, R.string.menu_library, Icons.LIBRARY),
+        Triple(Screen.Addons, R.string.menu_addons, Icons.ADDONS),
+        Triple(Screen.Settings, R.string.menu_settings, Icons.SETTINGS),
     )
     // Entering the menu lands on the open section, not on the nearest one, and Up/Down at its
     // ends don't leave it.
     val active = remember { FocusRequester() }
     Column(
         Modifier
-            .width(200.dp)
+            .width(210.dp)
             .fillMaxHeight()
-            .padding(start = 24.dp, top = 32.dp)
+            .background(Palette.PanelFill)
+            .padding(start = 14.dp, end = 14.dp, top = 28.dp)
             .focusProperties { enter = { active } }
             .verticalFocusWall(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(
-            stringResource(R.string.app_name),
-            style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.padding(start = 12.dp, bottom = 16.dp),
-        )
-        sections.forEach { (screen, label) ->
-            ListItem(
-                selected = screen == current,
-                onClick = { if (screen != current) onSelect(screen) },
-                headlineContent = { Text(stringResource(label)) },
-                modifier = if (screen == current) Modifier.focusRequester(active) else Modifier,
+        Column(Modifier.padding(start = 10.dp, bottom = 20.dp)) {
+            Text(
+                "Rustream",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.ExtraBold,
             )
+            Text(
+                "TV",
+                color = Palette.Accent,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 3.sp,
+            )
+        }
+        sections.forEach { (screen, label, icon) ->
+            val selected = screen == current
+            FocusPanel(
+                onClick = { if (!selected) onSelect(screen) },
+                selected = selected,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (selected) Modifier.focusRequester(active) else Modifier),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StrokeIcon(icon, if (selected) Palette.Accent else Palette.Soft, 18.dp)
+                    Text(
+                        stringResource(label),
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        fontSize = 14.sp,
+                    )
+                }
+            }
         }
     }
 }

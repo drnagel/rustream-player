@@ -26,6 +26,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -35,7 +38,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.tv.material3.Card
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
@@ -192,7 +194,7 @@ fun HomeScreen(onOpen: (TitleCard) -> Unit, onSeeAll: (CatalogRow) -> Unit) {
 
 @Composable
 private fun SeeAllCard(onClick: () -> Unit) {
-    Card(
+    FocusPanel(
         onClick = onClick,
         modifier = Modifier
             .width(140.dp)
@@ -229,8 +231,9 @@ internal fun PosterCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier
             .bringIntoViewRequester(whole),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Card(
+        FocusPanel(
             onClick = onClick,
+            corner = 10.dp,
             modifier = modifier
                 .onFocusChanged { if (it.isFocused) scope.launch { whole.bringIntoView() } }
                 .fillMaxWidth()
@@ -243,6 +246,7 @@ internal fun PosterCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyMedium,
+                    color = Palette.Muted,
                     modifier = Modifier
                         .align(Alignment.Center)
                         .padding(8.dp),
@@ -252,7 +256,7 @@ internal fun PosterCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier
                         model = card.posterUrl,
                         contentDescription = card.name,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)),
                     )
                 }
             }
@@ -266,9 +270,10 @@ internal fun PosterCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 12.dp),
+                .padding(top = 10.dp),
         )
     }
 }
