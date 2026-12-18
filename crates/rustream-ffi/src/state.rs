@@ -86,6 +86,21 @@ pub struct StreamItem {
     pub playable: bool,
     /// El tamaño en bytes, solo si es un torrent que no entra en la caché.
     pub oversize: Option<u64>,
+    /// "4K", "1080p", "720p", "SD" o vacío.
+    pub quality: String,
+    /// El archivo (o la primera línea de la descripción); vacío si el addon no lo dice.
+    pub file: String,
+    /// Tamaño en bytes, si se sabe.
+    pub size: Option<u64>,
+    pub seeders: Option<u32>,
+    /// El sitio o tracker de donde sale.
+    pub origin: Option<String>,
+    /// Países de las banderas ("GB", "ES"): los idiomas del audio.
+    pub flags: Vec<String>,
+    /// HDR, HEVC, REMUX, MULTI…
+    pub tags: Vec<String>,
+    /// Ya está en la caché de un servicio debrid.
+    pub instant: bool,
 }
 
 /// La ficha de un título con sus fuentes.
@@ -562,12 +577,26 @@ pub fn details_state(
         if let Some(Loadable::Ready(streams)) = &list.content {
             let addon = addon_name(addons, &list.request.base);
             for stream in streams {
+                let info = crate::stream_info::parse(
+                    stream.name.as_deref().unwrap_or_default(),
+                    stream.description.as_deref().unwrap_or_default(),
+                    stream.behavior_hints.filename.as_deref(),
+                    stream.behavior_hints.video_size,
+                );
                 state.streams.push(StreamItem {
                     index: originals.len() as u32,
                     addon: addon.clone(),
                     title: stream_title(stream),
                     playable: crate::torrents::is_playable(stream),
                     oversize: crate::torrents::oversize(stream),
+                    quality: info.quality,
+                    file: info.file,
+                    size: info.size,
+                    seeders: info.seeders,
+                    origin: info.origin,
+                    flags: info.flags,
+                    tags: info.tags,
+                    instant: info.instant,
                 });
                 originals.push(PlayableStream {
                     stream: stream.clone(),

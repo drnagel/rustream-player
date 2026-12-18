@@ -28,6 +28,7 @@ use rustream_env::DesktopEnv;
 
 mod player;
 mod state;
+mod stream_info;
 mod torrents;
 
 pub use player::{NextEpisode, PlaybackStart, PlayerState, SubtitleTrack};
