@@ -1,0 +1,322 @@
+package io.github.drnagel.rustreamtv.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Text
+import io.github.drnagel.rustreamtv.R
+import io.github.drnagel.rustreamtv.core.CoreRepository
+import io.github.drnagel.rustreamtv.ffi.DetailsState
+import io.github.drnagel.rustreamtv.ffi.PlaybackStart
+import io.github.drnagel.rustreamtv.ffi.StreamItem
+import java.util.Locale
+
+// Anchos de las columnas, iguales en el encabezado y en cada fila para comparar de un vistazo.
+private val QUALITY_W = 54.dp
+private val SIZE_W = 68.dp
+private val SEEDS_W = 58.dp
+private val ORIGIN_W = 92.dp
+private val PLAY_W = 30.dp
+private val ROW_GAP = 10.dp
+private val HUGE_BYTES = 25L * 1024 * 1024 * 1024
+
+/** Color de la calidad: 4K violeta, 1080p verde azulado, 720p celeste, SD gris. */
+private fun qualityColor(quality: String): Color = when (quality) {
+    "4K" -> Color(0xFFF2C46D)
+    "1080p" -> Color(0xFF63C2B2)
+    "720p" -> Color(0xFF74C0FC)
+    "SD" -> Color(0xFFADB5BD)
+    else -> Palette.Muted
+}
+
+private fun seedersColor(seeders: UInt?): Color = when {
+    seeders == null -> Palette.Muted
+    seeders >= 50u -> Palette.Good
+    seeders >= 10u -> Palette.Warn
+    else -> Palette.Bad
+}
+
+internal fun formatSize(bytes: Long): String {
+    val gb = bytes / (1024.0 * 1024 * 1024)
+    return if (gb >= 1.0) String.format(Locale.getDefault(), "%.1f GB", gb)
+    else String.format(Locale.getDefault(), "%.0f MB", bytes / (1024.0 * 1024))
+}
+
+/** Lo que muestra la lista: un título por addon (con su cantidad de fuentes) y las fuentes. */
+private sealed interface Entry {
+    data class Header(val addon: String, val count: Int, val key: String) : Entry
+    data class Source(val stream: StreamItem) : Entry
+}
+
+private fun entriesOf(streams: List<StreamItem>): List<Entry> {
+    val out = mutableListOf<Entry>()
+    streams.groupBy { it.addon }.forEach { (addon, list) ->
+        out += Entry.Header(addon, list.size, "h:$addon")
+        list.forEach { out += Entry.Source(it) }
+    }
+    return out
+}
+
+/** Las fuentes de la ficha, a todo el ancho. */
+@Composable
+internal fun StreamList(state: DetailsState, onPlay: (PlaybackStart) -> Unit, modifier: Modifier) {
+    val target = remember { FocusRequester() }
+    val streams = state.streams
+    val titleKey = "${state.kind}/${state.id}/${state.videoId.orEmpty()}"
+    val entries = remember(streams) { entriesOf(streams) }
+
+    // La fuente reproducida por última vez (al volver del reproductor), si no la primera que
+    // se pueda reproducir, si no la primera: así el control tiene dónde empezar.
+    val played = FocusMemory.playedStreams[titleKey]
+    val targetStream = streams.firstOrNull { it.playable && it.index == played }
+        ?: streams.firstOrNull { it.playable }
+        ?: streams.firstOrNull()
+
+    LaunchedEffect(streams.isNotEmpty(), targetStream?.index, state.videoId) {
+        if (streams.isNotEmpty()) runCatching { target.requestFocus() }
+    }
+
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (streams.isEmpty()) {
+            val series = state.episodes.isNotEmpty()
+            Text(
+                stringResource(if (series && state.videoId == null) R.string.pick_episode else R.string.no_streams),
+                color = Palette.Muted,
+            )
+            return@Column
+        }
+        Text(
+            pluralStringResource(R.plurals.sources_count, streams.size, streams.size),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+        )
+        ColumnsHeader()
+        LazyColumn(
+            contentPadding = PaddingValues(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            items(entries.size, key = { i ->
+                when (val e = entries[i]) {
+                    is Entry.Header -> e.key
+                    is Entry.Source -> "s:${e.stream.index}"
+                }
+            }) { i ->
+                when (val e = entries[i]) {
+                    is Entry.Header -> if (entries.count { it is Entry.Header } > 1) {
+                        Text(
+                            stringResource(
+                                R.string.addon_sources,
+                                e.addon,
+                                pluralStringResource(R.plurals.sources_count, e.count, e.count),
+                            ),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Palette.Soft,
+                            modifier = Modifier.padding(top = 8.dp, start = 4.dp),
+                        )
+                    }
+                    is Entry.Source -> {
+                        val stream = e.stream
+                        StreamRow(
+                            stream,
+                            fallbackTitle = state.name,
+                            onClick = {
+                                CoreRepository.play(stream)?.let { start ->
+                                    FocusMemory.playedStreams[titleKey] = stream.index
+                                    onPlay(start)
+                                }
+                            },
+                            modifier = if (stream.index == targetStream?.index) Modifier.focusRequester(target) else Modifier,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnsHeader() {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp, end = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(ROW_GAP),
+    ) {
+        HeaderLabel(stringResource(R.string.col_quality), Modifier.width(QUALITY_W), TextAlign.Center)
+        HeaderLabel(stringResource(R.string.col_file), Modifier.weight(1f), TextAlign.Start)
+        HeaderLabel(stringResource(R.string.col_size), Modifier.width(SIZE_W), TextAlign.End)
+        HeaderLabel(stringResource(R.string.col_seeders), Modifier.width(SEEDS_W), TextAlign.End)
+        HeaderLabel(stringResource(R.string.col_source), Modifier.width(ORIGIN_W), TextAlign.Start)
+        Box(Modifier.width(PLAY_W))
+    }
+}
+
+@Composable
+private fun HeaderLabel(text: String, modifier: Modifier, align: TextAlign) {
+    Text(
+        text,
+        modifier = modifier,
+        textAlign = align,
+        maxLines = 1,
+        overflow = TextOverflow.Clip,
+        color = Palette.Muted,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Bold,
+    )
+}
+
+/** Una fuente: calidad, archivo con etiquetas e idiomas, tamaño, semillas y origen. */
+@Composable
+private fun StreamRow(stream: StreamItem, fallbackTitle: String, onClick: () -> Unit, modifier: Modifier) {
+    val quality = qualityColor(stream.quality)
+    FocusPanel(
+        onClick = onClick,
+        enabled = stream.playable,
+        modifier = modifier
+            .fillMaxWidth()
+            .alpha(if (stream.playable) 1f else 0.55f),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(58.dp)
+                .padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(ROW_GAP),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // Calidad
+            Box(
+                Modifier
+                    .width(QUALITY_W)
+                    .height(38.dp)
+                    .background(quality.copy(alpha = 0.14f), RoundedCornerShape(8.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    stream.quality.ifBlank { "—" },
+                    color = quality,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = if (stream.quality.length > 4) 12.sp else 15.sp,
+                    maxLines = 1,
+                )
+            }
+            // Archivo, etiquetas e idiomas
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(
+                    stream.file.ifBlank { fallbackTitle },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.height(20.dp),
+                ) {
+                    if (!stream.playable) Chip(stringResource(R.string.not_supported), Palette.Bad)
+                    if (stream.oversize != null) {
+                        Chip("⚠ " + stringResource(R.string.too_big_short), Palette.Huge)
+                    }
+                    if (stream.instant) Chip(stringResource(R.string.instant), Palette.Good)
+                    stream.tags.take(3).forEach { Chip(it, Palette.Soft) }
+                    Languages(stream.flags)
+                }
+            }
+            // Tamaño
+            Text(
+                stream.size?.let { formatSize(it.toLong()) } ?: "—",
+                modifier = Modifier.width(SIZE_W),
+                textAlign = TextAlign.End,
+                maxLines = 1,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                color = when {
+                    stream.size == null -> Palette.Muted
+                    stream.size!!.toLong() > HUGE_BYTES -> Palette.Huge
+                    else -> Palette.Text
+                },
+            )
+            // Semillas
+            val seedsColor = seedersColor(stream.seeders)
+            Row(
+                Modifier.width(SEEDS_W),
+                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (stream.seeders != null) StrokeIcon(Icons.USER, seedsColor, 13.dp)
+                Text(
+                    stream.seeders?.toString() ?: "—",
+                    color = seedsColor,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                )
+            }
+            // Origen
+            Text(
+                stream.origin.orEmpty(),
+                modifier = Modifier.width(ORIGIN_W),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = Palette.Soft,
+                fontSize = 12.sp,
+            )
+            // Reproducir
+            Box(
+                Modifier
+                    .size(PLAY_W)
+                    .background(Palette.Selected, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                StrokeIcon(Icons.PLAY, Color.White, 13.dp, Modifier.padding(start = 1.dp))
+            }
+        }
+    }
+}
+
+/** Banderas del audio (hasta 4) y el nombre de los dos primeros idiomas. */
+@Composable
+private fun Languages(flags: List<String>) {
+    if (flags.isEmpty()) return
+    flags.take(4).forEach { Text(flagText(it), fontSize = 13.sp, maxLines = 1) }
+    if (flags.size > 4) Text("+${flags.size - 4}", color = Palette.Muted, fontSize = 11.sp)
+    val names = flags.mapNotNull { flagLanguage(it) }.distinct().take(2)
+    if (names.isNotEmpty()) {
+        Text(
+            names.joinToString(" · "),
+            color = Palette.Soft,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}

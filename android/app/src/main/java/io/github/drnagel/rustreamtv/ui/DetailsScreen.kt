@@ -1,5 +1,7 @@
 package io.github.drnagel.rustreamtv.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -7,48 +9,58 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.FilterChip
-import androidx.tv.material3.ListItem
 import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import io.github.drnagel.rustreamtv.R
 import io.github.drnagel.rustreamtv.core.CoreRepository
 import io.github.drnagel.rustreamtv.ffi.DetailsState
-import io.github.drnagel.rustreamtv.ffi.PlaybackStart
 import io.github.drnagel.rustreamtv.ffi.Episode
 import io.github.drnagel.rustreamtv.ffi.LoadStatus
+import io.github.drnagel.rustreamtv.ffi.PlaybackStart
 
 @Composable
 fun DetailsScreen(kind: String, id: String, onPlay: (PlaybackStart) -> Unit) {
     val details by CoreRepository.details.collectAsStateWithLifecycle()
     val state = details?.takeIf { it.kind == kind && it.id == id }
+    val series = state != null && state.episodes.isNotEmpty()
+    // En una serie, las fuentes y los episodios se alternan en la pantalla entera, como en el
+    // escritorio. Si ya hay un episodio elegido (al volver del reproductor), se ven sus fuentes.
+    var showSources by rememberSaveable(id) { mutableStateOf(state?.videoId != null) }
+    BackHandler(enabled = series && showSources) { showSources = false }
 
     Box(Modifier.fillMaxSize()) {
         state?.backgroundUrl?.let { url ->
@@ -58,57 +70,107 @@ fun DetailsScreen(kind: String, id: String, onPlay: (PlaybackStart) -> Unit) {
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
-                    .alpha(0.25f),
+                    .alpha(0.35f),
             )
         }
+        // Velo del fondo: el fondo de la imagen se funde con el de la app (un solo degradado).
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to Palette.Bg.copy(alpha = 0.55f),
+                        0.5f to Palette.Bg.copy(alpha = 0.9f),
+                        1f to Palette.Bg,
+                    ),
+                ),
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 48.dp, vertical = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(horizontal = 48.dp, vertical = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             when (state?.status) {
-                LoadStatus.READY -> Header(state)
+                LoadStatus.READY -> Header(state, compact = series && showSources)
                 LoadStatus.ERROR -> Text(stringResource(R.string.details_error))
-                else -> Text(stringResource(R.string.loading))
+                else -> Text(stringResource(R.string.loading), color = Palette.Muted)
             }
-            if (state != null && state.episodes.isNotEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-                    Episodes(state, Modifier.weight(1f))
-                    Streams(state, onPlay, Modifier.weight(1f))
+            when {
+                state == null -> {}
+                series && !showSources -> Episodes(state, onPick = { showSources = true }, Modifier.weight(1f))
+                else -> {
+                    if (series) EpisodeTitle(state)
+                    StreamList(state, onPlay, Modifier.weight(1f))
                 }
-            } else if (state != null) {
-                Streams(state, onPlay, Modifier.fillMaxWidth(0.7f))
             }
         }
     }
 }
 
 @Composable
-private fun Header(state: DetailsState) {
-    Text(state.name, style = MaterialTheme.typography.displaySmall)
+private fun Header(state: DetailsState, compact: Boolean) {
+    // Título y botón de la biblioteca en una línea: deja más lugar para las fuentes.
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text(
+            state.name,
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (!compact) {
+            FocusPanel(
+                onClick = { CoreRepository.setInLibrary(!state.inLibrary) },
+                corner = 20.dp,
+                selected = state.inLibrary,
+            ) {
+                Text(
+                    stringResource(if (state.inLibrary) R.string.remove_from_library else R.string.add_to_library),
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+        }
+    }
+    if (compact) return
     state.description?.let {
         Text(
             it,
-            maxLines = 3,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.fillMaxWidth(0.7f),
+            style = MaterialTheme.typography.bodyMedium,
+            color = Palette.Soft,
+            modifier = Modifier.fillMaxWidth(0.8f),
         )
-    }
-    OutlinedButton(onClick = { CoreRepository.setInLibrary(!state.inLibrary) }) {
-        Text(stringResource(if (state.inLibrary) R.string.remove_from_library else R.string.add_to_library))
     }
 }
 
-/**
- * Seasons as chips, and the episodes of the chosen season. The chosen chip is the same node
- * before and after choosing, so the focus stays on it; coming up from the episodes enters the
- * row through the chosen season.
- */
-@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalComposeUiApi::class)
+/** El episodio elegido, sobre la lista de fuentes: "T1 · E3 — Título". */
 @Composable
-private fun Episodes(state: DetailsState, modifier: Modifier) {
+private fun EpisodeTitle(state: DetailsState) {
+    val episode = state.episodes.firstOrNull { it.videoId == state.videoId } ?: return
+    Text(
+        stringResource(R.string.episode_header, episode.season.toInt(), episode.episode.toInt()) +
+            "  ·  " + episode.title,
+        style = MaterialTheme.typography.titleMedium,
+        color = Palette.Accent,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/**
+ * Las temporadas como botones y los episodios de la elegida. El botón elegido es el mismo
+ * nodo antes y después de elegirlo, así el foco se queda en él; al subir desde los episodios
+ * se entra a la fila por la temporada elegida.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun Episodes(state: DetailsState, onPick: () -> Unit, modifier: Modifier) {
     val seasons = state.episodes.map { it.season.toInt() }.distinct()
     val current = state.episodes.firstOrNull { it.videoId == state.videoId }?.season?.toInt()
     var season by rememberSaveable(state.id) { mutableStateOf(current ?: seasons.first()) }
@@ -116,20 +178,22 @@ private fun Episodes(state: DetailsState, modifier: Modifier) {
     val target = remember { FocusRequester() }
     val targetPosition = episodes.indexOfFirst { it.videoId == state.videoId }.coerceAtLeast(0)
 
-    // Another episode chosen without the list (the player moved on to the next one): show its
-    // season.
+    // Otro episodio elegido sin la lista (el reproductor pasó al siguiente): se ve su temporada.
     LaunchedEffect(current) {
         if (current != null) season = current
     }
-    // Nothing to play yet: start on the episodes, on the chosen one.
-    LaunchedEffect(state.id, state.videoId, state.streams.isEmpty()) {
-        if (state.streams.isNotEmpty()) return@LaunchedEffect
-        withFrameNanos { } // the season's episodes may change first
+    // Al mostrar la lista, el foco va al episodio elegido (o al primero).
+    LaunchedEffect(state.id) {
+        withFrameNanos { } // los episodios de la temporada pueden cambiar antes
         runCatching { target.requestFocus() }
     }
 
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(stringResource(R.string.episodes), style = MaterialTheme.typography.titleLarge)
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            stringResource(R.string.episodes),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+        )
         if (seasons.size > 1) {
             val chosen = remember { FocusRequester() }
             LazyRow(
@@ -142,12 +206,19 @@ private fun Episodes(state: DetailsState, modifier: Modifier) {
                     } else {
                         stringResource(R.string.season, number)
                     }
-                    FilterChip(
-                        selected = number == season,
+                    FocusPanel(
                         onClick = { season = number },
+                        corner = 18.dp,
+                        selected = number == season,
                         modifier = if (number == season) Modifier.focusRequester(chosen) else Modifier,
                     ) {
-                        Text(label)
+                        Text(
+                            label,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            color = Palette.Text,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
+                        )
                     }
                 }
             }
@@ -157,9 +228,13 @@ private fun Episodes(state: DetailsState, modifier: Modifier) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             itemsIndexed(episodes, key = { _, e -> e.videoId }) { position, episode ->
-                EpisodeItem(
+                EpisodeRow(
                     episode,
                     selected = episode.videoId == state.videoId,
+                    onClick = {
+                        CoreRepository.openEpisode(episode.videoId)
+                        onPick()
+                    },
                     modifier = if (position == targetPosition) Modifier.focusRequester(target) else Modifier,
                 )
             }
@@ -167,73 +242,40 @@ private fun Episodes(state: DetailsState, modifier: Modifier) {
     }
 }
 
+/** Un episodio: miniatura, número y nombre. */
 @Composable
-private fun EpisodeItem(episode: Episode, selected: Boolean, modifier: Modifier) {
-    ListItem(
-        selected = selected,
-        onClick = { CoreRepository.openEpisode(episode.videoId) },
-        headlineContent = {
-            Text(stringResource(R.string.episode, episode.episode.toInt(), episode.title), maxLines = 2)
-        },
-        modifier = modifier,
-    )
-}
-
-@Composable
-private fun Streams(state: DetailsState, onPlay: (PlaybackStart) -> Unit, modifier: Modifier) {
-    val target = remember { FocusRequester() }
-    val streams = state.streams
-    val titleKey = "${state.kind}/${state.id}/${state.videoId.orEmpty()}"
-
-    // Focus the stream played last (when coming back from the player), else the first one that
-    // can be played, else the first one, so the remote has somewhere to start.
-    val played = FocusMemory.playedStreams[titleKey]
-    val targetPosition = streams.indexOfFirst { it.playable && it.index == played }
-        .takeIf { it >= 0 }
-        ?: streams.indexOfFirst { it.playable }.takeIf { it >= 0 }
-        ?: 0
-
-    LaunchedEffect(streams.isNotEmpty(), streams.getOrNull(targetPosition)?.index, state.videoId) {
-        if (streams.isNotEmpty()) runCatching { target.requestFocus() }
-    }
-
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(stringResource(R.string.streams), style = MaterialTheme.typography.titleLarge)
-        if (streams.isEmpty()) {
-            val series = state.episodes.isNotEmpty()
-            Text(
-                stringResource(if (series && state.videoId == null) R.string.pick_episode else R.string.no_streams),
-            )
-        }
-        LazyColumn(
-            contentPadding = PaddingValues(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+private fun EpisodeRow(episode: Episode, selected: Boolean, onClick: () -> Unit, modifier: Modifier) {
+    FocusPanel(onClick = onClick, selected = selected, modifier = modifier.fillMaxWidth()) {
+        Row(
+            Modifier.padding(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            itemsIndexed(streams, key = { _, s -> s.index.toLong() }) { position, stream ->
-                val focus = if (position == targetPosition) Modifier.focusRequester(target) else Modifier
-                ListItem(
-                    selected = false,
-                    onClick = {
-                        CoreRepository.play(stream)?.let { start ->
-                            FocusMemory.playedStreams[titleKey] = stream.index
-                            onPlay(start)
-                        }
-                    },
-                    enabled = stream.playable,
-                    headlineContent = { Text(stream.title, maxLines = 2) },
-                    supportingContent = {
-                        // Solo se avisa: la fuente se puede elegir igual.
-                        val note = when {
-                            !stream.playable -> stringResource(R.string.not_supported)
-                            else -> stream.oversize?.let {
-                                stringResource(R.string.too_big_for_cache, gigabytes(it.toLong()))
-                            }
-                        }
-                        Text(listOfNotNull(stream.addon, note).joinToString(" · "))
-                    },
-                    modifier = focus,
-                )
+            Box(
+                Modifier
+                    .width(112.dp)
+                    .height(63.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Palette.Panel),
+            ) {
+                episode.thumbnailUrl?.let {
+                    AsyncImage(
+                        model = it,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
+            Text(
+                stringResource(R.string.episode, episode.episode.toInt(), episode.title),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp,
+                color = if (selected) Palette.Accent else Palette.Text,
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 }

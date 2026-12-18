@@ -79,4 +79,17 @@
     <string name="cache_size">Tamaño de la caché de torrents</string>
     <string name="cache_size_note">Ahora hasta %1$s (nunca más del 80 %% del espacio libre). Un tamaño nuevo se aplica la próxima vez que arranque la app.</string>
     <string name="too_big_for_cache">⚠ No entra en la caché (%1$s)</string>
+    <string name="col_quality">CALIDAD</string>
+    <string name="col_file">ARCHIVO</string>
+    <string name="col_size">TAMAÑO</string>
+    <string name="col_seeders">SEMILLAS</string>
+    <string name="col_source">ORIGEN</string>
+    <string name="instant">Instantáneo</string>
+    <string name="too_big_short">No entra en la caché</string>
+    <plurals name="sources_count">
+        <item quantity="one">%1$d fuente</item>
+        <item quantity="other">%1$d fuentes</item>
+    </plurals>
+    <string name="addon_sources">%1$s · %2$s</string>
+    <string name="episode_header">T%1$d · E%2$d</string>
 </resources>
