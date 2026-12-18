@@ -170,6 +170,8 @@ internal object Icons {
     const val LIBRARY = "M4 4 L4 20 M9 4 L9 20 M14 4.5 L19 19.5"
     const val ADDONS = "M12 2 A10 10 0 1 0 12 22 A10 10 0 1 0 12 2 Z M12 7 L12 17 M7 12 L17 12"
     const val SETTINGS = "M12 8 A4 4 0 1 0 12 16 A4 4 0 1 0 12 8 Z M12 1.5 L12 4.5 M12 19.5 L12 22.5 M1.5 12 L4.5 12 M19.5 12 L22.5 12 M4.6 4.6 L6.7 6.7 M17.3 17.3 L19.4 19.4 M4.6 19.4 L6.7 17.3 M17.3 6.7 L19.4 4.6"
+    const val CHEVRON_DOWN = "M6 9 L12 15 L18 9"
+    const val CHECK = "M5 12.5 L10 17.5 L19 7"
     const val SEARCH = "M11 4 A7 7 0 1 0 11 18 A7 7 0 1 0 11 4 Z M16 16 L21 21"
     const val PLAY = "M7 4 L19 12 L7 20 Z"
     const val USER = "M12 4 A4 4 0 1 0 12 12 A4 4 0 1 0 12 4 Z M4 21 A8 7 0 0 1 20 21"

@@ -25,6 +25,10 @@
     <string name="library_empty">Your library is empty. Add titles from their page.</string>
     <string name="add_to_library">Add to library</string>
     <string name="remove_from_library">Remove from library</string>
+    <plurals name="episodes_count">
+        <item quantity="one">%d episode</item>
+        <item quantity="other">%d episodes</item>
+    </plurals>
     <string name="season">Season %1$d</string>
     <string name="specials">Specials</string>
     <string name="episode">%1$d. %2$s</string>
@@ -87,6 +91,9 @@
     <string name="sort_seeders">Most seeders</string>
     <string name="sort_smallest">Smallest</string>
     <string name="sort_largest">Largest</string>
+    <string name="last_used">Last used</string>
+    <string name="downloaded">Downloaded</string>
+    <string name="downloaded_percent">Downloaded %1$d%%</string>
     <string name="col_quality">QUALITY</string>
     <string name="col_file">FILE</string>
     <string name="col_size">SIZE</string>

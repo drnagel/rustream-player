@@ -24,6 +24,10 @@
     <string name="library_empty">Tu biblioteca está vacía. Agregá títulos desde su ficha.</string>
     <string name="add_to_library">Agregar a la biblioteca</string>
     <string name="remove_from_library">Quitar de la biblioteca</string>
+    <plurals name="episodes_count">
+        <item quantity="one">%d episodio</item>
+        <item quantity="other">%d episodios</item>
+    </plurals>
     <string name="season">Temporada %1$d</string>
     <string name="specials">Especiales</string>
     <string name="episode">%1$d. %2$s</string>
@@ -86,6 +90,9 @@
     <string name="sort_seeders">Más seeders</string>
     <string name="sort_smallest">Más chica</string>
     <string name="sort_largest">Más grande</string>
+    <string name="last_used">Usada la última vez</string>
+    <string name="downloaded">Descargada</string>
+    <string name="downloaded_percent">Descargada %1$d%%</string>
     <string name="col_quality">CALIDAD</string>
     <string name="col_file">ARCHIVO</string>
     <string name="col_size">TAMAÑO</string>

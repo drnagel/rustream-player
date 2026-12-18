@@ -89,8 +89,8 @@ private val SORTS = listOf(R.string.sort_recommended, R.string.sort_seeders, R.s
 private fun entriesOf(streams: List<StreamItem>, quality: Int, sort: Int): List<Entry> {
     val out = mutableListOf<Entry>()
     streams.groupBy { it.addon }.forEach { (addon, all) ->
-        val list = all.filter {
-            when (quality) {
+        val ordered = all.filter {
+            when (if (it.lastUsed) 0 else quality) {
                 1 -> it.quality == "1080p"
                 2 -> it.quality != "1080p"
                 else -> true
@@ -103,6 +103,8 @@ private fun entriesOf(streams: List<StreamItem>, quality: Int, sort: Int): List<
                 else -> kept
             }
         }
+        // La fuente de la última vez va primera en su grupo, con cualquier orden o filtro.
+        val list = ordered.sortedBy { !it.lastUsed }
         if (list.isEmpty()) return@forEach
         out += Entry.Header(addon, list.size, "h:$addon")
         list.forEach { out += Entry.Source(it) }
@@ -252,100 +254,130 @@ private fun StreamRow(stream: StreamItem, fallbackTitle: String, onClick: () -> 
             .fillMaxWidth()
             .alpha(if (stream.playable) 1f else 0.55f),
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .height(58.dp)
-                .padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(ROW_GAP),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // Calidad
-            Box(
-                Modifier
-                    .width(QUALITY_W)
-                    .height(38.dp)
-                    .background(quality.copy(alpha = 0.14f), RoundedCornerShape(8.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    stream.quality.ifBlank { "—" },
-                    color = quality,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = if (stream.quality.length > 4) 12.sp else 15.sp,
-                    maxLines = 1,
-                )
-            }
-            // Archivo, etiquetas e idiomas
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(
-                    stream.file.ifBlank { fallbackTitle },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.height(20.dp),
-                ) {
-                    if (!stream.playable) Chip(stringResource(R.string.not_supported), Palette.Bad)
-                    if (stream.oversize != null) {
-                        Chip("⚠ " + stringResource(R.string.too_big_short), Palette.Huge)
-                    }
-                    if (stream.instant) Chip(stringResource(R.string.instant), Palette.Good)
-                    stream.tags.take(3).forEach { Chip(it, Palette.Soft) }
-                    Languages(stream.flags)
-                }
-            }
-            // Tamaño
-            Text(
-                stream.size?.let { formatSize(it.toLong()) } ?: "—",
-                modifier = Modifier.width(SIZE_W),
-                textAlign = TextAlign.End,
-                maxLines = 1,
-                fontWeight = FontWeight.Bold,
-                fontSize = 14.sp,
-                color = when {
-                    stream.size == null -> Palette.Muted
-                    stream.size!!.toLong() > HUGE_BYTES -> Palette.Huge
-                    else -> Palette.Text
-                },
-            )
-            // Semillas
-            val seedsColor = seedersColor(stream.seeders)
+        Box {
             Row(
-                Modifier.width(SEEDS_W),
-                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.End),
+                Modifier
+                    .fillMaxWidth()
+                    .height(58.dp)
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(ROW_GAP),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (stream.seeders != null) StrokeIcon(Icons.USER, seedsColor, 13.dp)
+                // Calidad
+                Box(
+                    Modifier
+                        .width(QUALITY_W)
+                        .height(38.dp)
+                        .background(quality.copy(alpha = 0.14f), RoundedCornerShape(8.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        stream.quality.ifBlank { "—" },
+                        color = quality,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = if (stream.quality.length > 4) 12.sp else 15.sp,
+                        maxLines = 1,
+                    )
+                }
+                // Archivo, etiquetas e idiomas
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(
+                        stream.file.ifBlank { fallbackTitle },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.height(20.dp),
+                    ) {
+                        if (!stream.playable) Chip(stringResource(R.string.not_supported), Palette.Bad)
+                        if (stream.oversize != null) {
+                            Chip("⚠ " + stringResource(R.string.too_big_short), Palette.Huge)
+                        }
+                        if (stream.lastUsed) Chip(stringResource(R.string.last_used), Palette.Accent)
+                        if (stream.downloaded >= 0.99f) {
+                            Chip(stringResource(R.string.downloaded), Palette.Good)
+                        } else if (stream.downloaded > 0.005f) {
+                            Chip(
+                                stringResource(R.string.downloaded_percent, (stream.downloaded * 100).toInt()),
+                                Palette.Good,
+                            )
+                        }
+                        if (stream.instant) Chip(stringResource(R.string.instant), Palette.Good)
+                        stream.tags.take(3).forEach { Chip(it, Palette.Soft) }
+                        Languages(stream.flags)
+                    }
+                }
+                // Tamaño
                 Text(
-                    stream.seeders?.toString() ?: "—",
-                    color = seedsColor,
+                    stream.size?.let { formatSize(it.toLong()) } ?: "—",
+                    modifier = Modifier.width(SIZE_W),
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp,
-                    maxLines = 1,
+                    color = when {
+                        stream.size == null -> Palette.Muted
+                        stream.size!!.toLong() > HUGE_BYTES -> Palette.Huge
+                        else -> Palette.Text
+                    },
                 )
+                // Semillas
+                val seedsColor = seedersColor(stream.seeders)
+                Row(
+                    Modifier.width(SEEDS_W),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (stream.seeders != null) StrokeIcon(Icons.USER, seedsColor, 13.dp)
+                    Text(
+                        stream.seeders?.toString() ?: "—",
+                        color = seedsColor,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                    )
+                }
+                // Origen
+                Text(
+                    stream.origin.orEmpty(),
+                    modifier = Modifier.width(ORIGIN_W),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = Palette.Soft,
+                    fontSize = 12.sp,
+                )
+                // Reproducir
+                Box(
+                    Modifier
+                        .size(PLAY_W)
+                        .background(Palette.Selected, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    StrokeIcon(Icons.PLAY, Color.White, 13.dp, Modifier.padding(start = 1.dp))
+                }
             }
-            // Origen
-            Text(
-                stream.origin.orEmpty(),
-                modifier = Modifier.width(ORIGIN_W),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = Palette.Soft,
-                fontSize = 12.sp,
-            )
-            // Reproducir
-            Box(
-                Modifier
-                    .size(PLAY_W)
-                    .background(Palette.Selected, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                StrokeIcon(Icons.PLAY, Color.White, 13.dp, Modifier.padding(start = 1.dp))
+            // Cuánto se vio con esta fuente: una barra finita abajo, como en el escritorio.
+            if (stream.watched > 0.005f) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(horizontal = 12.dp, vertical = 2.dp)
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .background(Palette.Border, CircleShape),
+                )
+                Box(
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(horizontal = 12.dp, vertical = 2.dp)
+                        .fillMaxWidth(stream.watched.coerceAtMost(1f))
+                        .height(2.dp)
+                        .background(Palette.Accent, CircleShape),
+                )
             }
         }
     }
