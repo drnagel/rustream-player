@@ -325,6 +325,7 @@ pub fn stop_playback() -> Result<(), CoreError> {
         view.player = None;
         view.playing.take().is_some()
     };
+    crate::downloads::flush();
     if was_playing {
         log::info!("stop playback");
         dispatch(actions::unload_player())?;

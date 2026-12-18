@@ -11,6 +11,7 @@ use rustream_env::stremio_core::types::addon::{Descriptor, ResourceRequest};
 use rustream_env::stremio_core::types::library::{LibraryBucket, LibraryItem};
 use rustream_env::stremio_core::types::profile::Settings;
 use rustream_env::stremio_core::types::resource::{MetaItemPreview, Stream};
+use rustream_env::stremio_core::types::streams::{StreamsBucket, StreamsItemKey};
 
 /// Cuántos títulos muestra cada fila de inicio (cada póster ocupa memoria en el stick).
 pub const HOME_ROW_ITEMS: usize = 20;
@@ -78,7 +79,7 @@ pub struct AddonItem {
 
 /// Una fuente de la ficha, tal como la da el addon. `index` es lo que se le pasa a
 /// `stream_url`.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct StreamItem {
     pub index: u32,
     pub addon: String,
@@ -101,10 +102,16 @@ pub struct StreamItem {
     pub tags: Vec<String>,
     /// Ya está en la caché de un servicio debrid.
     pub instant: bool,
+    /// Es la fuente que se usó la última vez para este video.
+    pub last_used: bool,
+    /// Cuánto se vio de este video con esa fuente (0 a 1); 0 si no es la última usada.
+    pub watched: f32,
+    /// Cuánto del torrent está bajado (0 a 1); -1 si no se sabe o no es un torrent.
+    pub downloaded: f32,
 }
 
 /// La ficha de un título con sus fuentes.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct DetailsState {
     pub kind: String,
     pub id: String,
@@ -510,6 +517,7 @@ pub fn details_state(
     kind: &str,
     id: &str,
     addons: &[Descriptor],
+    used_streams: &StreamsBucket,
 ) -> (DetailsState, Vec<PlayableStream>) {
     let mut state = DetailsState::loading(kind, id);
     let Some(selected) = &details.selected else {
@@ -572,11 +580,30 @@ pub fn details_state(
         .iter()
         .chain(details.streams.iter())
         .collect();
+    // La fuente que se usó la última vez para este video (la guarda el core al reproducir) y
+    // cuánto se vio.
+    let video_key = state.video_id.clone().unwrap_or_else(|| id.to_string());
+    let last_used = used_streams
+        .items
+        .get(&StreamsItemKey {
+            meta_id: id.to_string(),
+            video_id: video_key.clone(),
+        })
+        .map(|item| item.stream.clone());
+    let watched = details
+        .library_item
+        .as_ref()
+        .map(|item| &item.state)
+        .filter(|s| s.video_id.as_deref() == Some(video_key.as_str()) && s.duration > 0)
+        .map_or(0.0, |s| {
+            (s.time_offset as f32 / s.duration as f32).clamp(0.0, 1.0)
+        });
     let mut originals = vec![];
     for list in lists {
         if let Some(Loadable::Ready(streams)) = &list.content {
             let addon = addon_name(addons, &list.request.base);
             for stream in streams {
+                let is_last_used = last_used.as_ref() == Some(stream);
                 let info = crate::stream_info::parse(
                     stream.name.as_deref().unwrap_or_default(),
                     stream.description.as_deref().unwrap_or_default(),
@@ -597,6 +624,9 @@ pub fn details_state(
                     flags: info.flags,
                     tags: info.tags,
                     instant: info.instant,
+                    last_used: is_last_used,
+                    watched: if is_last_used { watched } else { 0.0 },
+                    downloaded: crate::torrents::downloaded(stream).unwrap_or(-1.0),
                 });
                 originals.push(PlayableStream {
                     stream: stream.clone(),
@@ -721,7 +751,13 @@ mod tests {
 
     #[test]
     fn details_without_selection_is_loading() {
-        let (state, streams) = details_state(&MetaDetails::default(), "movie", "tt1", &[]);
+        let (state, streams) = details_state(
+            &MetaDetails::default(),
+            "movie",
+            "tt1",
+            &[],
+            &StreamsBucket::default(),
+        );
         assert_eq!(state.status, LoadStatus::Loading);
         assert!(streams.is_empty());
     }

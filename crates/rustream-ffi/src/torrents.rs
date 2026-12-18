@@ -36,6 +36,8 @@ pub fn start_torrent_server(cache_dir: String, cache_limit: u64) -> Result<(), C
         return Ok(());
     }
     let dir = PathBuf::from(cache_dir);
+    // El avance de lo bajado se guarda al lado de la caché, que se vacía al arrancar.
+    crate::downloads::init(dir.parent().unwrap_or(&dir).to_path_buf(), dir.clone());
     let freed = rustream_server::clear_cache_dir(&dir);
     let mut config = rustream_server::Config::new(dir);
     config.cache_limit = cache_limit;
@@ -70,6 +72,9 @@ pub fn torrent_status() -> Option<TorrentInfo> {
     let server = server.as_ref()?;
     let (hash, file) = torrent_of_url(server.url(), &url)?;
     let status = server.status(&hash, file).unwrap_or_default();
+    if status.file_length > 0 {
+        crate::downloads::record(&hash, file, status.file_progress);
+    }
     Some(info(&status))
 }
 
@@ -79,6 +84,18 @@ fn info(status: &rustream_server::TorrentStatus) -> TorrentInfo {
         peers: status.peers,
         download_speed: status.download_speed.max(0.0) as u64,
         percent: (status.file_progress.clamp(0.0, 1.0) * 100.0).floor() as u8,
+    }
+}
+
+/// Lo bajado de un torrent de una fuente (0 a 1), si se sabe: lo anotado mientras se reproducía.
+pub(crate) fn downloaded(stream: &Stream) -> Option<f32> {
+    match &stream.source {
+        CoreSource::Torrent {
+            info_hash,
+            file_idx,
+            ..
+        } => crate::downloads::get(&hex(info_hash), file_idx.map(usize::from)),
+        _ => None,
     }
 }
 

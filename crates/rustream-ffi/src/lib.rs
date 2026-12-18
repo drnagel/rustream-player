@@ -26,6 +26,7 @@ use rustream_env::stremio_core::types::addon::{
 };
 use rustream_env::DesktopEnv;
 
+mod downloads;
 mod player;
 mod state;
 mod stream_info;
@@ -429,7 +430,7 @@ fn refresh() {
         home.continue_watching = state::continue_watching(&model.continue_watching_preview.items);
         let details = open.as_ref().map(|(kind, id)| {
             let (mut details, streams) =
-                state::details_state(&model.meta_details, kind, id, addons);
+                state::details_state(&model.meta_details, kind, id, addons, &model.ctx.streams);
             details.in_library = model
                 .ctx
                 .library
