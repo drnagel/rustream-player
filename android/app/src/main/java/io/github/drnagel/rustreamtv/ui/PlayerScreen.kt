@@ -61,6 +61,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
@@ -87,6 +88,15 @@ private const val NEXT_COUNTDOWN = 5
 
 /** The next episode is offered this long before the end (the credits). */
 private const val NEXT_BEFORE_END_MS = 40_000L
+
+// Colchón del reproductor: espera 10 s de video cargado antes de arrancar (y 5 s tras un corte)
+// para que el torrent adelante un poco y no se trabe al comienzo. El tope en bytes evita que el
+// buffer de ExoPlayer crezca sin límite en equipos de 1,5 GB de RAM.
+private const val MIN_BUFFER_MS = 30_000
+private const val MAX_BUFFER_MS = 40_000
+private const val START_BUFFER_MS = 10_000
+private const val REBUFFER_MS = 5_000
+private const val MAX_BUFFER_BYTES = 48 * 1024 * 1024
 
 /** Subtitles kept per language, so the menu stays short and few files are downloaded. */
 private const val SUBTITLES_PER_LANGUAGE = 3
@@ -571,7 +581,8 @@ private fun LoadingInfo(error: String?, torrent: TorrentInfo?, modifier: Modifie
 
 /**
  * Media3 with longer HTTP timeouts: the torrent server answers once it has the metadata and
- * the first pieces, which can take much longer than the default 8 s.
+ * the first pieces, which can take much longer than the default 8 s. With a bigger start
+ * buffer and a cap on the buffer size.
  */
 @OptIn(UnstableApi::class)
 private fun buildPlayer(context: Context): ExoPlayer {
@@ -579,8 +590,14 @@ private fun buildPlayer(context: Context): ExoPlayer {
         .setConnectTimeoutMs(30_000)
         .setReadTimeoutMs(120_000)
         .setAllowCrossProtocolRedirects(true)
+    val loadControl = DefaultLoadControl.Builder()
+        .setBufferDurationsMs(MIN_BUFFER_MS, MAX_BUFFER_MS, START_BUFFER_MS, REBUFFER_MS)
+        .setTargetBufferBytes(MAX_BUFFER_BYTES)
+        .setPrioritizeTimeOverSizeThresholds(false)
+        .build()
     return ExoPlayer.Builder(context)
         .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http)))
+        .setLoadControl(loadControl)
         .build()
 }
 
