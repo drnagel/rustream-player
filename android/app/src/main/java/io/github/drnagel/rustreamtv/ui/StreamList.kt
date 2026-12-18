@@ -16,7 +16,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -76,9 +80,30 @@ private sealed interface Entry {
     data class Source(val stream: StreamItem) : Entry
 }
 
-private fun entriesOf(streams: List<StreamItem>): List<Entry> {
+/** Filtro por calidad (como en el escritorio): todas, solo 1080p u otras. */
+private val QUALITY_FILTERS = listOf(R.string.filter_any, R.string.filter_1080p, R.string.filter_other)
+
+/** Orden de las fuentes dentro de cada complemento: el que dieron, más semillas, más chica, más grande. */
+private val SORTS = listOf(R.string.sort_recommended, R.string.sort_seeders, R.string.sort_smallest, R.string.sort_largest)
+
+private fun entriesOf(streams: List<StreamItem>, quality: Int, sort: Int): List<Entry> {
     val out = mutableListOf<Entry>()
-    streams.groupBy { it.addon }.forEach { (addon, list) ->
+    streams.groupBy { it.addon }.forEach { (addon, all) ->
+        val list = all.filter {
+            when (quality) {
+                1 -> it.quality == "1080p"
+                2 -> it.quality != "1080p"
+                else -> true
+            }
+        }.let { kept ->
+            when (sort) {
+                1 -> kept.sortedByDescending { it.seeders ?: 0u }
+                2 -> kept.sortedBy { it.size ?: ULong.MAX_VALUE }
+                3 -> kept.sortedByDescending { it.size ?: 0uL }
+                else -> kept
+            }
+        }
+        if (list.isEmpty()) return@forEach
         out += Entry.Header(addon, list.size, "h:$addon")
         list.forEach { out += Entry.Source(it) }
     }
@@ -91,7 +116,9 @@ internal fun StreamList(state: DetailsState, onPlay: (PlaybackStart) -> Unit, mo
     val target = remember { FocusRequester() }
     val streams = state.streams
     val titleKey = "${state.kind}/${state.id}/${state.videoId.orEmpty()}"
-    val entries = remember(streams) { entriesOf(streams) }
+    var quality by rememberSaveable { mutableIntStateOf(0) }
+    var sort by rememberSaveable { mutableIntStateOf(0) }
+    val entries = remember(streams, quality, sort) { entriesOf(streams, quality, sort) }
 
     // La fuente reproducida por última vez (al volver del reproductor), si no la primera que
     // se pueda reproducir, si no la primera: así el control tiene dónde empezar.
@@ -118,6 +145,15 @@ internal fun StreamList(state: DetailsState, onPlay: (PlaybackStart) -> Unit, mo
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
         )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            QUALITY_FILTERS.forEachIndexed { i, label ->
+                FilterChip(stringResource(label), selected = quality == i) { quality = i }
+            }
+            Box(Modifier.width(12.dp))
+            SORTS.forEachIndexed { i, label ->
+                FilterChip(stringResource(label), selected = sort == i) { sort = i }
+            }
+        }
         ColumnsHeader()
         LazyColumn(
             contentPadding = PaddingValues(bottom = 32.dp),
@@ -159,6 +195,18 @@ internal fun StreamList(state: DetailsState, onPlay: (PlaybackStart) -> Unit, mo
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    FocusPanel(onClick = onClick, corner = 16.dp, selected = selected) {
+        Text(
+            label,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+        )
     }
 }
 

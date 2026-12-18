@@ -80,6 +80,13 @@
     <string name="cache_size">Torrent cache size</string>
     <string name="cache_size_note">Up to %1$s right now (never more than 80%% of the free space). A new size applies the next time the app starts.</string>
     <string name="too_big_for_cache">⚠ Too big for the cache (%1$s)</string>
+    <string name="filter_any">Any</string>
+    <string name="filter_1080p">1080p</string>
+    <string name="filter_other">Other</string>
+    <string name="sort_recommended">Recommended</string>
+    <string name="sort_seeders">Most seeders</string>
+    <string name="sort_smallest">Smallest</string>
+    <string name="sort_largest">Largest</string>
     <string name="col_quality">QUALITY</string>
     <string name="col_file">FILE</string>
     <string name="col_size">SIZE</string>

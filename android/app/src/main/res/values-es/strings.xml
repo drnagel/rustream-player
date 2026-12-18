@@ -79,6 +79,13 @@
     <string name="cache_size">Tamaño de la caché de torrents</string>
     <string name="cache_size_note">Ahora hasta %1$s (nunca más del 80 %% del espacio libre). Un tamaño nuevo se aplica la próxima vez que arranque la app.</string>
     <string name="too_big_for_cache">⚠ No entra en la caché (%1$s)</string>
+    <string name="filter_any">Todas</string>
+    <string name="filter_1080p">1080p</string>
+    <string name="filter_other">Otras</string>
+    <string name="sort_recommended">Recomendadas</string>
+    <string name="sort_seeders">Más seeders</string>
+    <string name="sort_smallest">Más chica</string>
+    <string name="sort_largest">Más grande</string>
     <string name="col_quality">CALIDAD</string>
     <string name="col_file">ARCHIVO</string>
     <string name="col_size">TAMAÑO</string>
