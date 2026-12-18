@@ -57,6 +57,12 @@ object CoreRepository : CoreListener {
 
     /** Tamaños de caché de torrents que se pueden elegir en Ajustes, en MB. */
     val CACHE_SIZES_MB = listOf(4096, 4608, 5120)
+
+    /** Espacio que la caché nunca toma: lo necesita el sistema (actualizaciones, bases de datos, logs). */
+    private const val RESERVED_FOR_SYSTEM = 1024L * 1024 * 1024
+
+    /** Lo mínimo que se le deja a la caché aunque el espacio libre sea muy poco. */
+    private const val MIN_CACHE_BYTES = 256L * 1024 * 1024
     private const val PREFS = "rustreamtv"
     private const val PREF_CACHE_MB = "torrent_cache_mb"
 
@@ -115,15 +121,19 @@ object CoreRepository : CoreListener {
 
     /**
      * The torrent cache goes to the app's external files folder (not cacheDir, which the
-     * system can clear in the middle of a download), limited to the size chosen in Settings and never more than 80%
-     * of the free space (PLAN.md, Torrent cache). The server empties it when it starts.
+     * system can clear in the middle of a download), limited to the size chosen in Settings, never more than 80%
+     * of the free space and always leaving [RESERVED_FOR_SYSTEM] free (PLAN.md, Torrent cache). The server empties
+     * it when it starts.
      */
     private fun startTorrents(context: Context) {
         val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "torrents").apply { mkdirs() }
         val used = dir.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
         val free = dir.usableSpace + used
         cacheSizeState.value = prefs(context).getInt(PREF_CACHE_MB, CACHE_SIZES_MB.first())
-        val limit = minOf(cacheSizeState.value * 1024L * 1024, free * 8 / 10)
+        // Con poco espacio (una caja de 4 GiB) el 80 % no alcanza: el sistema se quedaba sin lugar y
+        // la descarga fallaba con ENOSPC. Se deja siempre una reserva libre.
+        val limit = minOf(cacheSizeState.value * 1024L * 1024, free * 8 / 10, free - RESERVED_FOR_SYSTEM)
+            .coerceAtLeast(MIN_CACHE_BYTES)
         cacheLimitState.value = limit
         try {
             startTorrentServer(dir.absolutePath, limit.toULong())
