@@ -51,6 +51,8 @@ pub fn start_torrent_server(cache_dir: String, cache_limit: u64) -> Result<(), C
         freed / 1_000_000
     );
     *server = Some(started);
+    drop(server);
+    lower_server_priority();
     CACHE_LIMIT.store(cache_limit, Ordering::Relaxed);
     Ok(())
 }
@@ -64,9 +66,57 @@ pub fn clear_torrent_cache() {
     }
 }
 
+/// Les baja la prioridad a los hilos del servidor de torrents. Heredan la del proceso en primer
+/// plano (la misma que el dibujo de la interfaz y la decodificación), y en un equipo de 4 núcleos
+/// flojos la descarga a toda velocidad (red, comprobar piezas, escribir) le quita el tiempo a la
+/// interfaz y al audio: el video se traba y los menús del reproductor se mueven con retraso.
+/// Los hilos que el servidor crea después heredan de estos, pero se revisa cada tanto.
+#[cfg(target_os = "android")]
+fn lower_server_priority() {
+    use std::sync::atomic::AtomicU64;
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    if now.saturating_sub(LAST.load(Ordering::Relaxed)) < 3 {
+        return;
+    }
+    LAST.store(now, Ordering::Relaxed);
+    let Ok(tasks) = std::fs::read_dir("/proc/self/task") else {
+        return;
+    };
+    for task in tasks.flatten() {
+        let Some(tid) = task
+            .file_name()
+            .to_str()
+            .and_then(|t| t.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        let name = std::fs::read_to_string(task.path().join("comm")).unwrap_or_default();
+        if !name.starts_with("rustream-server") {
+            continue;
+        }
+        // SAFETY: setpriority solo cambia la prioridad de un hilo de este proceso.
+        unsafe {
+            if libc::getpriority(libc::PRIO_PROCESS, tid) < SERVER_NICE {
+                libc::setpriority(libc::PRIO_PROCESS, tid, SERVER_NICE);
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn lower_server_priority() {}
+
+/// Prioridad (nice) de los hilos del servidor: más alta es más baja prioridad.
+#[cfg(target_os = "android")]
+const SERVER_NICE: i32 = 10;
+
 /// Estado del torrent que se está reproduciendo (`None` si no es un torrent).
 #[uniffi::export]
 pub fn torrent_status() -> Option<TorrentInfo> {
+    lower_server_priority();
     let url = lock(&core().ok()?.view).playing.as_ref()?.url.clone();
     let server = lock(&SERVER);
     let server = server.as_ref()?;

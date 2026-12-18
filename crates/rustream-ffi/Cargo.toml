@@ -32,3 +32,4 @@ rustream-server.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.15"
+libc = "0.2"

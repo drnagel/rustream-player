@@ -5982,6 +5982,7 @@ version = "0.5.3"
 dependencies = [
  "android_logger",
  "futures",
+ "libc",
  "log",
  "rustream-env",
  "rustream-server",
