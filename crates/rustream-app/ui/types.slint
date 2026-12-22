@@ -24,6 +24,16 @@ export struct Title {
     watched: bool,
 }
 
+/// Una sugerencia de la búsqueda: un título (con `id`) o una búsqueda anterior.
+export struct Suggestion {
+    id: string,
+    kind: string,
+    text: string,
+    // "Película · 1968"
+    detail: string,
+    year: string,
+}
+
 /// Una fila de catálogo ("Películas populares", resultados de búsqueda, etc.).
 export struct CatalogRow {
     title: string,

@@ -34,6 +34,12 @@ thread_local! {
 
 /// Empieza a registrar la navegación de la ventana.
 pub fn install(app: &AppWindow) {
+    let weak = app.as_weak();
+    app.on_detail_back(move || {
+        if let Some(app) = weak.upgrade() {
+            detail_back(&app);
+        }
+    });
     HISTORY.with(|h| {
         h.borrow_mut().current = Some(entry(app, app.get_page()));
     });
@@ -57,6 +63,41 @@ pub fn install(app: &AppWindow) {
             h.current = Some(entry(&app, page));
         });
     });
+}
+
+/// Se va a abrir otro título sin salir del detalle (títulos parecidos, sugerencias): el actual
+/// queda para volver.
+pub fn open_from_detail(app: &AppWindow, next: &Title) {
+    if app.get_page() != DETAIL_PAGE || app.get_selected().id == next.id {
+        return;
+    }
+    HISTORY.with(|h| {
+        let mut h = h.borrow_mut();
+        if let Some(current) = h.current.take() {
+            h.back.push(filled(app, current));
+        }
+        h.forward.clear();
+        h.current = Some(Entry {
+            page: DETAIL_PAGE,
+            title: Some(next.clone()),
+        });
+    });
+}
+
+/// El botón "atrás" del detalle: al título anterior, si se llegó desde otro, o a la pantalla
+/// desde la que se abrió.
+pub fn detail_back(app: &AppWindow) {
+    let from_title = HISTORY.with(|h| {
+        h.borrow()
+            .back
+            .last()
+            .is_some_and(|e| e.page == DETAIL_PAGE)
+    });
+    if from_title {
+        back(app);
+    } else {
+        app.set_page(app.get_return_page());
+    }
 }
 
 /// Vuelve a la pantalla anterior (o cierra el reproductor).

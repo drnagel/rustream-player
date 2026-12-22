@@ -72,6 +72,46 @@ component DropdownRow inherits HorizontalLayout {
     }
 }
 
+/// Una opción con un interruptor a la derecha.
+component SwitchRow inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> description;
+    in property <bool> checked;
+    callback toggled(bool);
+    spacing: 16px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 4px;
+        alignment: center;
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: 14px;
+            font-weight: 600;
+        }
+        Text {
+            text: root.description;
+            color: Theme.muted;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+    }
+    Switch {
+        horizontal-stretch: 0;
+        y: (parent.height - self.height) / 2;
+        checked: root.checked;
+        toggled(on) => { root.toggled(on); }
+    }
+}
+
+/// Resultado de cambiar una opción, al lado de ella.
+component StatusText inherits Text {
+    in property <bool> error;
+    color: root.error ? #ff6b6b : #51cf66;
+    font-size: 12px;
+    wrap: word-wrap;
+}
+
 /// Línea fina entre opciones de una tarjeta.
 component Divider inherits Rectangle {
     height: 1px;
@@ -84,6 +124,8 @@ export component SettingsPage inherits ScrollPage {
     in property <bool> links-supported;
     in property <string> status;
     in property <bool> status-error;
+    // Al lado de qué opción va el mensaje.
+    in property <string> status-at;
     in property <int> cache-size;
     in property <int> idle-time;
     // Caché de torrents: carpeta, espacio usado y vaciado al cerrar.
@@ -117,12 +159,31 @@ export component SettingsPage inherits ScrollPage {
     in property <[string]> watched-percent-options;
     in property <int> watched-percent-index;
     callback select-watched-percent(int);
+    // Interruptores: "auto-next", "fill-screen" y "episode-notices".
+    in property <bool> auto-next;
+    in property <bool> fill-screen;
+    in property <bool> episode-notices;
+    callback set-option(string, bool);
+    // Copia de seguridad: lo que trae el archivo elegido, antes de confirmar.
+    in property <bool> backup-chosen;
+    in property <string> backup-date;
+    in property <int> backup-titles;
+    in property <int> backup-addons;
+    callback export-backup();
+    callback choose-backup();
+    callback restore-backup();
+    callback cancel-backup();
     callback set-stremio-links(bool);
     callback select-cache-size(int);
     callback select-idle-time(int);
     callback choose-cache-dir();
     callback reset-cache-dir();
     callback clear-cache();
+    // Lo que ocupan los torrents de la carpeta anterior ("" = nada que preguntar) y qué hacer con
+    // ellos: 0 = dejarlos, 1 = moverlos, 2 = borrarlos.
+    in property <string> old-cache-usage;
+    in property <int> old-cache-choice;
+    callback choose-old-cache(int);
     callback set-clear-on-exit(bool);
     callback refresh-cache-usage();
     callback open-about();
@@ -167,6 +228,7 @@ export component SettingsPage inherits ScrollPage {
                             clicked => { root.select-language(i); }
                         }
                     }
+                    if root.status-at == "language" && root.status != "": StatusText { text: root.status; error: root.status-error; }
                 }
                 Divider { }
                 VerticalLayout {
@@ -192,7 +254,16 @@ export component SettingsPage inherits ScrollPage {
                             clicked => { root.select-zoom(i); }
                         }
                     }
+                    if root.status-at == "zoom" && root.status != "": StatusText { text: root.status; error: root.status-error; }
                 }
+                Divider { }
+                SwitchRow {
+                    title: @tr("New episode notices");
+                    description: @tr("When a series in your library has a new episode, it's shown on Home and next to Calendar.");
+                    checked: root.episode-notices;
+                    toggled(on) => { root.set-option("episode-notices", on); }
+                }
+                if root.status-at == "notices" && root.status != "": StatusText { text: root.status; error: root.status-error; }
             }
         }
 
@@ -201,6 +272,20 @@ export component SettingsPage inherits ScrollPage {
             VerticalLayout {
                 padding: 18px;
                 spacing: 14px;
+                SwitchRow {
+                    title: @tr("Play the next episode automatically");
+                    description: @tr("When an episode ends, the next one starts after 10 seconds. You can cancel it.");
+                    checked: root.auto-next;
+                    toggled(on) => { root.set-option("auto-next", on); }
+                }
+                Divider { }
+                SwitchRow {
+                    title: @tr("Fill the screen");
+                    description: @tr("Enlarges the picture to remove the black bars. The edges are cropped.");
+                    checked: root.fill-screen;
+                    toggled(on) => { root.set-option("fill-screen", on); }
+                }
+                Divider { }
                 DropdownRow {
                     title: @tr("Subtitle language");
                     description: @tr("Subtitles in this language are turned on when a video starts. Choosing another one in the player also changes it.");
@@ -245,6 +330,7 @@ export component SettingsPage inherits ScrollPage {
                     selected: root.watched-percent-index;
                     select(i) => { root.select-watched-percent(i); }
                 }
+                if root.status-at == "player" && root.status != "": StatusText { text: root.status; error: root.status-error; }
             }
         }
 
@@ -274,6 +360,7 @@ export component SettingsPage inherits ScrollPage {
                         font-size: 12px;
                         wrap: word-wrap;
                     }
+                    if root.status-at == "links" && root.status != "": StatusText { text: root.status; error: root.status-error; }
                 }
                 Switch {
                     horizontal-stretch: 0;
@@ -312,6 +399,7 @@ export component SettingsPage inherits ScrollPage {
                             clicked => { root.select-cache-size(i); }
                         }
                     }
+                    if root.status-at == "cache-size" && root.status != "": StatusText { text: root.status; error: root.status-error; }
                 }
                 VerticalLayout {
                     spacing: 8px;
@@ -365,6 +453,26 @@ export component SettingsPage inherits ScrollPage {
                             clicked => { root.reset-cache-dir(); }
                         }
                     }
+                    if root.status-at == "cache-dir" && root.status != "": StatusText { text: root.status; error: root.status-error; }
+                    if root.old-cache-usage != "": VerticalLayout {
+                        padding-top: 4px;
+                        spacing: 8px;
+                        Text {
+                            text: @tr("The previous folder has {} of torrents. What should happen to them?", root.old-cache-usage);
+                            color: Theme.text-2;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            for label[i] in [@tr("Leave them there"), @tr("Move them"), @tr("Delete them")]: Chip {
+                                label: label;
+                                active: i == root.old-cache-choice;
+                                clicked => { root.choose-old-cache(i); }
+                            }
+                        }
+                    }
                 }
                 HorizontalLayout {
                     spacing: 16px;
@@ -383,6 +491,7 @@ export component SettingsPage inherits ScrollPage {
                             color: Theme.muted;
                             font-size: 12px;
                         }
+                        if root.status-at == "cache-usage" && root.status != "": StatusText { text: root.status; error: root.status-error; }
                     }
                     PillButton {
                         label: root.cache-clearing ? @tr("Freeing…") : @tr("Free up space");
@@ -413,6 +522,7 @@ export component SettingsPage inherits ScrollPage {
                             font-size: 12px;
                             wrap: word-wrap;
                         }
+                        if root.status-at == "clear-on-exit" && root.status != "": StatusText { text: root.status; error: root.status-error; }
                     }
                     Switch {
                         horizontal-stretch: 0;
@@ -443,15 +553,73 @@ export component SettingsPage inherits ScrollPage {
                             clicked => { root.select-idle-time(i); }
                         }
                     }
+                    if root.status-at == "idle-time" && root.status != "": StatusText { text: root.status; error: root.status-error; }
                 }
             }
         }
 
-        if root.status != "": Text {
-            text: root.status;
-            color: root.status-error ? #ff6b6b : #51cf66;
-            font-size: 13px;
-            wrap: word-wrap;
+        SectionTitle { text: @tr("Backup"); }
+        Card {
+            VerticalLayout {
+                padding: 18px;
+                spacing: 14px;
+                HorizontalLayout {
+                    spacing: 16px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+                        alignment: center;
+                        Text {
+                            text: @tr("Library, progress, addons and settings");
+                            color: Theme.text;
+                            font-size: 14px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: @tr("They're only stored on this computer. Save them to a file to keep a copy or move them to another one. The file includes your addon links, which may contain personal keys: don't share it.");
+                            color: Theme.muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                    }
+                    PillButton {
+                        y: (parent.height - self.height) / 2;
+                        label: @tr("Export…");
+                        primary: false;
+                        clicked => { root.export-backup(); }
+                    }
+                    PillButton {
+                        y: (parent.height - self.height) / 2;
+                        label: @tr("Import…");
+                        primary: false;
+                        clicked => { root.choose-backup(); }
+                    }
+                }
+                if root.backup-chosen: VerticalLayout {
+                    spacing: 12px;
+                    Text {
+                        text: @tr("Backup from {}: {} titles in the library and {} addons.", root.backup-date, root.backup-titles, root.backup-addons)
+                            + " " + @tr("Restoring it replaces what you have now, and Rustream will close and open again. What you have now is kept in the \"before-restore\" folder.");
+                        color: Theme.text-2;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+                        PillButton {
+                            label: @tr("Replace and restart");
+                            clicked => { root.restore-backup(); }
+                        }
+                        PillButton {
+                            label: @tr("Cancel");
+                            primary: false;
+                            clicked => { root.cancel-backup(); }
+                        }
+                    }
+                }
+                if root.status-at == "backup" && root.status != "": StatusText { text: root.status; error: root.status-error; }
+            }
         }
 
         SectionTitle { text: @tr("About"); }

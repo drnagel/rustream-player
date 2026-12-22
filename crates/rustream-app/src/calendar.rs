@@ -9,10 +9,11 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use chrono::{Datelike, Days, Local, Months, NaiveDate};
+use chrono::{DateTime, Datelike, Days, Local, Months, NaiveDate, Utc};
 use rustream_env::model::DesktopModel;
 use rustream_env::stremio_core::types::addon::ResourcePath;
-use rustream_env::stremio_core::types::resource::MetaItem;
+use rustream_env::stremio_core::types::library::LibraryItem;
+use rustream_env::stremio_core::types::resource::{MetaItem, Video};
 use rustream_env::DesktopEnv;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
@@ -27,6 +28,15 @@ pub const PAGE: i32 = 9;
 const STALE: Duration = Duration::from_secs(60 * 60);
 /// Episodios que se muestran en "Próximos episodios".
 const UPCOMING: usize = 30;
+/// Aviso de episodios nuevos: cuánto se espera después de abrir y cada cuánto se vuelve a mirar.
+const NOTICE_DELAY: Duration = Duration::from_secs(8);
+const NOTICE_INTERVAL: Duration = Duration::from_secs(30 * 60);
+/// Se avisa de lo que salió en estos últimos días.
+const NOTICE_DAYS: i64 = 7;
+/// Avisos que se muestran en Inicio (los demás se cuentan).
+const NOTICE_CARDS: usize = 3;
+/// Episodios de los que ya se avisó (en la carpeta de datos).
+const NOTICED_FILE: &str = "rustream-episodes.json";
 
 #[derive(Clone)]
 struct Ep {
@@ -41,11 +51,23 @@ struct Ep {
 }
 
 #[derive(Default)]
+struct Notices {
+    enabled: bool,
+    /// Episodios descartados y cuándo salieron. `None`: todavía no se leyó el archivo.
+    seen: Option<HashMap<String, DateTime<Utc>>>,
+    key: String,
+    first: slint::Timer,
+    again: slint::Timer,
+}
+
+#[derive(Default)]
 struct Calendar {
     /// Primer día del mes que se muestra.
     month: Option<NaiveDate>,
     /// Episodios de cada serie (por id) y cuándo se pidieron.
     series: HashMap<String, (Instant, Vec<Ep>)>,
+    /// Los videos de cada serie, sin textos ni imágenes: para saber cuáles faltan ver.
+    videos: HashMap<String, Vec<Video>>,
     /// Series que se están pidiendo.
     loading: HashSet<String>,
     key: String,
@@ -53,6 +75,7 @@ struct Calendar {
 
 thread_local! {
     static CALENDAR: RefCell<Calendar> = RefCell::new(Calendar::default());
+    static NOTICES: RefCell<Notices> = RefCell::new(Notices::default());
 }
 
 fn today() -> NaiveDate {
@@ -64,6 +87,29 @@ fn first_of_month(date: NaiveDate) -> NaiveDate {
 }
 
 pub fn connect(app: &AppWindow) {
+    let check = || {
+        if NOTICES.with(|n| n.borrow().enabled) {
+            fetch();
+            bridge::schedule_refresh();
+        }
+    };
+    NOTICES.with(|n| {
+        let n = n.borrow();
+        n.first
+            .start(slint::TimerMode::SingleShot, NOTICE_DELAY, check);
+        n.again
+            .start(slint::TimerMode::Repeated, NOTICE_INTERVAL, check);
+    });
+    app.on_dismiss_notices(|| {
+        let shown = bridge::with(|b| {
+            let runtime = b.runtime().clone();
+            let model = runtime.model().ok()?;
+            Some(new_episodes(&model))
+        })
+        .flatten()
+        .unwrap_or_default();
+        mark_noticed(shown.into_iter().map(|(ep, at)| (ep.video_id, at)));
+    });
     app.on_open_calendar(|| {
         CALENDAR.with(|c| {
             let mut c = c.borrow_mut();
@@ -98,7 +144,9 @@ pub fn connect(app: &AppWindow) {
     let weak = app.as_weak();
     app.on_open_calendar_episode(move |episode| {
         let Some(app) = weak.upgrade() else { return };
-        app.set_return_page(PAGE);
+        // Desde el calendario o desde el aviso de Inicio.
+        app.set_return_page(app.get_page());
+        mark_noticed([(episode.video_id.to_string(), Utc::now())]);
         app.set_page(1);
         app.invoke_open_title(Title {
             id: episode.series_id.clone(),
@@ -114,7 +162,7 @@ pub fn connect(app: &AppWindow) {
 }
 
 /// Pide las fichas de las series de la biblioteca que faltan (o que ya son viejas).
-fn fetch() {
+pub(crate) fn fetch() {
     let Some(runtime) = bridge::with(|b| b.runtime().clone()) else {
         return;
     };
@@ -164,7 +212,20 @@ fn fetch() {
             .extend(["meta", "series", &format!("{id}.json")]);
         drop(segments);
         DesktopEnv::spawn(async move {
-            let episodes = load(url.as_str()).await.map(|meta| {
+            let meta = load(url.as_str()).await;
+            let videos: Option<Vec<Video>> = meta.as_ref().map(|meta| {
+                meta.videos
+                    .iter()
+                    .map(|video| Video {
+                        overview: None,
+                        thumbnail: None,
+                        streams: vec![],
+                        trailer_streams: vec![],
+                        ..video.clone()
+                    })
+                    .collect()
+            });
+            let episodes = meta.map(|meta| {
                 meta.videos
                     .iter()
                     .filter_map(|video| {
@@ -192,6 +253,9 @@ fn fetch() {
                 CALENDAR.with(|c| {
                     let mut c = c.borrow_mut();
                     c.loading.remove(&id);
+                    if let Some(videos) = videos {
+                        c.videos.insert(id.clone(), videos);
+                    }
                     c.series
                         .insert(id, (Instant::now(), episodes.unwrap_or_default()));
                     c.key.clear();
@@ -199,6 +263,153 @@ fn fetch() {
                 bridge::schedule_refresh();
             });
         });
+    }
+}
+
+pub(crate) fn set_notices(enabled: bool) {
+    NOTICES.with(|n| {
+        let mut n = n.borrow_mut();
+        // Al prenderlo de nuevo, se mira enseguida.
+        if enabled && !n.enabled && !n.first.running() {
+            slint::Timer::single_shot(Duration::ZERO, fetch);
+        }
+        n.enabled = enabled;
+        n.key.clear();
+    });
+}
+
+/// Si ya se vieron todos los episodios estrenados de una serie (los especiales no cuentan).
+/// `None` si no es una serie o todavía no se bajó su ficha.
+pub(crate) fn all_watched(item: &LibraryItem) -> Option<bool> {
+    if item.r#type != "series" {
+        return None;
+    }
+    CALENDAR.with(|c| {
+        let c = c.borrow();
+        let videos = c.videos.get(&item.id)?;
+        let now = Utc::now();
+        let mut released = videos
+            .iter()
+            .filter(|v| {
+                v.series_info.as_ref().is_some_and(|s| s.season > 0)
+                    && v.released.is_some_and(|d| d <= now)
+            })
+            .peekable();
+        released.peek()?;
+        let watched = item.state.watched_bitfield(videos);
+        Some(released.all(|v| watched.get_video(&v.id)))
+    })
+}
+
+/// Si hay que avisar de un episodio que salió en `released`: es de estos días y salió después de
+/// agregar la serie (al agregar una con muchos episodios no se avisa de los viejos).
+fn is_news(released: DateTime<Utc>, added: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
+    released <= now
+        && now - released <= chrono::Duration::days(NOTICE_DAYS)
+        && added.is_none_or(|added| released >= added)
+}
+
+/// Episodios de la biblioteca que salieron hace poco y no se vieron, el más nuevo primero.
+fn new_episodes(model: &DesktopModel) -> Vec<(Ep, DateTime<Utc>)> {
+    let now = Utc::now();
+    let mut found = vec![];
+    CALENDAR.with(|c| {
+        let c = c.borrow();
+        for item in model.ctx.library.items.values() {
+            if item.removed || item.temp || item.r#type != "series" || item.state.no_notif {
+                continue;
+            }
+            let (Some(videos), Some((_, eps))) = (c.videos.get(&item.id), c.series.get(&item.id))
+            else {
+                continue;
+            };
+            let mut news = videos
+                .iter()
+                .filter(|v| v.series_info.as_ref().is_some_and(|s| s.season > 0))
+                .filter_map(|v| Some((v, v.released?)))
+                .filter(|(_, released)| is_news(*released, item.ctime, now))
+                .peekable();
+            if news.peek().is_none() {
+                continue;
+            }
+            let watched = item.state.watched_bitfield(videos);
+            for (video, released) in news {
+                if watched.get_video(&video.id) {
+                    continue;
+                }
+                if let Some(ep) = eps.iter().find(|e| e.video_id == video.id) {
+                    found.push((ep.clone(), released));
+                }
+            }
+        }
+    });
+    NOTICES.with(|n| {
+        let mut n = n.borrow_mut();
+        let seen = n.seen.get_or_insert_with(read_noticed);
+        found.retain(|(ep, _)| !seen.contains_key(&ep.video_id));
+    });
+    found.sort_by(|(a, at_a), (b, at_b)| {
+        (at_b, &a.series_name, a.episode).cmp(&(at_a, &b.series_name, b.episode))
+    });
+    found
+}
+
+fn read_noticed() -> HashMap<String, DateTime<Utc>> {
+    std::fs::read(DesktopEnv::storage_dir().join(NOTICED_FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Ya se avisó de estos episodios: no se vuelven a mostrar.
+fn mark_noticed(episodes: impl IntoIterator<Item = (String, DateTime<Utc>)>) {
+    NOTICES.with(|n| {
+        let mut n = n.borrow_mut();
+        let seen = n.seen.get_or_insert_with(read_noticed);
+        seen.extend(episodes);
+        // Los viejos ya no pueden volver a aparecer.
+        let limit = Utc::now() - chrono::Duration::days(NOTICE_DAYS * 2);
+        seen.retain(|_, released| *released > limit);
+        let path = DesktopEnv::storage_dir().join(NOTICED_FILE);
+        if let Err(error) = serde_json::to_vec(seen)
+            .map_err(std::io::Error::from)
+            .and_then(|bytes| std::fs::write(path, bytes))
+        {
+            eprintln!("[calendar] no se pudo guardar {NOTICED_FILE}: {error}");
+        }
+    });
+    bridge::schedule_refresh();
+}
+
+/// El aviso de Inicio y el número al lado de "Calendario".
+pub(crate) fn refresh_notices(b: &mut Bridge, app: &AppWindow, model: &DesktopModel) {
+    let news = if NOTICES.with(|n| n.borrow().enabled) {
+        new_episodes(model)
+    } else {
+        vec![]
+    };
+    let cards: Vec<CalendarEpisode> = news
+        .iter()
+        .take(NOTICE_CARDS)
+        .map(|(ep, _)| episode_item(b, ep, true))
+        .collect();
+    let key = news
+        .iter()
+        .map(|(ep, _)| ep.video_id.as_str())
+        .chain(cards.iter().map(|c| if c.has_poster { "+" } else { "-" }))
+        .collect::<Vec<_>>()
+        .join("|");
+    let changed = NOTICES.with(|n| {
+        let mut n = n.borrow_mut();
+        // Nunca vacía, para que la primera vez (o al cambiar de idioma) siempre se actualice.
+        let key = format!("·{key}");
+        let changed = n.key != key;
+        n.key = key;
+        changed
+    });
+    if changed {
+        app.set_new_episodes_count(news.len() as i32);
+        app.set_new_episodes(ModelRc::new(VecModel::from(cards)));
     }
 }
 
@@ -370,4 +581,22 @@ pub(crate) fn refresh(b: &mut Bridge, app: &AppWindow, model: &DesktopModel) {
 /// Cambió el idioma: se vuelve a armar con los nombres nuevos.
 pub(crate) fn language_changed() {
     CALENDAR.with(|c| c.borrow_mut().key.clear());
+    NOTICES.with(|n| n.borrow_mut().key.clear());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_news() {
+        let day = |d: i64| DateTime::<Utc>::from_timestamp(1_766_000_000 + d * 86_400, 0).unwrap();
+        let now = day(0);
+        assert!(is_news(day(-1), None, now));
+        assert!(is_news(day(-1), Some(day(-30)), now));
+        // Todavía no salió, salió hace mucho o ya había salido al agregar la serie.
+        assert!(!is_news(day(1), None, now));
+        assert!(!is_news(day(-NOTICE_DAYS - 1), None, now));
+        assert!(!is_news(day(-3), Some(day(-2)), now));
+    }
 }

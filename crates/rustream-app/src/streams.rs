@@ -219,8 +219,18 @@ fn languages(text: &str) -> Vec<&'static str> {
         }
     }
     let lower = text.to_lowercase();
-    if lower.contains("latino") {
+    let multiple = ["dual", "multi"].iter().any(|w| lower.contains(w));
+    let word = |w: &str| {
+        lower
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|part| part == w)
+    };
+    // "LAT" solo también puede ser letón: se toma con "Dual-Lat".
+    if lower.contains("latino") || word("latam") || (multiple && word("lat")) {
         push("Spanish (Latin America)");
+    }
+    if word("castellano") {
+        push("Spanish");
     }
     if lower.contains("multi audio") || lower.contains("multi-audio") {
         push("Multi audio");
@@ -355,6 +365,14 @@ mod tests {
         let d = parse("Addon", "", None, Some(734 * 1024 * 1024));
         assert_eq!(d.size.as_deref(), Some("734 MB"));
         assert_eq!(d.title, "");
+    }
+
+    #[test]
+    fn reads_spanish_variants() {
+        let of = |text: &str| parse("Addon", text, None, None).languages;
+        assert_eq!(of("Show 1080p-Dual-Lat"), ["Spanish (Latin America)"]);
+        assert_eq!(of("Show [Castellano]"), ["Spanish"]);
+        assert!(of("Show LAT Latin Kings platinum").is_empty());
     }
 
     #[test]

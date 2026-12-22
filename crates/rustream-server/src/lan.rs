@@ -5,6 +5,7 @@
 //!
 //! - `GET /{clave}/{infoHash}/{fileIdx}`: lo mismo que la ruta del servidor principal.
 //! - `GET /{clave}/sub/{nombre}`: un subtítulo WebVTT que registró la app.
+//! - `GET /{clave}/file/{número}`: un archivo de esta computadora que registró la app.
 //!
 //! Sin la clave no se sirve nada. Las respuestas llevan CORS abierto, que el receptor del
 //! Chromecast exige para los subtítulos. Se cierra al dejar de transmitir.
@@ -12,6 +13,7 @@
 use std::{
     collections::HashMap,
     net::{Ipv4Addr, SocketAddr},
+    path::PathBuf,
     sync::{Arc, Mutex},
 };
 
@@ -28,12 +30,14 @@ use axum::{
 use crate::{http, State};
 
 type Subtitles = Arc<Mutex<HashMap<String, Vec<u8>>>>;
+type Files = Arc<Mutex<Vec<PathBuf>>>;
 
 /// El puerto abierto en la red local.
 pub(crate) struct Lan {
     pub(crate) ip: Ipv4Addr,
     pub(crate) base: String,
     pub(crate) subtitles: Subtitles,
+    pub(crate) files: Files,
     shutdown: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
@@ -50,6 +54,7 @@ struct LanState {
     state: Arc<State>,
     token: Arc<str>,
     subtitles: Subtitles,
+    files: Files,
 }
 
 /// Abre el puerto en `ip` (uno libre) dentro del runtime del servidor.
@@ -63,13 +68,16 @@ pub(crate) fn open(
     let port = listener.local_addr()?.port();
     let token = random_token();
     let subtitles: Subtitles = Arc::default();
+    let files: Files = Arc::default();
     let lan_state = LanState {
         state,
         token: token.as_str().into(),
         subtitles: subtitles.clone(),
+        files: files.clone(),
     };
     let app = Router::new()
         .route("/{token}/sub/{name}", get(subtitle))
+        .route("/{token}/file/{index}", get(local_file))
         .route("/{token}/{hash}/{file}", get(stream))
         .route("/{token}/{hash}/{file}/{*name}", get(stream_named))
         .fallback(fallback)
@@ -95,6 +103,7 @@ pub(crate) fn open(
         ip,
         base: format!("http://{ip}:{port}/{token}/"),
         subtitles,
+        files,
         shutdown: Some(tx),
     })
 }
@@ -156,6 +165,21 @@ async fn stream_named(
     headers: HeaderMap,
 ) -> Response {
     stream(lan, Path((token, hash, file)), query, headers).await
+}
+
+async fn local_file(
+    AxumState(lan): AxumState<LanState>,
+    Path((token, index)): Path<(String, usize)>,
+    headers: HeaderMap,
+) -> Response {
+    if *token != *lan.token {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let path = lan.files.lock().unwrap().get(index).cloned();
+    match path {
+        Some(path) => http::serve_local(&path, &headers).await,
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 async fn subtitle(

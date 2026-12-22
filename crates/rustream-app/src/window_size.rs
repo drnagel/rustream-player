@@ -33,6 +33,8 @@ thread_local! {
     static SAVE: slint::Timer = slint::Timer::default();
     /// El tamaño que puso la app al abrir: ese no se guarda (solo lo que cambie el usuario).
     static REQUESTED: Cell<Option<(f64, f64)>> = const { Cell::new(None) };
+    /// Con la ventana flotante no se guarda el tamaño.
+    static PAUSED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Se guarda un rato después del último cambio de tamaño. No se espera al cierre: en macOS,
@@ -99,10 +101,18 @@ fn initial_size(screen: (f64, f64), saved: Option<(f64, f64)>) -> (f64, f64) {
     (width.round(), height.round())
 }
 
+/// Deja de guardar el tamaño (o vuelve a hacerlo): la ventana flotante es solo del momento.
+pub fn pause(paused: bool) {
+    PAUSED.with(|p| p.set(paused));
+}
+
 /// Anota el tamaño actual (en cada cambio de tamaño). No cuenta la pantalla completa del
 /// reproductor.
 pub fn track(window: &Window) {
-    if window.fullscreen().is_some() || window.is_minimized() == Some(true) {
+    if PAUSED.with(Cell::get)
+        || window.fullscreen().is_some()
+        || window.is_minimized() == Some(true)
+    {
         return;
     }
     let maximized = window.is_maximized();

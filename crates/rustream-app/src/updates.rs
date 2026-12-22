@@ -466,17 +466,7 @@ fn replace_mac_bundle(bundle: &Path, dmg: &Path) -> Result<Relaunch, String> {
             return Err(e.to_string());
         }
         let _ = std::fs::remove_dir_all(&old);
-        let mut args = vec!["-n".to_string()];
-        // Con un perfil de prueba, la app nueva tiene que abrir el mismo perfil.
-        if let Some(dir) = std::env::var_os("RUSTREAM_DATA_DIR") {
-            args.push("--env".into());
-            args.push(format!("RUSTREAM_DATA_DIR={}", dir.to_string_lossy()));
-        }
-        args.push(bundle.to_string_lossy().into_owned());
-        Ok(Relaunch {
-            program: "open".into(),
-            args,
-        })
+        Ok(open_bundle(bundle))
     })();
     let _ = run("diskutil", &["eject".as_ref(), mount.as_os_str()]);
     result
@@ -484,6 +474,40 @@ fn replace_mac_bundle(bundle: &Path, dmg: &Path) -> Result<Relaunch, String> {
 
 /// Deja corriendo un proceso que espera a que esta instancia termine (la app es de instancia
 /// única) y después ejecuta `relaunch`.
+/// Vuelve a abrir esta misma copia de la app cuando termine (por ejemplo, para restaurar una
+/// copia de seguridad).
+pub fn restart_after_exit() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    relaunch_after_exit(match install_method() {
+        Some(Method::MacBundle(bundle)) => open_bundle(&bundle),
+        Some(Method::AppImage(path)) => Relaunch {
+            program: path,
+            args: vec![],
+        },
+        _ => Relaunch {
+            program: exe,
+            args: vec![],
+        },
+    });
+}
+
+/// Abre el `.app` con Launch Services.
+fn open_bundle(bundle: &Path) -> Relaunch {
+    let mut args = vec!["-n".to_string()];
+    // Con un perfil de prueba, la app tiene que abrir el mismo perfil.
+    if let Some(dir) = std::env::var_os("RUSTREAM_DATA_DIR") {
+        args.push("--env".into());
+        args.push(format!("RUSTREAM_DATA_DIR={}", dir.to_string_lossy()));
+    }
+    args.push(bundle.to_string_lossy().into_owned());
+    Relaunch {
+        program: "open".into(),
+        args,
+    }
+}
+
 fn relaunch_after_exit(relaunch: Relaunch) {
     let pid = std::process::id();
     #[cfg(unix)]
@@ -509,8 +533,14 @@ fn relaunch_after_exit(relaunch: Relaunch) {
             .map(|a| format!("'{a}'"))
             .collect::<Vec<_>>()
             .join(",");
+        // `-ArgumentList` no acepta una lista vacía.
+        let args = if args.is_empty() {
+            args
+        } else {
+            format!(" -ArgumentList {args}")
+        };
         let script = format!(
-            "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; Start-Process -FilePath '{}' -ArgumentList {args}",
+            "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; Start-Process -FilePath '{}'{args}",
             relaunch.program.display()
         );
         let _ = std::process::Command::new("powershell")

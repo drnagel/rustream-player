@@ -137,7 +137,7 @@ impl Server {
     pub fn lan_url(&self, ip: Ipv4Addr, local_url: &str) -> anyhow::Result<String> {
         let path = local_url
             .strip_prefix(&self.url)
-            .context("la URL no es de este servidor")?;
+            .context("the URL doesn't belong to the torrent server")?;
         Ok(format!("{}{path}", self.lan_base(ip)?))
     }
 
@@ -145,9 +145,30 @@ impl Server {
     pub fn lan_subtitle(&self, ip: Ipv4Addr, name: &str, vtt: Vec<u8>) -> anyhow::Result<String> {
         let base = self.lan_base(ip)?;
         let lan = self.lan.lock().unwrap();
-        let lan = lan.as_ref().context("la red local se cerró")?;
+        let lan = lan
+            .as_ref()
+            .context("the local network connection was closed")?;
         lan.subtitles.lock().unwrap().insert(name.to_string(), vtt);
         Ok(format!("{base}sub/{name}"))
+    }
+
+    /// Publica un archivo de esta computadora en la red local (con soporte de rangos) y devuelve
+    /// su URL. Solo se puede pedir ese archivo: la URL lleva un número, no la ruta.
+    pub fn lan_file(&self, ip: Ipv4Addr, path: &Path) -> anyhow::Result<String> {
+        let base = self.lan_base(ip)?;
+        let lan = self.lan.lock().unwrap();
+        let lan = lan
+            .as_ref()
+            .context("the local network connection was closed")?;
+        let mut files = lan.files.lock().unwrap();
+        files.push(path.to_path_buf());
+        Ok(format!("{base}file/{}", files.len() - 1))
+    }
+
+    /// Dónde está en el disco un archivo de un torrent abierto, si ya se bajó completo.
+    pub fn complete_file(&self, info_hash: &str, file: Option<usize>) -> Option<PathBuf> {
+        let handle = self.state.get(&parse_hash(info_hash)?)?;
+        http::complete_file(&handle, file)
     }
 
     /// Carpeta de la caché de torrents.
@@ -215,13 +236,20 @@ pub fn clear_cache_dir(dir: &Path) -> u64 {
     files::clear_cache(dir, &HashSet::new()).unwrap_or(0)
 }
 
+/// Pasa los torrents guardados en `from` a `to` (también entre discos distintos). Un torrent que
+/// ya está en `to` se deja como está y se borra el de `from`. Ninguna de las otras cosas que haya
+/// en esas carpetas se toca. `from` no puede ser la caché de un servidor en marcha.
+pub fn move_cache_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    files::move_cache(from, to)
+}
+
 /// Arranca el servidor en un hilo propio, con su runtime de tokio.
 pub fn start(config: Config) -> anyhow::Result<Server> {
     std::fs::create_dir_all(&config.cache_dir)
-        .with_context(|| format!("no se pudo crear {}", config.cache_dir.display()))?;
+        .with_context(|| format!("couldn't create {}", config.cache_dir.display()))?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, config.port))
         .or_else(|_| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)))
-        .context("no se pudo abrir el puerto del servidor")?;
+        .context("couldn't open the torrent server's port")?;
     listener.set_nonblocking(true)?;
     let addr = listener.local_addr()?;
     let url = format!("http://{addr}/");
@@ -262,7 +290,7 @@ pub fn start(config: Config) -> anyhow::Result<Server> {
 
     let (state, runtime) = ready_rx
         .recv()
-        .context("el servidor se cerró al arrancar")??;
+        .context("the torrent server closed while starting")??;
     Ok(Server {
         url,
         state,
@@ -406,7 +434,7 @@ impl State {
         };
         let session = Session::new_with_opts(config.cache_dir.clone(), options)
             .await
-            .context("no se pudo iniciar librqbit")?;
+            .context("couldn't start the torrent engine")?;
         Ok(Arc::new(Self {
             session,
             config,
@@ -460,10 +488,10 @@ impl State {
             Some(file) => file,
             None => handle
                 .with_metadata(|meta| files::pick_largest(&meta.file_infos, must_include))?
-                .context("el torrent no tiene archivos")?,
+                .context("the torrent has no files")?,
         };
         let count = handle.with_metadata(|meta| meta.file_infos.len())?;
-        anyhow::ensure!(file < count, "el torrent no tiene el archivo {file}");
+        anyhow::ensure!(file < count, "the torrent doesn't have file {file}");
 
         // librqbit no deja cambiar los archivos mientras revisa lo que ya hay en disco.
         handle.wait_until_initialized().await?;
@@ -523,11 +551,13 @@ impl State {
                 .add_torrent(AddTorrent::from_url(magnet), Some(options)),
         )
         .await
-        .context("no se encontraron los datos del torrent a tiempo")??;
+        .context("the torrent's details weren't found in time")??;
         match added {
             AddTorrentResponse::Added(_, handle)
             | AddTorrentResponse::AlreadyManaged(_, handle) => Ok(handle),
-            AddTorrentResponse::ListOnly(_) => anyhow::bail!("respuesta inesperada de librqbit"),
+            AddTorrentResponse::ListOnly(_) => {
+                anyhow::bail!("unexpected response from the torrent engine")
+            }
         }
     }
 

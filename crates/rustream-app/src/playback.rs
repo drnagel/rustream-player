@@ -25,10 +25,12 @@ use rustream_server::Server;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
 
 use crate::bridge::{self, PlayContext, PlayItem};
-use crate::i18n::{tr, trf};
+use crate::i18n::{tr, tr_error, trf};
 
 #[path = "playback_cast.rs"]
 mod cast_ui;
+#[path = "playback_extras.rs"]
+mod extras;
 #[path = "playback_tools.rs"]
 mod tools;
 use crate::settings::{Settings, SUBTITLES_OFF, SUB_BACKGROUNDS, SUB_COLORS};
@@ -67,6 +69,8 @@ struct Playback {
     /// Chromecast encontrados en la red y si se está buscando.
     cast_devices: Vec<crate::cast::Device>,
     cast_searching: bool,
+    /// Pantalla encendida, teclas multimedia, miniaturas y ventana flotante.
+    extras: extras::Extras,
 }
 
 /// Un subtítulo que ofrece un addon (por ejemplo, OpenSubtitles).
@@ -127,6 +131,8 @@ struct Session {
     magnet: Option<String>,
     /// Si ya se marcó como visto al pasar el porcentaje de Ajustes.
     marked_watched: bool,
+    /// Capítulos, retraso del audio y cuenta para el siguiente episodio.
+    extras: extras::VideoExtras,
 }
 
 impl Session {
@@ -162,6 +168,7 @@ impl Session {
             failed: false,
             magnet: None,
             marked_watched: false,
+            extras: Default::default(),
         }
     }
 }
@@ -198,6 +205,7 @@ pub fn init(
             cast: None,
             cast_devices: Vec::new(),
             cast_searching: false,
+            extras: Default::default(),
         })
     });
     with(|p| {
@@ -362,6 +370,7 @@ pub fn init(
     state.on_next(next);
     cast_ui::connect(&state);
     tools::connect(&state);
+    extras::connect(&state);
 
     let timer = slint::Timer::default();
     timer.start(
@@ -391,6 +400,17 @@ pub fn settings_changed() {
         p.apply_sub_pos();
         p.apply_sub_style();
         p.apply_subtitle_language(false);
+        p.apply_fill();
+    });
+}
+
+/// Un archivo que se soltó sobre la ventana y no es un video: si hay algo reproduciéndose, se
+/// carga como subtítulos.
+pub fn add_subtitle_file(path: &std::path::Path) {
+    with(|p| {
+        if p.session.is_some() {
+            p.add_subtitle_file(path);
+        }
     });
 }
 
@@ -453,7 +473,7 @@ pub fn play_url(url: &str) {
         p.player.set_active(true);
         p.apply_subtitle_language(true);
         let _ = p.player.set_subtitle_delay(0.0);
-        let error = p.player.load(url).err().map(|e| e.to_string());
+        let error = p.player.load(url).err().map(|e| tr_error(&e));
         p.show(error);
     });
 }
@@ -605,7 +625,7 @@ fn start(item: PlayItem, context: PlayContext) {
         p.player.set_active(true);
         p.apply_subtitle_language(true);
         let _ = p.player.set_subtitle_delay(0.0);
-        let error = p.player.load(&url).err().map(|e| e.to_string());
+        let error = p.player.load(&url).err().map(|e| tr_error(&e));
         p.show(error);
     });
 }
@@ -696,6 +716,15 @@ pub fn torrent_cache_dir() -> Option<std::path::PathBuf> {
     with(|p| p.server.as_ref().map(|s| s.cache_dir().to_path_buf())).flatten()
 }
 
+/// Terminó de mover o borrar lo que quedó en la carpeta anterior de la caché: no hay que repetirlo.
+pub fn old_cache_done() {
+    with(|p| {
+        let mut settings = p.settings.borrow_mut();
+        settings.old_cache = None;
+        let _ = settings.save();
+    });
+}
+
 /// Libera la caché de torrents (menos lo que se está reproduciendo). `done` recibe los bytes
 /// liberados, en otro hilo. Devuelve `false` si el servidor no está andando.
 pub fn clear_torrent_cache(done: impl FnOnce(u64) + Send + 'static) -> bool {
@@ -724,8 +753,12 @@ fn set_cursor_visible(window: &slint::Window, visible: bool) {
 
 fn stop() {
     crate::downloads::flush();
+    if let Some(app) = with(|p| p.app.upgrade()).flatten() {
+        extras::leave_mini(&app);
+    }
     let had_session = with(|p| {
         p.stop_cast();
+        p.stop_extras();
         p.current_url = None;
         let _ = p.player.stop();
         p.player.set_active(false);
@@ -741,15 +774,36 @@ fn stop() {
     }
 }
 
-/// Pasa al siguiente episodio: si el core ya eligió una fuente del mismo addon, la reproduce;
-/// si no, abre el episodio en el detalle para elegir una.
+/// La fuente del mismo addon con la que sigue el próximo episodio (ver `next_source.rs`).
+/// `playing` es el idioma del audio que suena.
+fn next_stream(
+    model: &rustream_env::model::DesktopModel,
+    playing: Option<&'static str>,
+) -> Option<Stream> {
+    let current = &model.player.selected.as_ref()?.stream;
+    let episode = model.player.next_video.as_ref()?.series_info.as_ref();
+    let Some(Loadable::Ready(streams)) = &model.player.next_streams.as_ref()?.content else {
+        return None;
+    };
+    let playable: Vec<Stream> = streams
+        .iter()
+        .filter(|s| is_playable(&s.source))
+        .cloned()
+        .collect();
+    let episode = episode.map(|i| (i.season, i.episode));
+    crate::next_source::pick(current, &playable, playing, episode).cloned()
+}
+
+/// Pasa al siguiente episodio: si hay una fuente como la que se está viendo, la reproduce; si no,
+/// abre el episodio en el detalle para elegir una.
 fn next() {
     let Some(context) = with(|p| p.session.as_ref().map(|s| s.context.clone())).flatten() else {
         return;
     };
+    let playing = with(|p| p.playing_language()).flatten();
     let next = with_model(|model| {
         let video = model.player.next_video.clone()?;
-        let stream = model.player.next_stream.clone();
+        let stream = next_stream(model, playing);
         let request = model
             .player
             .next_streams
@@ -761,9 +815,8 @@ fn next() {
     let Some((video, stream, request)) = next else {
         return;
     };
-    let playable = stream.as_ref().is_some_and(|s| is_playable(&s.source));
     match stream {
-        Some(stream) if playable => {
+        Some(stream) => {
             bridge::dispatch(actions::unload_player());
             let context = PlayContext {
                 video_id: video.id.clone(),
@@ -771,7 +824,7 @@ fn next() {
             };
             start(PlayItem { stream, request }, context);
         }
-        _ => {
+        None => {
             stop();
             with(|p| {
                 if let Some(app) = p.app.upgrade() {
@@ -788,7 +841,7 @@ fn next() {
 
 impl Playback {
     /// Muestra la pantalla del reproductor con los datos de la sesión.
-    fn show(&self, error: Option<String>) {
+    fn show(&mut self, error: Option<String>) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
@@ -805,6 +858,7 @@ impl Playback {
         state.set_has_next(false);
         state.set_next_label("".into());
         state.set_toast("".into());
+        state.set_cast_warning("".into());
         state.set_audio_tracks(ModelRc::default());
         state.set_sub_languages(ModelRc::default());
         state.set_sub_variant("".into());
@@ -820,6 +874,7 @@ impl Playback {
             .and_then(|s| episode_label(&s.context))
             .unwrap_or_default();
         state.set_episode(episode.into());
+        self.reset_extras(&state);
         app.set_page(2);
     }
 
@@ -831,7 +886,7 @@ impl Playback {
             return;
         }
         self.ticks += 1;
-        if self.ticks % 4 == 0 {
+        if self.ticks.is_multiple_of(4) {
             // Por si cambió el tamaño de la ventana con los controles a la vista.
             self.update_sub_lift();
         }
@@ -840,6 +895,7 @@ impl Playback {
         state.set_fullscreen(app.window().is_fullscreen());
         if self.cast.is_some() {
             self.cast_tick(&app);
+            self.tick_extras(&app, None);
             return;
         }
         let status = self.player.status();
@@ -865,7 +921,7 @@ impl Playback {
             .into(),
         );
 
-        let every_second = self.ticks % 4 == 0;
+        let every_second = self.ticks.is_multiple_of(4);
         let Some(session) = self.session.as_mut() else {
             state.set_torrent_info("".into());
             return;
@@ -894,11 +950,18 @@ impl Playback {
 
         // mpv vuelve a quedar inactivo si no pudo abrir la fuente: mostrar el error en lugar de
         // "Cargando…" para siempre.
-        if !status.idle {
+        // Si falla enseguida (un archivo dañado), nunca se lo ve abierto: lo dice el evento de mpv.
+        let load_error = self.player.take_load_error();
+        if load_error.is_none() && !status.idle {
             session.opened = true;
-        } else if session.opened && !session.failed && !status.eof {
+        } else if (load_error.is_some() || session.opened) && !session.failed && !status.eof {
             session.failed = true;
             let message = match (&session.torrent, &torrent_status) {
+                (None, _) if load_error.is_some() => {
+                    let reason = load_error.map_or(String::new(), |e| tr_error(&e));
+                    state.set_error(trf("Couldn't play: {}", &[&reason]).into());
+                    return;
+                }
                 (Some(_), None) => {
                     tr("Couldn't play: no peers were found for this torrent. Try another stream (with more seeders).")
                 }
@@ -969,6 +1032,10 @@ impl Playback {
             session.ended = false;
             state.set_ended(false);
         }
+        self.tick_extras(&app, Some(&status));
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
 
         let core = session.core;
         if every_second {
@@ -1535,16 +1602,21 @@ fn track_label(track: &rustream_player::Track, n: usize) -> String {
     parts.join(" · ")
 }
 
-/// La bandera de una pista de audio, por su idioma. En español y portugués el título dice si
-/// es latino o de Brasil ("Latin American", "Brazilian").
+/// La bandera de una pista de audio, por su idioma.
 fn track_flag(track: &rustream_player::Track) -> Option<slint::Image> {
+    track_language(track).and_then(crate::flags::of_language)
+}
+
+/// El idioma de una pista de audio (una clave de [`LANGUAGES`]). En español y portugués el título
+/// dice si es latino o de Brasil ("Latin American", "Brazilian").
+fn track_language(track: &rustream_player::Track) -> Option<&'static str> {
     let code = track.lang.as_deref()?.to_ascii_lowercase();
     let key = LANGUAGES
         .iter()
         .find(|(_, codes)| codes.contains(&code.as_str()))?
         .0;
     let title = track.title.as_deref().unwrap_or_default().to_lowercase();
-    let key = match key {
+    Some(match key {
         "Spanish"
             if title.contains("latin") || matches!(code.as_str(), "es-419" | "es-mx" | "ea") =>
         {
@@ -1554,8 +1626,7 @@ fn track_flag(track: &rustream_player::Track) -> Option<slint::Image> {
             "Portuguese (Brazil)"
         }
         key => key,
-    };
-    crate::flags::of_language(key)
+    })
 }
 
 /// La bandera de un idioma tal como se muestra ("Español").

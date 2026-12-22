@@ -1,6 +1,12 @@
 //! Elección de archivos dentro de un torrent y manejo de la caché en disco.
 
-use std::{collections::HashSet, fs, path::Path, time::SystemTime};
+use std::{
+    collections::HashSet,
+    fs,
+    io::{Read, Seek, SeekFrom, Write},
+    path::Path,
+    time::SystemTime,
+};
 
 use librqbit::FileInfos;
 
@@ -103,6 +109,95 @@ pub(crate) fn cache_usage(dir: &Path) -> u64 {
         .unwrap_or(0)
 }
 
+/// Nombre de una carpeta a medio copiar (no es un infoHash, así que nadie la toma por buena).
+const PARTIAL_PREFIX: &str = ".rustream-moving-";
+
+/// Pasa las carpetas de torrents de `from` a `to`. Si algo falla, lo que falta queda en `from`.
+pub(crate) fn move_cache(from: &Path, to: &Path) -> std::io::Result<()> {
+    if !from.is_dir() {
+        return Ok(());
+    }
+    fs::create_dir_all(to)?;
+    // La misma carpeta escrita de dos maneras: no hay nada que mover (y borrar sería un desastre).
+    if fs::canonicalize(from)? == fs::canonicalize(to)? {
+        return Ok(());
+    }
+    let mut result = Ok(());
+    for (name, source) in hash_dirs(from)? {
+        if let Err(error) = move_dir(&source, &to.join(&name), &to.join(partial_name(&name))) {
+            result = Err(error);
+        }
+    }
+    result
+}
+
+fn partial_name(name: &str) -> String {
+    format!("{PARTIAL_PREFIX}{name}")
+}
+
+fn move_dir(source: &Path, target: &Path, partial: &Path) -> std::io::Result<()> {
+    if !target.exists() && fs::rename(source, target).is_err() {
+        // Otro disco: se copia con un nombre provisorio y se renombra al terminar.
+        let _ = fs::remove_dir_all(partial);
+        let copied = copy_dir(source, partial).and_then(|()| {
+            // Si el torrent se abrió en la carpeta nueva mientras tanto, queda ese.
+            match fs::rename(partial, target) {
+                Err(_) if target.exists() => fs::remove_dir_all(partial),
+                result => result,
+            }
+        });
+        if let Err(error) = copied {
+            let _ = fs::remove_dir_all(partial);
+            return Err(error);
+        }
+    }
+    if source.exists() {
+        fs::remove_dir_all(source)?;
+    }
+    Ok(())
+}
+
+fn copy_dir(source: &Path, target: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(target)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let to = target.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &to)?;
+        } else {
+            copy_sparse(&entry.path(), &to)?;
+        }
+    }
+    Ok(())
+}
+
+/// Copia un archivo sin escribir los bloques en cero: los torrents a medio bajar son "sparse" y
+/// una copia común ocuparía el tamaño completo. Conserva la fecha, que decide qué se borra primero.
+fn copy_sparse(source: &Path, target: &Path) -> std::io::Result<()> {
+    let mut input = fs::File::open(source)?;
+    let mut output = fs::File::create(target)?;
+    let meta = input.metadata()?;
+    let mut buffer = vec![0u8; 1 << 20];
+    loop {
+        let count = input.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        for block in buffer[..count].chunks(64 * 1024) {
+            if block.iter().all(|byte| *byte == 0) {
+                output.seek(SeekFrom::Current(block.len() as i64))?;
+            } else {
+                output.write_all(block)?;
+            }
+        }
+    }
+    output.set_len(meta.len())?;
+    if let Ok(modified) = meta.modified() {
+        let _ = output.set_modified(modified);
+    }
+    Ok(())
+}
+
 /// Las carpetas de torrents (con nombre de infoHash) de la caché.
 fn hash_dirs(dir: &Path) -> std::io::Result<Vec<(String, std::path::PathBuf)>> {
     let mut dirs = Vec::new();
@@ -198,6 +293,58 @@ mod tests {
         trim_cache(&dir, 0, &open_set).unwrap();
         assert!(!dir.join(&new).exists());
         assert!(dir.join(&open).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn moves_torrents_between_folders() {
+        let dir = std::env::temp_dir().join(format!("rustream-move-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        let (one, both) = ("1".repeat(40), "2".repeat(40));
+        fs::create_dir_all(from.join(&one).join("Season 1")).unwrap();
+        fs::write(from.join(&one).join("Season 1").join("a.mkv"), b"uno").unwrap();
+        fs::create_dir_all(from.join(&both)).unwrap();
+        fs::write(from.join(&both).join("b.mkv"), b"viejo").unwrap();
+        fs::write(from.join("notas.txt"), b"hola").unwrap();
+        fs::create_dir_all(to.join(&both)).unwrap();
+        fs::write(to.join(&both).join("b.mkv"), b"nuevo").unwrap();
+
+        // La misma carpeta: no se toca nada.
+        move_cache(&from, &from.join("..").join("from")).unwrap();
+        assert!(from.join(&one).exists());
+
+        move_cache(&from, &to).unwrap();
+        assert_eq!(
+            fs::read(to.join(&one).join("Season 1").join("a.mkv")).unwrap(),
+            b"uno"
+        );
+        assert_eq!(fs::read(to.join(&both).join("b.mkv")).unwrap(), b"nuevo");
+        assert!(!from.join(&one).exists() && !from.join(&both).exists());
+        assert!(from.join("notas.txt").exists());
+        // Una carpeta que ya no existe no es un error.
+        move_cache(&dir.join("nada"), &to).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn copies_keep_content_and_date() {
+        let dir = std::env::temp_dir().join(format!("rustream-copy-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("a")).unwrap();
+        // Datos, un hueco, datos y un final en cero.
+        let mut data = vec![7u8; 100_000];
+        data.extend(vec![0u8; 3_000_000]);
+        data.extend(vec![9u8; 10]);
+        data.extend(vec![0u8; 500_000]);
+        fs::write(dir.join("a").join("x"), &data).unwrap();
+        copy_dir(&dir.join("a"), &dir.join("b")).unwrap();
+        assert_eq!(fs::read(dir.join("b").join("x")).unwrap(), data);
+        let date = |name: &str| {
+            let meta = fs::metadata(dir.join(name).join("x")).unwrap();
+            meta.modified().unwrap()
+        };
+        assert_eq!(date("a"), date("b"));
         let _ = fs::remove_dir_all(&dir);
     }
 

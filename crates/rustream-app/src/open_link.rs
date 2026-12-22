@@ -1,6 +1,29 @@
 //! Abrir un enlace pegado (en la búsqueda o en "Abrir enlace"): un magnet, un infoHash suelto o
 //! la URL de un video. Así se puede ver un torrent sin un complemento.
 
+use std::path::Path;
+
+/// Extensiones de los videos que se ofrecen al elegir un archivo.
+pub const VIDEO_EXTENSIONS: [&str; 14] = [
+    "mkv", "mp4", "m4v", "webm", "mov", "avi", "ts", "m2ts", "mts", "wmv", "flv", "mpg", "mpeg",
+    "ogv",
+];
+const SUBTITLE_EXTENSIONS: [&str; 5] = ["srt", "ass", "ssa", "vtt", "sub"];
+
+fn has_extension(path: &Path, extensions: &[&str]) -> bool {
+    path.extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .is_some_and(|e| extensions.contains(&e.as_str()))
+}
+
+pub fn is_video(path: &Path) -> bool {
+    has_extension(path, &VIDEO_EXTENSIONS)
+}
+
+pub fn is_subtitle(path: &Path) -> bool {
+    has_extension(path, &SUBTITLE_EXTENSIONS)
+}
+
 /// Lo que se puede reproducir a partir del texto pegado.
 #[derive(Debug, PartialEq)]
 pub enum Link {
@@ -12,6 +35,8 @@ pub enum Link {
     },
     /// Una URL que mpv abre directo (un archivo, un stream o una página que entiende yt-dlp).
     Url(String),
+    /// Un archivo de esta computadora.
+    File(std::path::PathBuf),
 }
 
 impl Link {
@@ -29,6 +54,7 @@ impl Link {
                 url
             }
             Link::Url(url) => url.clone(),
+            Link::File(path) => path.to_string_lossy().into_owned(),
         }
     }
 
@@ -39,6 +65,9 @@ impl Link {
                 name: Some(name), ..
             } => name.clone(),
             Link::Torrent { hash, .. } => format!("Torrent {}", &hash[..8]),
+            Link::File(path) => path
+                .file_name()
+                .map_or(String::new(), |name| name.to_string_lossy().into_owned()),
             Link::Url(url) => url
                 .split(['?', '#'])
                 .next()
@@ -74,7 +103,12 @@ pub fn parse(text: &str) -> Option<Link> {
     {
         return Some(Link::Url(text.to_string()));
     }
-    None
+    // Una ruta completa ("Copiar como ruta" de Windows la deja entre comillas) o `file://`.
+    let path = match url::Url::parse(text) {
+        Ok(url) if url.scheme() == "file" => url.to_file_path().ok()?,
+        _ => std::path::PathBuf::from(text.trim_matches(['"', '\''])),
+    };
+    (path.is_absolute() && path.is_file()).then_some(Link::File(path))
 }
 
 fn strip_prefix_ci<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
@@ -176,6 +210,26 @@ mod tests {
         let link = parse(SINTEL).unwrap();
         assert_eq!(link.play_url(), format!("{{server}}/{SINTEL}/-1"));
         assert_eq!(link.title(), "Torrent 08ada5a7");
+    }
+
+    #[test]
+    fn parses_local_files() {
+        let path = std::env::temp_dir().join(format!("rustream link {}.mp4", std::process::id()));
+        std::fs::write(&path, b"x").unwrap();
+        let text = path.to_string_lossy().into_owned();
+        let link = parse(&format!("\"{text}\"")).unwrap();
+        assert_eq!(link.play_url(), text);
+        assert!(link.title().starts_with("rustream link "));
+        let url = url::Url::from_file_path(&path).unwrap();
+        assert_eq!(parse(url.as_str()), Some(link));
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(parse(&text), None);
+    }
+
+    #[test]
+    fn file_kinds() {
+        assert!(is_video(Path::new("/tmp/Movie.MKV")) && !is_video(Path::new("/tmp/a.srt")));
+        assert!(is_subtitle(Path::new("a.SRT")) && !is_subtitle(Path::new("mkv")));
     }
 
     #[test]

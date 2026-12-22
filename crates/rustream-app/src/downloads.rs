@@ -18,6 +18,8 @@ const SAVE_EVERY: Duration = Duration::from_secs(10);
 struct Downloads {
     file: PathBuf,
     torrent_dir: PathBuf,
+    /// Carpeta anterior de la caché, mientras se mueven sus torrents a la nueva.
+    moving_from: Option<PathBuf>,
     progress: HashMap<String, f32>,
     dirty: bool,
     saved_at: Option<Instant>,
@@ -36,7 +38,7 @@ fn key(hash: &str, file: Option<usize>) -> String {
 }
 
 /// Lee lo guardado. `torrent_dir` es la caché de torrents (una carpeta por infoHash).
-pub fn init(data_dir: PathBuf, torrent_dir: PathBuf) {
+pub fn init(data_dir: PathBuf, torrent_dir: PathBuf, moving_from: Option<PathBuf>) {
     let file = data_dir.join(FILE);
     let progress = std::fs::read(&file)
         .ok()
@@ -46,6 +48,7 @@ pub fn init(data_dir: PathBuf, torrent_dir: PathBuf) {
         *d.borrow_mut() = Downloads {
             file,
             torrent_dir,
+            moving_from,
             progress,
             ..Default::default()
         }
@@ -82,11 +85,11 @@ pub fn flush() {
 
 fn save(d: &mut Downloads) {
     // Se olvidan los torrents que ya no están en la caché.
-    let dir = d.torrent_dir.clone();
+    let (dir, old) = (d.torrent_dir.clone(), d.moving_from.clone());
     d.progress.retain(|key, _| {
-        key.split('/')
-            .next()
-            .is_some_and(|hash| dir.join(hash).is_dir())
+        key.split('/').next().is_some_and(|hash| {
+            dir.join(hash).is_dir() || old.as_ref().is_some_and(|o| o.join(hash).is_dir())
+        })
     });
     if let Ok(json) = serde_json::to_vec(&d.progress) {
         let _ = std::fs::write(&d.file, json);
@@ -116,7 +119,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rustream-downloads-{}", std::process::id()));
         let torrents = dir.join("torrents");
         std::fs::create_dir_all(torrents.join("aa")).unwrap();
-        init(dir.clone(), torrents.clone());
+        init(dir.clone(), torrents.clone(), None);
         record("AA", Some(3), 0.5);
         record("aa", Some(3), 0.2);
         record("bb", None, 1.0);
@@ -124,7 +127,7 @@ mod tests {
         // "bb" no tiene carpeta en la caché.
         assert_eq!(get("bb", None), None);
         flush();
-        init(dir.clone(), torrents);
+        init(dir.clone(), torrents, None);
         assert_eq!(get("aa", Some(3)), Some(0.5));
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -87,6 +87,11 @@ export global PlayerState {
     /// Se abrió el menú de Chromecast: buscar dispositivos en la red.
     callback open-cast-menu();
     callback cast-to(int);
+    // Aviso de formato antes de transmitir ("" = sin aviso) y a qué dispositivo iba.
+    in-out property <string> cast-warning;
+    in property <string> cast-warning-name;
+    in-out property <int> cast-warning-device;
+    callback confirm-cast();
     callback stop-cast();
     callback next();
     // Estadísticas del torrent y menú "⋯".
@@ -102,6 +107,30 @@ export global PlayerState {
     callback copy-magnet-link();
     callback copy-info-hash();
     callback download-video();
+    // Siguiente episodio automático: segundos que faltan (-1 = no se pasa solo).
+    in property <int> next-countdown: -1;
+    callback cancel-next();
+    // Capítulos: marcas en la barra (de 0 a 1) y botón para saltar el actual ("" = nada).
+    in property <[float]> chapter-marks;
+    in property <string> skip-label;
+    callback skip-chapter();
+    /// Salta a un segundo del video.
+    callback seek-time(float);
+    // Imagen y audio.
+    in property <float> audio-delay;
+    in property <string> audio-delay-label: "0 s";
+    callback change-audio-delay(float);
+    callback reset-audio-delay();
+    in property <bool> fill-screen;
+    callback toggle-fill();
+    // El mouse sobre la barra de tiempo: hora, capítulo y miniatura de ese punto.
+    callback hover-seek(float);
+    in property <string> hover-time;
+    in property <string> hover-chapter;
+    in property <image> hover-thumb;
+    in property <bool> has-thumb;
+    /// Pasa a la ventana flotante o vuelve a la normal.
+    callback toggle-mini();
 }
 
 /// Un dato de las estadísticas: nombre arriba, valor abajo.
@@ -493,6 +522,8 @@ component SubtitlesPanel inherits Rectangle {
 
 export component PlayerPage inherits Rectangle {
     in property <Title> item;
+    // Ventana flotante: chica, siempre visible y con pocos controles.
+    in property <bool> mini;
     callback back();
     // 0 = ninguno, 1 = subtítulos, 2 = audio, 3 = velocidad, 4 = Chromecast, 5 = estadísticas,
     // 6 = más opciones (⋯)
@@ -501,8 +532,9 @@ export component PlayerPage inherits Rectangle {
     // arriba y de abajo quedan visibles.
     property <bool> active: true;
     property <int> idle-ticks: 0;
-    property <bool> over-bars: top-ta.has-hover || bottom-ta.has-hover;
-    property <bool> show-controls: root.active || root.over-bars || !PlayerState.playing || root.menu != 0 || PlayerState.ended || PlayerState.error != "" || PlayerState.casting;
+    property <bool> over-top;
+    property <bool> over-bars: root.over-top || bottom-ta.has-hover;
+    property <bool> show-controls: root.active || root.over-bars || !PlayerState.playing || root.menu != 0 || PlayerState.ended || PlayerState.error != "" || PlayerState.casting || PlayerState.cast-warning != "";
     function poke() {
         root.active = true;
         root.idle-ticks = 0;
@@ -515,6 +547,15 @@ export component PlayerPage inherits Rectangle {
             if (root.idle-ticks >= 3) {
                 root.active = false;
             }
+        }
+    }
+    changed mini => { root.menu = 0; }
+    // En la ventana flotante, "pantalla completa" la devuelve a su tamaño.
+    function toggle-size() {
+        if (root.mini) {
+            PlayerState.toggle-mini();
+        } else {
+            PlayerState.toggle-fullscreen();
         }
     }
     changed show-controls => { PlayerState.controls-changed(self.show-controls); }
@@ -573,7 +614,19 @@ export component PlayerPage inherits Rectangle {
                 return accept;
             }
             if (event.text == "f") {
-                PlayerState.toggle-fullscreen();
+                root.toggle-size();
+                return accept;
+            }
+            if (event.text == "p") {
+                PlayerState.toggle-mini();
+                return accept;
+            }
+            if (event.text == "w") {
+                PlayerState.toggle-fill();
+                return accept;
+            }
+            if (event.text == "i" && PlayerState.skip-label != "") {
+                PlayerState.skip-chapter();
                 return accept;
             }
             // Retraso de los subtítulos, como en mpv.
@@ -600,6 +653,10 @@ export component PlayerPage inherits Rectangle {
             if (event.text == Key.Escape) {
                 if (root.menu != 0) {
                     root.menu = 0;
+                } else if (PlayerState.next-countdown >= 0) {
+                    PlayerState.cancel-next();
+                } else if (root.mini) {
+                    PlayerState.toggle-mini();
                 } else if (PlayerState.fullscreen) {
                     PlayerState.toggle-fullscreen();
                 } else {
@@ -624,7 +681,7 @@ export component PlayerPage inherits Rectangle {
                     PlayerState.toggle-play();
                 }
             }
-            double-clicked => { PlayerState.toggle-fullscreen(); }
+            double-clicked => { root.toggle-size(); }
         }
     }
     init => {
@@ -679,7 +736,7 @@ export component PlayerPage inherits Rectangle {
     // Aviso breve
     if PlayerState.toast != "": Rectangle {
         x: (parent.width - self.width) / 2;
-        y: 100px;
+        y: root.mini ? 16px : 100px;
         width: toast-text.preferred-width + 32px;
         height: 36px;
         border-radius: 18px;
@@ -691,18 +748,72 @@ export component PlayerPage inherits Rectangle {
         }
     }
 
+    // Antes de transmitir: el formato probablemente no ande en ese Chromecast
+    if PlayerState.cast-warning != "": Rectangle {
+        background: #000000a0;
+        // Los clics no llegan al video de atrás.
+        TouchArea { }
+        Rectangle {
+            width: min(520px, parent.width - 48px);
+            height: warning-box.preferred-height;
+            border-radius: 16px;
+            background: Theme.popup;
+            border-width: 1px;
+            border-color: Theme.popup-border;
+            warning-box := VerticalLayout {
+                padding: 24px;
+                spacing: 14px;
+                Text {
+                    text: @tr("This may not play on {}", PlayerState.cast-warning-name);
+                    color: Theme.text;
+                    font-size: 18px;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: PlayerState.cast-warning;
+                    color: Theme.text-2;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    padding-top: 6px;
+                    spacing: 10px;
+                    alignment: end;
+                    PillButton {
+                        label: @tr("Cancel");
+                        primary: false;
+                        clicked => { PlayerState.cast-warning = ""; }
+                    }
+                    PillButton {
+                        label: @tr("Cast anyway");
+                        clicked => { PlayerState.confirm-cast(); }
+                    }
+                }
+            }
+        }
+    }
+
     // Fin del video
     if PlayerState.ended: Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        width: 380px;
-        height: PlayerState.has-next ? 150px : 110px;
+        width: min(420px, parent.width - 24px);
+        height: end-card.preferred-height;
         border-radius: 16px;
         background: #000000c8;
-        VerticalLayout {
-            padding: 22px;
-            spacing: 14px;
+        // Los clics no llegan al video de atrás.
+        TouchArea { }
+        end-card := VerticalLayout {
+            padding: root.mini ? 14px : 22px;
+            spacing: root.mini ? 10px : 14px;
             alignment: center;
+            if PlayerState.next-countdown >= 0: Text {
+                text: @tr("Next episode in {} s", PlayerState.next-countdown);
+                color: #ffffffa0;
+                font-size: 13px;
+                horizontal-alignment: center;
+            }
             Text {
                 text: PlayerState.has-next ? @tr("Next: {}", PlayerState.next-label) : @tr("Finished");
                 color: white;
@@ -715,11 +826,16 @@ export component PlayerPage inherits Rectangle {
                 alignment: center;
                 spacing: 10px;
                 if PlayerState.has-next: PillButton {
-                    label: @tr("Play next");
+                    label: PlayerState.next-countdown >= 0 ? @tr("Play now") : @tr("Play next");
                     icon: Icons.next;
                     clicked => { PlayerState.next(); }
                 }
-                PillButton {
+                if PlayerState.next-countdown >= 0: PillButton {
+                    label: @tr("Cancel");
+                    primary: false;
+                    clicked => { PlayerState.cancel-next(); }
+                }
+                if PlayerState.next-countdown < 0: PillButton {
                     label: @tr("Back");
                     primary: !PlayerState.has-next;
                     clicked => { root.back(); }
@@ -728,14 +844,45 @@ export component PlayerPage inherits Rectangle {
         }
     }
 
+    // Saltar la intro, el resumen o los créditos (si el archivo trae capítulos con ese nombre)
+    if PlayerState.skip-label != "" && !PlayerState.ended && !PlayerState.casting && root.menu == 0: Rectangle {
+        x: parent.width - self.width - (root.mini ? 14px : 28px);
+        y: parent.height - self.height - (root.show-controls ? (root.mini ? 100px : 138px) : (root.mini ? 14px : 40px));
+        animate y { duration: 200ms; easing: ease-out; }
+        width: skip-row.preferred-width;
+        height: 42px;
+        border-radius: 21px;
+        background: skip-ta.has-hover ? #2c2839f2 : #1b1826e0;
+        border-width: 1px;
+        border-color: #ffffff40;
+        skip-row := HorizontalLayout {
+            padding-left: 20px;
+            padding-right: 16px;
+            spacing: 8px;
+            Text {
+                text: PlayerState.skip-label;
+                color: white;
+                font-size: 14px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            Icon { d: Icons.skip; size: 16px; tint: white; y: (parent.height - self.height) / 2; }
+        }
+        skip-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { PlayerState.skip-chapter(); }
+        }
+    }
+
     // Barra superior
-    Rectangle {
+    if !root.mini: Rectangle {
         y: 0;
         height: 96px;
         background: @linear-gradient(180deg, #000000b0 0%, #00000000 100%);
         opacity: root.show-controls ? 1 : 0;
         animate opacity { duration: 250ms; }
         top-ta := TouchArea {
+            changed has-hover => { root.over-top = self.has-hover; }
             HorizontalLayout {
                 padding: 18px;
                 spacing: 14px;
@@ -896,6 +1043,21 @@ export component PlayerPage inherits Rectangle {
                         selected: t.selected;
                         clicked => { PlayerState.select-audio(t.id); }
                     }
+                    // Arriba de la fila: el menú crece hacia arriba y los botones no se corren.
+                    if Math.abs(PlayerState.audio-delay) > 0.001: MenuItem {
+                        label: @tr("Reset delay");
+                        clicked => { PlayerState.reset-audio-delay(); }
+                    }
+                    HorizontalLayout {
+                        padding-top: 6px;
+                        padding-left: 10px;
+                        SettingRow {
+                            label: @tr("Delay");
+                            value: PlayerState.audio-delay-label;
+                            minus => { PlayerState.change-audio-delay(-0.1); }
+                            plus => { PlayerState.change-audio-delay(0.1); }
+                        }
+                    }
                 }
                 if root.menu == 4: VerticalLayout {
                     MenuTitle { text: @tr("CAST TO A CHROMECAST"); }
@@ -941,6 +1103,18 @@ export component PlayerPage inherits Rectangle {
                     }
                 }
                 if root.menu == 3: VerticalLayout {
+                    MenuTitle { text: @tr("PICTURE"); }
+                    MenuItem {
+                        label: @tr("Whole picture");
+                        selected: !PlayerState.fill-screen;
+                        clicked => { if (PlayerState.fill-screen) { PlayerState.toggle-fill(); } }
+                    }
+                    MenuItem {
+                        label: @tr("Fill the screen");
+                        detail: @tr("No black bars; the edges are cropped");
+                        selected: PlayerState.fill-screen;
+                        clicked => { if (!PlayerState.fill-screen) { PlayerState.toggle-fill(); } }
+                    }
                     MenuTitle { text: @tr("SPEED"); }
                     for v in [0.5, 0.75, 1, 1.25, 1.5, 2]: MenuItem {
                         label: v == 1 ? @tr("Normal") : v + "×";
@@ -961,9 +1135,9 @@ export component PlayerPage inherits Rectangle {
         animate opacity { duration: 250ms; }
         bottom-ta := TouchArea {
             VerticalLayout {
-                padding: 24px;
-                padding-top: 40px;
-                spacing: 10px;
+                padding: root.mini ? 12px : 24px;
+                padding-top: root.mini ? 62px : 40px;
+                spacing: root.mini ? 0px : 10px;
                 // Barra de progreso
                 seek := Rectangle {
                     height: 18px;
@@ -981,6 +1155,15 @@ export component PlayerPage inherits Rectangle {
                         border-radius: 3px;
                         background: Theme.accent-fill;
                     }
+                    // Comienzo de cada capítulo.
+                    for at in PlayerState.chapter-marks: Rectangle {
+                        x: parent.width * at - 1px;
+                        y: (parent.height - self.height) / 2;
+                        width: 2px;
+                        height: seek-ta.has-hover ? 12px : 8px;
+                        border-radius: 1px;
+                        background: #ffffffc0;
+                    }
                     Rectangle {
                         x: parent.width * PlayerState.position - self.width / 2;
                         y: (parent.height - self.height) / 2;
@@ -989,8 +1172,51 @@ export component PlayerPage inherits Rectangle {
                         border-radius: 7px;
                         background: white;
                     }
+                    // Hora, capítulo y miniatura del punto donde está el mouse.
+                    if seek-ta.has-hover && PlayerState.hover-time != "" && !PlayerState.casting: Rectangle {
+                        property <bool> thumb: PlayerState.has-thumb && !root.mini;
+                        width: self.thumb ? 200px : max(56px, hover-box.preferred-width);
+                        height: hover-box.preferred-height;
+                        x: clamp(seek-ta.mouse-x - self.width / 2, 0px, max(0px, parent.width - self.width));
+                        y: -self.height - 4px;
+                        border-radius: 8px;
+                        background: #14121ce8;
+                        clip: true;
+                        hover-box := VerticalLayout {
+                            alignment: start;
+                            if PlayerState.has-thumb && !root.mini: Image {
+                                source: PlayerState.hover-thumb;
+                                width: 200px;
+                                height: 200px * self.source.height / max(1, self.source.width);
+                            }
+                            VerticalLayout {
+                                padding: 5px;
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                Text {
+                                    text: PlayerState.hover-time;
+                                    color: white;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    horizontal-alignment: center;
+                                }
+                                if PlayerState.hover-chapter != "": Text {
+                                    text: PlayerState.hover-chapter;
+                                    color: #ffffffa0;
+                                    font-size: 11px;
+                                    horizontal-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
                     seek-ta := TouchArea {
                         mouse-cursor: pointer;
+                        changed mouse-x => {
+                            if (self.has-hover) {
+                                PlayerState.hover-seek(Math.clamp(self.mouse-x / self.width, 0, 1));
+                            }
+                        }
                         clicked => { PlayerState.seek(Math.clamp(self.mouse-x / self.width, 0, 1)); }
                         moved => {
                             if (self.pressed) {
@@ -1010,7 +1236,7 @@ export component PlayerPage inherits Rectangle {
                         clicked => { PlayerState.toggle-mute(); }
                     }
                     // Volumen
-                    Rectangle {
+                    if !root.mini: Rectangle {
                         width: 90px;
                         Rectangle {
                             y: (parent.height - self.height) / 2;
@@ -1043,14 +1269,14 @@ export component PlayerPage inherits Rectangle {
                         text: "   " + PlayerState.time-label;
                     }
                     Rectangle { horizontal-stretch: 1; }
-                    IconButton {
+                    if !root.mini: IconButton {
                         label: "CC";
                         clicked => {
                             root.menu = root.menu == 1 ? 0 : 1;
                         }
                     }
-                    IconButton { icon: Icons.audio; clicked => { root.menu = root.menu == 2 ? 0 : 2; } }
-                    IconButton {
+                    if !root.mini: IconButton { icon: Icons.audio; clicked => { root.menu = root.menu == 2 ? 0 : 2; } }
+                    if !root.mini: IconButton {
                         icon: Icons.cast;
                         clicked => {
                             if (root.menu != 4) {
@@ -1059,10 +1285,11 @@ export component PlayerPage inherits Rectangle {
                             root.menu = root.menu == 4 ? 0 : 4;
                         }
                     }
-                    IconButton { icon: Icons.settings; clicked => { root.menu = root.menu == 3 ? 0 : 3; } }
-                    if PlayerState.is-torrent: IconButton { icon: Icons.stats; clicked => { root.menu = root.menu == 5 ? 0 : 5; } }
-                    IconButton { icon: Icons.more; clicked => { root.menu = root.menu == 6 ? 0 : 6; } }
-                    IconButton { icon: Icons.fullscreen; clicked => { PlayerState.toggle-fullscreen(); } }
+                    if !root.mini: IconButton { icon: Icons.settings; clicked => { root.menu = root.menu == 3 ? 0 : 3; } }
+                    if !root.mini && PlayerState.is-torrent: IconButton { icon: Icons.stats; clicked => { root.menu = root.menu == 5 ? 0 : 5; } }
+                    if !root.mini: IconButton { icon: Icons.more; clicked => { root.menu = root.menu == 6 ? 0 : 6; } }
+                    if !PlayerState.casting: IconButton { icon: Icons.pip; clicked => { PlayerState.toggle-mini(); } }
+                    if !root.mini: IconButton { icon: Icons.fullscreen; clicked => { PlayerState.toggle-fullscreen(); } }
                 }
             }
         }

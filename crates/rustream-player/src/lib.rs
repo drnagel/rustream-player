@@ -16,6 +16,9 @@ use libmpv2::render::{OpenGLInitParams, RenderContext, RenderParam, RenderParamA
 use libmpv2::Mpv;
 use slint::{ComponentHandle, GraphicsAPI, RenderingState, SetRenderingNotifierError};
 
+mod thumbs;
+pub use thumbs::Thumbnailer;
+
 /// Versión del crate.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -28,6 +31,22 @@ pub fn select_backend() -> Result<(), slint::PlatformError> {
         .select()
 }
 
+/// Qué quiere decir cada código de error de mpv (`mpv_error`) que puede ver el usuario.
+pub const ERROR_TEXTS: &[(i32, &str)] = &[
+    (-2, "the player ran out of memory"),
+    (-3, "the player isn't ready"),
+    (-4, "the player didn't accept this address"),
+    (-12, "the player couldn't run the command"),
+    (-13, "the player couldn't open the video"),
+    (-14, "the player couldn't start the audio"),
+    (-15, "the player couldn't start the video output"),
+    (-16, "the file has no video or audio"),
+    (-17, "the player doesn't know this file format"),
+    (-18, "this system can't play the video"),
+    (-20, "the player failed"),
+];
+const UNKNOWN_ERROR: &str = "the player failed";
+
 /// Errores del reproductor.
 #[derive(Debug)]
 pub enum Error {
@@ -38,8 +57,12 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Error::Mpv(e) => write!(f, "error de mpv: {e}"),
-            Error::Notifier(e) => write!(f, "no se pudo conectar el video a la ventana: {e}"),
+            Error::Mpv(libmpv2::Error::Raw(code)) => {
+                let known = ERROR_TEXTS.iter().find(|(c, _)| c == code);
+                f.write_str(known.map_or(UNKNOWN_ERROR, |(_, text)| text))
+            }
+            Error::Mpv(_) => f.write_str(UNKNOWN_ERROR),
+            Error::Notifier(e) => write!(f, "couldn't connect the video to the window: {e}"),
         }
     }
 }
@@ -93,6 +116,14 @@ pub struct Track {
     pub selected: bool,
     /// URL o ruta, si es un subtítulo externo.
     pub external: Option<String>,
+}
+
+/// Un capítulo del archivo abierto.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Chapter {
+    pub title: String,
+    /// Segundo en el que empieza.
+    pub start: f64,
 }
 
 /// Datos del archivo abierto que sirven para buscar subtítulos.
@@ -236,9 +267,25 @@ impl Player {
 
     /// Empieza a reproducir una URL (HTTP, archivo local, etc.).
     pub fn load(&self, url: &str) -> Result<(), Error> {
+        // Un error del video anterior ya no importa.
+        let _ = self.take_load_error();
         self.mpv().command("loadfile", &[url, "replace"])?;
         self.mpv().set_property("pause", false)?;
         Ok(())
+    }
+
+    /// Por qué mpv no pudo abrir el video, si falló desde la última vez que se preguntó
+    /// ([`Player::load`] solo lo pone en la cola: el error llega después, como evento).
+    pub fn take_load_error(&self) -> Option<Error> {
+        let mpv = self.mpv();
+        let mut error = None;
+        while let Some(event) = mpv.wait_event(0.0) {
+            // De `LoadingFailed` a `Unsupported`: los errores de abrir y reproducir un archivo.
+            if let Err(e @ libmpv2::Error::Raw(-18..=-13)) = event {
+                error = Some(Error::Mpv(e));
+            }
+        }
+        error
     }
 
     /// Detiene la reproducción y libera el archivo.
@@ -412,6 +459,45 @@ impl Player {
                 .ok()
                 .and_then(|s| u64::try_from(s).ok()),
         }
+    }
+
+    /// Los capítulos del archivo abierto (vacío si no tiene).
+    pub fn chapters(&self) -> Vec<Chapter> {
+        let mpv = self.mpv();
+        let count = mpv.get_property::<i64>("chapter-list/count").unwrap_or(0);
+        (0..count)
+            .filter_map(|i| {
+                Some(Chapter {
+                    title: mpv
+                        .get_property::<String>(&format!("chapter-list/{i}/title"))
+                        .unwrap_or_default(),
+                    start: mpv
+                        .get_property::<f64>(&format!("chapter-list/{i}/time"))
+                        .ok()?,
+                })
+            })
+            .collect()
+    }
+
+    /// Retraso del audio en segundos (positivo: se oye más tarde).
+    pub fn set_audio_delay(&self, seconds: f64) -> Result<(), Error> {
+        Ok(self.mpv().set_property("audio-delay", seconds)?)
+    }
+
+    /// Agranda la imagen hasta llenar la ventana (recorta lo que sobra) en lugar de dejar barras
+    /// negras.
+    pub fn set_fill(&self, fill: bool) -> Result<(), Error> {
+        Ok(self
+            .mpv()
+            .set_property("panscan", if fill { 1.0 } else { 0.0 })?)
+    }
+
+    /// Tamaño con el que se muestra el video (ya con su proporción), si se conoce.
+    pub fn video_size(&self) -> Option<(i64, i64)> {
+        let mpv = self.mpv();
+        let width = mpv.get_property::<i64>("dwidth").ok()?;
+        let height = mpv.get_property::<i64>("dheight").ok()?;
+        (width > 0 && height > 0).then_some((width, height))
     }
 
     /// Lee el estado actual de la reproducción.

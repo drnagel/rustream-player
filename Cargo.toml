@@ -8,7 +8,7 @@ version = "0.6.1"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/drnagel/rustream-player"
-rust-version = "1.85"
+rust-version = "1.87"
 
 [workspace.dependencies]
 rustream-env = { path = "crates/rustream-env" }

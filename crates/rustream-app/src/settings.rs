@@ -51,9 +51,23 @@ pub const SUB_BACKGROUNDS: [(&str, &str); 4] = [
     ("solid", "Black box"),
 ];
 
+/// Órdenes de la biblioteca: (clave guardada, nombre en inglés).
+pub const LIBRARY_SORTS: [(&str, &str); 3] = [
+    ("added", "Date added"),
+    ("watched", "Last watched"),
+    ("name", "Name"),
+];
+
 /// Porcentajes que se ofrecen para dar un video por visto.
 pub const WATCHED_PERCENTS: [u32; 4] = [80, 85, 90, 95];
 pub const DEFAULT_WATCHED_PERCENT: u32 = 90;
+
+/// Qué hacer con los torrents que quedaron en la carpeta anterior de la caché.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OldCache {
+    Move,
+    Delete,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -67,6 +81,9 @@ pub struct Settings {
     pub idle_minutes: u64,
     /// Carpeta elegida para la caché de torrents (`None`: la de siempre).
     pub torrent_dir: Option<PathBuf>,
+    /// Carpeta anterior de la caché y qué hacer con ella la próxima vez que se abra la app (el
+    /// servidor de torrents la usa hasta entonces).
+    pub old_cache: Option<(PathBuf, OldCache)>,
     /// Borrar la caché de torrents al cerrar la app (y al abrirla).
     pub clear_cache_on_exit: bool,
     /// Último idioma de subtítulos elegido ("Español", "Inglés"…), o [`SUBTITLES_OFF`] si se
@@ -95,6 +112,15 @@ pub struct Settings {
     /// Último tamaño de la ventana (lógico) y si estaba maximizada (ver `window_size.rs`).
     pub window_size: Option<(f64, f64)>,
     pub window_maximized: bool,
+    /// Pasar solo al siguiente episodio al terminar uno (con una cuenta para cancelar).
+    pub auto_next: bool,
+    /// Agrandar la imagen hasta llenar la pantalla en lugar de dejar barras negras.
+    pub fill_screen: bool,
+    /// Avisar cuando sale un episodio nuevo de una serie de la biblioteca.
+    pub episode_notices: bool,
+    /// Orden de la biblioteca (clave de [`LIBRARY_SORTS`]) y si se muestra solo lo no visto.
+    pub library_sort: String,
+    pub library_unwatched: bool,
     path: PathBuf,
 }
 
@@ -121,6 +147,17 @@ impl Settings {
                 .as_str()
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
+            old_cache: value["oldTorrentDir"]
+                .as_str()
+                .filter(|v| !v.is_empty())
+                .and_then(|dir| {
+                    let action = match value["oldTorrentDirAction"].as_str()? {
+                        "move" => OldCache::Move,
+                        "delete" => OldCache::Delete,
+                        _ => return None,
+                    };
+                    Some((PathBuf::from(dir), action))
+                }),
             clear_cache_on_exit: value["clearCacheOnExit"].as_bool().unwrap_or(false),
             subtitle_language: value["subtitleLanguage"].as_str().map(str::to_string),
             subtitle_scale: value["subtitleScale"]
@@ -163,6 +200,15 @@ impl Settings {
                 .as_array()
                 .and_then(|a| Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?))),
             window_maximized: value["lastWindowMaximized"].as_bool().unwrap_or(false),
+            auto_next: value["autoNext"].as_bool().unwrap_or(true),
+            fill_screen: value["fillScreen"].as_bool().unwrap_or(false),
+            episode_notices: value["episodeNotices"].as_bool().unwrap_or(true),
+            library_sort: value["librarySort"]
+                .as_str()
+                .filter(|v| LIBRARY_SORTS.iter().any(|(key, _)| key == v))
+                .unwrap_or(LIBRARY_SORTS[0].0)
+                .to_string(),
+            library_unwatched: value["libraryUnwatched"].as_bool().unwrap_or(false),
             path,
         }
     }
@@ -175,6 +221,11 @@ impl Settings {
             "cacheLimitGb": self.cache_limit_gb,
             "idleMinutes": self.idle_minutes,
             "torrentDir": self.torrent_dir.as_ref().map(|d| d.to_string_lossy()),
+            "oldTorrentDir": self.old_cache.as_ref().map(|(d, _)| d.to_string_lossy()),
+            "oldTorrentDirAction": self.old_cache.as_ref().map(|(_, action)| match action {
+                OldCache::Move => "move",
+                OldCache::Delete => "delete",
+            }),
             "clearCacheOnExit": self.clear_cache_on_exit,
             "subtitleLanguage": self.subtitle_language,
             "subtitleScale": self.subtitle_scale,
@@ -188,6 +239,11 @@ impl Settings {
             "watchedPercent": self.watched_percent,
             "lastWindowSize": self.window_size.map(|(w, h)| [w, h]),
             "lastWindowMaximized": self.window_maximized,
+            "autoNext": self.auto_next,
+            "fillScreen": self.fill_screen,
+            "episodeNotices": self.episode_notices,
+            "librarySort": self.library_sort,
+            "libraryUnwatched": self.library_unwatched,
         });
         let tmp = self.path.with_extension("tmp");
         std::fs::write(&tmp, serde_json::to_vec_pretty(&value)?)?;
@@ -228,7 +284,14 @@ mod tests {
         assert!(settings.torrent_dir.is_none() && !settings.clear_cache_on_exit);
         settings.torrent_dir = Some(PathBuf::from("/tmp/Rustream torrents"));
         settings.clear_cache_on_exit = true;
+        settings.old_cache = Some((PathBuf::from("/tmp/old"), OldCache::Move));
         settings.previous_stremio_handler = Some("stremio.desktop".into());
+        assert!(settings.auto_next && settings.episode_notices);
+        settings.auto_next = false;
+        settings.episode_notices = false;
+        settings.fill_screen = true;
+        settings.library_sort = "name".into();
+        settings.library_unwatched = true;
         settings.save().unwrap();
         assert_eq!(Settings::load(&dir), settings);
         std::fs::remove_dir_all(&dir).unwrap();

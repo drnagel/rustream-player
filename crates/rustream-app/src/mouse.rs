@@ -1,4 +1,5 @@
-//! Botones del mouse que Slint no maneja: atrás y adelante (los de los costados) navegan por el
+//! Eventos de winit que Slint no maneja: los archivos que se sueltan sobre la ventana y los
+//! botones extra del mouse: atrás y adelante (los de los costados) navegan por el
 //! historial, y el del medio desplaza la página.
 //!
 //! Desplazamiento con el botón del medio: mientras se mantiene apretado, la página se mueve
@@ -115,6 +116,25 @@ pub fn install(app: &AppWindow) -> slint::Timer {
                 }
                 EventResult::PreventDefault
             }
+            // Un archivo que se arrastra desde el Finder o el Explorador.
+            WinitEvent::HoveredFile(_) => {
+                set_dropping(&weak, true);
+                EventResult::Propagate
+            }
+            WinitEvent::HoveredFileCancelled => {
+                set_dropping(&weak, false);
+                EventResult::Propagate
+            }
+            WinitEvent::DroppedFile(path) => {
+                set_dropping(&weak, false);
+                let (weak, path) = (weak.clone(), path.to_string_lossy().into_owned());
+                slint::Timer::single_shot(Duration::ZERO, move || {
+                    if let Some(app) = weak.upgrade() {
+                        app.invoke_drop_file(path.into());
+                    }
+                });
+                EventResult::Propagate
+            }
             WinitEvent::Resized(_) => {
                 window.with_winit_window(crate::window_size::track);
                 EventResult::Propagate
@@ -185,6 +205,16 @@ fn clear_hover(weak: &slint::Weak<AppWindow>) {
             let _ = app
                 .window()
                 .dispatch_event_with_result(WindowEvent::PointerExited);
+        }
+    });
+}
+
+/// Muestra u oculta "Soltá el archivo para abrirlo".
+fn set_dropping(weak: &slint::Weak<AppWindow>, dropping: bool) {
+    let weak = weak.clone();
+    slint::Timer::single_shot(Duration::ZERO, move || {
+        if let Some(app) = weak.upgrade() {
+            app.set_dropping(dropping);
         }
     });
 }

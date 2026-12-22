@@ -87,6 +87,16 @@ pub fn trf(english: &'static str, args: &[&dyn Display]) -> String {
     out
 }
 
+/// Traduce el error de otro módulo (el servidor de torrents o mpv), que llega ya escrito en
+/// inglés. Si no se conoce, queda como está.
+pub fn tr_error(error: &dyn Display) -> String {
+    let text = error.to_string();
+    match current() {
+        Language::Spanish => spanish(&text).map_or(text, str::to_string),
+        Language::English => text,
+    }
+}
+
 /// Un número ya escrito con punto decimal ("2.4"), con la coma en español ("2,4").
 pub fn decimal(text: String) -> String {
     match current() {
@@ -194,6 +204,26 @@ mod tests {
         CURRENT.store(Language::English as u8, Ordering::Relaxed);
         assert_eq!(trf("Version {}", &[&"1.2"]), "Version 1.2");
         assert_eq!(spanish("Version {}"), Some("Versión {}"));
+    }
+
+    /// Los errores del servidor de torrents y de mpv que se muestran también se traducen.
+    #[test]
+    fn other_modules_errors_are_translated() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let server = std::fs::read_to_string(root.join("../rustream-server/src/lib.rs")).unwrap();
+        let mut texts: Vec<String> = rustream_player::ERROR_TEXTS
+            .iter()
+            .map(|(_, text)| text.to_string())
+            .collect();
+        for (start, marker) in server.match_indices(".context(") {
+            let rest = server[start + marker.len()..].trim_start();
+            let rest = rest.strip_prefix('"').expect("un texto fijo");
+            texts.push(rest[..find_closing_quote(rest).unwrap()].to_string());
+        }
+        assert!(texts.len() > 10);
+        for text in texts {
+            assert!(spanish(&text).is_some(), "sin traducción: {text}");
+        }
     }
 
     /// Cada texto de `tr(...)`, `trf(...)` y `@tr(...)` tiene que estar traducido en el .po.

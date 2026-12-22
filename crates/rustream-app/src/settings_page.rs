@@ -6,8 +6,10 @@ use std::rc::Rc;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::i18n::{tr, trf};
-use crate::settings::{Settings, SUBTITLES_OFF, SUB_BACKGROUNDS, SUB_COLORS, WATCHED_PERCENTS};
-use crate::{playback, zoom, AppWindow};
+use crate::settings::{
+    Settings, LIBRARY_SORTS, SUBTITLES_OFF, SUB_BACKGROUNDS, SUB_COLORS, WATCHED_PERCENTS,
+};
+use crate::{bridge, calendar, playback, zoom, AppWindow};
 
 /// Tamaños de subtítulos que se ofrecen (1 = normal).
 const SUB_SIZES: [f64; 6] = [0.7, 0.85, 1.0, 1.15, 1.3, 1.5];
@@ -37,9 +39,36 @@ fn nearest(values: &[f64], value: f64) -> i32 {
         .map_or(0, |(i, _)| i as i32)
 }
 
+/// Muestra un mensaje al lado de la opción que lo generó (`at`: el nombre que usa
+/// `settings.slint`). Reemplaza al anterior.
+pub fn status(app: &AppWindow, at: &str, message: &str, error: bool) {
+    app.set_settings_status_at(at.into());
+    app.set_settings_status(message.into());
+    app.set_settings_status_error(error);
+}
+
 /// Llena las opciones (traducidas) y lo elegido. Se llama al abrir y al cambiar de idioma.
 pub fn show(app: &AppWindow, settings: &Settings) {
     app.set_zoom(nearest(&zoom::LEVELS, settings.zoom));
+    app.set_auto_next(settings.auto_next);
+    app.set_fill_screen(settings.fill_screen);
+    app.set_episode_notices(settings.episode_notices);
+    calendar::set_notices(settings.episode_notices);
+
+    app.set_library_sorts(model(
+        LIBRARY_SORTS
+            .iter()
+            .map(|(_, name)| tr(name).to_string())
+            .collect(),
+    ));
+    app.set_library_sort(
+        LIBRARY_SORTS
+            .iter()
+            .position(|(key, _)| *key == settings.library_sort)
+            .unwrap_or(0) as i32,
+    );
+    app.set_library_unwatched(settings.library_unwatched);
+    bridge::library_options(&settings.library_sort, settings.library_unwatched);
 
     let languages = sorted_languages();
     let names = || languages.iter().map(|key| tr(key).to_string());
@@ -120,7 +149,7 @@ pub fn connect(app: &AppWindow, settings: Rc<RefCell<Settings>>) {
     let change = {
         let weak = app.as_weak();
         let settings = settings.clone();
-        move |edit: &dyn Fn(&mut Settings)| {
+        move |at: &str, edit: &dyn Fn(&mut Settings)| {
             let Some(app) = weak.upgrade() else { return };
             let result = {
                 let mut settings = settings.borrow_mut();
@@ -131,8 +160,7 @@ pub fn connect(app: &AppWindow, settings: Rc<RefCell<Settings>>) {
                 Ok(()) => (String::new(), false),
                 Err(e) => (trf("Couldn't save the setting: {}", &[&e]), true),
             };
-            app.set_settings_status(message.into());
-            app.set_settings_status_error(error);
+            status(&app, at, &message, error);
             show(&app, &settings.borrow());
             playback::settings_changed();
         }
@@ -145,10 +173,36 @@ pub fn connect(app: &AppWindow, settings: Rc<RefCell<Settings>>) {
             let Some(&level) = zoom::LEVELS.get(index as usize) else {
                 return;
             };
-            change(&|s| s.zoom = level);
+            change("zoom", &|s| s.zoom = level);
             if let Some(app) = weak.upgrade() {
                 zoom::set(&app, level);
             }
+        }
+    });
+    // Interruptores: el nombre lo manda `settings.slint`.
+    app.on_set_option({
+        let change = change.clone();
+        move |name, on| match name.as_str() {
+            "auto-next" => change("player", &|s| s.auto_next = on),
+            "fill-screen" => change("player", &|s| s.fill_screen = on),
+            "episode-notices" => change("notices", &|s| s.episode_notices = on),
+            _ => {}
+        }
+    });
+    app.on_select_library_sort({
+        let change = change.clone();
+        move |index| {
+            if let Some((key, _)) = LIBRARY_SORTS.get(index as usize) {
+                change("library", &|s| s.library_sort = key.to_string());
+            }
+        }
+    });
+    app.on_toggle_library_unwatched({
+        let change = change.clone();
+        move || {
+            change("library", &|s| s.library_unwatched = !s.library_unwatched);
+            // Para saber qué series tienen episodios sin ver hacen falta sus fichas.
+            calendar::fetch();
         }
     });
     app.on_select_sub_language({
@@ -161,7 +215,7 @@ pub fn connect(app: &AppWindow, settings: Rc<RefCell<Settings>>) {
                     .get(i as usize - 2)
                     .map(|key| key.to_string()),
             };
-            change(&|s| s.subtitle_language = value.clone());
+            change("player", &|s| s.subtitle_language = value.clone());
         }
     });
     app.on_select_audio_language({
@@ -171,14 +225,14 @@ pub fn connect(app: &AppWindow, settings: Rc<RefCell<Settings>>) {
                 .then(|| sorted_languages().get(index as usize - 1).copied())
                 .flatten()
                 .map(str::to_string);
-            change(&|s| s.audio_language = value.clone());
+            change("player", &|s| s.audio_language = value.clone());
         }
     });
     app.on_select_sub_size({
         let change = change.clone();
         move |index| {
             if let Some(&size) = SUB_SIZES.get(index as usize) {
-                change(&|s| s.subtitle_scale = size);
+                change("player", &|s| s.subtitle_scale = size);
             }
         }
     });
@@ -186,7 +240,7 @@ pub fn connect(app: &AppWindow, settings: Rc<RefCell<Settings>>) {
         let change = change.clone();
         move |index| {
             if let Some((key, ..)) = SUB_COLORS.get(index as usize) {
-                change(&|s| s.subtitle_color = key.to_string());
+                change("player", &|s| s.subtitle_color = key.to_string());
             }
         }
     });
@@ -194,13 +248,13 @@ pub fn connect(app: &AppWindow, settings: Rc<RefCell<Settings>>) {
         let change = change.clone();
         move |index| {
             if let Some((key, _)) = SUB_BACKGROUNDS.get(index as usize) {
-                change(&|s| s.subtitle_background = key.to_string());
+                change("player", &|s| s.subtitle_background = key.to_string());
             }
         }
     });
     app.on_select_watched_percent(move |index| {
         if let Some(&percent) = WATCHED_PERCENTS.get(index as usize) {
-            change(&|s| s.watched_percent = percent);
+            change("player", &|s| s.watched_percent = percent);
         }
     });
 }

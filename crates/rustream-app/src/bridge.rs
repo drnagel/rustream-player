@@ -91,7 +91,15 @@ pub(crate) struct Bridge {
 
     /// Filtro de la biblioteca: 0 = todo, 1 = películas, 2 = series.
     library_filter: i32,
+    /// Orden (clave de `settings::LIBRARY_SORTS`) y si se muestra solo lo no visto.
+    library_sort: String,
+    library_unwatched: bool,
     library_key: String,
+
+    /// Títulos parecidos al abierto: para cuál se pidieron y los que llegaron.
+    similar_of: String,
+    similar: Vec<MetaItemPreview>,
+    similar_key: String,
 
     /// Descubrir: los pedidos de cada chip (tipo, catálogo y género), para elegirlos.
     discover_types: Vec<ResourceRequest>,
@@ -136,6 +144,11 @@ pub fn start(app: &AppWindow, runtime: CoreRuntime, rx: Receiver<CoreEvent>, cac
             stream_sort: 0,
             addons_key: String::new(),
             library_filter: 0,
+            library_sort: String::new(),
+            library_unwatched: false,
+            similar_of: String::new(),
+            similar: vec![],
+            similar_key: String::new(),
             library_key: String::new(),
             discover_types: vec![],
             discover_catalogs: vec![],
@@ -219,6 +232,7 @@ pub fn start(app: &AppWindow, runtime: CoreRuntime, rx: Receiver<CoreEvent>, cac
             dispatch(actions::load_discover(Some(request)));
         }
     });
+    app.on_similar_toggled(schedule_refresh);
     app.on_discover_load_more(|| dispatch(actions::discover_next_page()));
     app.on_select_library_filter(|filter| {
         with(|b| {
@@ -226,6 +240,19 @@ pub fn start(app: &AppWindow, runtime: CoreRuntime, rx: Receiver<CoreEvent>, cac
             b.library_key.clear();
         });
         schedule_refresh();
+    });
+    let weak = app.as_weak();
+    app.on_open_similar(move |title| {
+        let Some(app) = weak.upgrade() else { return };
+        crate::history::open_from_detail(&app, &title);
+        open_title(title);
+    });
+    let weak = app.as_weak();
+    app.on_search_person(move |name| {
+        let Some(app) = weak.upgrade() else { return };
+        app.set_search_query(name.clone());
+        search(name);
+        app.set_page(3);
     });
     app.on_select_sort(|index| {
         with(|b| {
@@ -330,11 +357,21 @@ pub(crate) fn language_changed() {
             &mut b.addons_key,
             &mut b.library_key,
             &mut b.discover_key,
+            &mut b.similar_key,
         ] {
             key.clear();
         }
     });
     crate::calendar::language_changed();
+    schedule_refresh();
+}
+
+/// Orden y filtro de la biblioteca (de los ajustes).
+pub(crate) fn library_options(sort: &str, unwatched: bool) {
+    with(|b| {
+        b.library_sort = sort.to_string();
+        b.library_unwatched = unwatched;
+    });
     schedule_refresh();
 }
 
@@ -363,7 +400,14 @@ fn open_title(title: Title) {
         b.streams.clear();
         b.seasons.clear();
         b.selected_season = 0;
+        b.similar_of.clear();
+        b.similar.clear();
+        b.similar_key.clear();
         if let Some(app) = b.app.upgrade() {
+            app.set_directors(ModelRc::default());
+            app.set_cast_names(ModelRc::default());
+            app.set_similar(ModelRc::default());
+            app.set_show_similar(false);
             app.set_selected(title.clone());
             app.set_detail_status(SharedString::new());
             app.set_is_series(title.kind == "series");
@@ -393,6 +437,7 @@ fn search(query: SharedString) {
         b.search_rows.set_vec(vec![]);
         if let Some(app) = b.app.upgrade() {
             app.set_search_status(tr("Searching…").into());
+            app.set_searched(query.as_str().into());
         }
     });
     dispatch(actions::search(&query));
@@ -609,6 +654,7 @@ impl Bridge {
         );
         sync_rows(&self.rows, &mut self.row_keys, rows);
         crate::calendar::refresh(self, &app, &model);
+        crate::calendar::refresh_notices(self, &app, &model);
 
         // Búsqueda
         if model.search.selected.is_some() {
@@ -790,12 +836,26 @@ impl Bridge {
             .filter(|item| !item.removed && !item.temp)
             .filter(|item| kind.is_none_or(|k| item.r#type == k))
             .collect();
-        // Lo último que se agregó o se miró, primero.
-        items.sort_by_key(|item| std::cmp::Reverse(item.mtime));
+        let any = !items.is_empty();
+        if self.library_unwatched {
+            // Una serie está vista si no quedan episodios estrenados sin ver.
+            items.retain(|item| {
+                !crate::calendar::all_watched(item).unwrap_or_else(|| item.watched())
+            });
+        }
+        match self.library_sort.as_str() {
+            "name" => items.sort_by_cached_key(|item| item.name.to_lowercase()),
+            // Lo que nunca se miró, al final.
+            "watched" => items.sort_by_key(|item| {
+                std::cmp::Reverse((item.state.last_watched, item.ctime.unwrap_or(item.mtime)))
+            }),
+            _ => items.sort_by_key(|item| std::cmp::Reverse(item.ctime.unwrap_or(item.mtime))),
+        }
         let titles: Vec<Title> = items.iter().map(|i| self.library_title(i)).collect();
         let key = format!(
-            "{}|{}",
+            "{}|{}|{}",
             self.library_filter,
+            self.library_unwatched,
             titles
                 .iter()
                 .map(|t| format!(
@@ -814,6 +874,8 @@ impl Bridge {
         app.set_library_status(
             if !titles.is_empty() {
                 ""
+            } else if any {
+                tr("You've already watched everything here.")
             } else if kind.is_some() {
                 tr("There are no titles of this type in your library.")
             } else {
@@ -942,7 +1004,16 @@ impl Bridge {
                 if key != self.detail_key {
                     self.detail_key = key;
                     app.set_selected(title);
+                    let names = |list: Vec<String>| {
+                        ModelRc::new(VecModel::from(
+                            list.into_iter().map(SharedString::from).collect::<Vec<_>>(),
+                        ))
+                    };
+                    let (directors, cast) = crate::related::people(&meta.preview);
+                    app.set_directors(names(directors));
+                    app.set_cast_names(names(cast));
                 }
+                self.refresh_similar(app, &meta.preview, addons);
                 app.set_detail_status(SharedString::new());
             }
             None => {
@@ -1254,6 +1325,55 @@ impl Bridge {
                     _ => None,
                 }),
             });
+        }
+    }
+
+    /// Títulos parecidos: se piden una vez por título; los pósters llegan después.
+    fn refresh_similar(&mut self, app: &AppWindow, meta: &MetaItemPreview, addons: &[Descriptor]) {
+        if self.similar_of != meta.id {
+            self.similar_of = meta.id.clone();
+            self.similar.clear();
+            self.similar_key.clear();
+            let urls = crate::related::similar_urls(addons, meta);
+            if !urls.is_empty() {
+                let meta = meta.clone();
+                DesktopEnv::spawn(async move {
+                    let id = meta.id.clone();
+                    let items = crate::related::similar(meta, urls).await;
+                    let _ = slint::invoke_from_event_loop(move || {
+                        with(|b| {
+                            if b.similar_of == id {
+                                b.similar = items;
+                            }
+                        });
+                        schedule_refresh();
+                    });
+                });
+            }
+        }
+        // La cantidad alcanza para mostrar el botón; los pósters se bajan al abrir la lista.
+        let shown = app.get_show_similar();
+        let items = self.similar.clone();
+        let titles: Vec<Title> = items
+            .iter()
+            .map(|item| {
+                if shown {
+                    self.title(item)
+                } else {
+                    Title::default()
+                }
+            })
+            .collect();
+        let key = format!(
+            "{}|{}|{shown}|{}|{}",
+            meta.id,
+            titles.len(),
+            titles.iter().filter(|t| t.has_poster).count(),
+            titles.iter().filter(|t| t.watched).count()
+        );
+        if key != self.similar_key {
+            self.similar_key = key;
+            app.set_similar(ModelRc::new(VecModel::from(titles)));
         }
     }
 

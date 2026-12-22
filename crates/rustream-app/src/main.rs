@@ -1,10 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod addons;
+mod awake;
+mod backup;
 mod bridge;
 mod calendar;
 mod cast;
 mod downloads;
+mod embedded_subs;
 mod flags;
 mod history;
 mod i18n;
@@ -12,12 +15,16 @@ mod images;
 mod links;
 #[cfg(target_os = "macos")]
 mod macos;
+mod media_keys;
 mod mouse;
+mod next_source;
 mod open_link;
 mod playback;
+mod related;
 mod settings;
 mod settings_page;
 mod streams;
+mod suggest;
 mod updates;
 mod window_size;
 mod zoom;
@@ -74,10 +81,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         cache_root.join("torrents")
     };
-    let settings = std::rc::Rc::new(std::cell::RefCell::new(settings::Settings::load(&{
-        std::fs::create_dir_all(&data_dir)?;
-        data_dir.clone()
-    })));
+    std::fs::create_dir_all(&data_dir)?;
+    // Una copia de seguridad que se eligió restaurar se aplica antes de leer nada.
+    backup::apply_pending(&data_dir);
+    let settings = std::rc::Rc::new(std::cell::RefCell::new(settings::Settings::load(&data_dir)));
     // La carpeta elegida en Ajustes, si sigue existiendo (por ejemplo, un disco desconectado).
     let torrent_dir = settings
         .borrow()
@@ -89,7 +96,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if settings.borrow().clear_cache_on_exit {
         rustream_server::clear_cache_dir(&torrent_dir);
     }
-    downloads::init(data_dir.clone(), torrent_dir.clone());
+    // Lo que se eligió hacer con la carpeta anterior, si la nueva es la que se va a usar (y no un
+    // disco que hoy no está conectado).
+    let old_cache = settings.borrow().old_cache.clone().filter(|(old, _)| {
+        let chosen = settings.borrow().torrent_dir.clone();
+        *old != torrent_dir && chosen.unwrap_or_else(|| default_torrent_dir.clone()) == torrent_dir
+    });
+    let moving_from = old_cache
+        .as_ref()
+        .filter(|(_, action)| *action == settings::OldCache::Move)
+        .map(|(old, _)| old.clone());
+    downloads::init(data_dir.clone(), torrent_dir.clone(), moving_from);
     DesktopEnv::init(data_dir)?;
     let (runtime, rx) = rustream_env::model::start_runtime()?;
 
@@ -103,6 +120,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     bridge::start(&app, runtime, rx, cache_dir);
     addons::connect(&app);
     calendar::connect(&app);
+    suggest::connect(&app);
+    backup::connect(&app);
     connect_settings(&app, settings.clone());
     connect_cache_settings(&app, settings.clone(), default_torrent_dir);
     settings_page::connect(&app, settings.clone());
@@ -138,6 +157,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             None
         }
     };
+    if let Some((old, action)) = old_cache {
+        finish_cache_change(old, action, torrent_dir.clone());
+    }
     history::install(&app);
     let _mouse_timer = mouse::install(&app);
     let _playback_timer = playback::init(&app, player.clone(), server, settings.clone());
@@ -152,12 +174,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     // Un enlace pegado (magnet, infoHash o URL de video) se reproduce sin pasar por un addon.
-    app.on_open_link({
+    let play_link = {
         let weak = app.as_weak();
-        move |text| {
-            let (Some(link), Some(app)) = (open_link::parse(&text), weak.upgrade()) else {
-                return false;
-            };
+        move |link: open_link::Link| {
+            let Some(app) = weak.upgrade() else { return };
             app.set_link_item(Title {
                 name: link.title().into(),
                 ..Default::default()
@@ -166,7 +186,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let page = app.get_page();
             app.set_player_return_page(if page == 2 { 0 } else { page });
             playback::play_url(&link.play_url());
-            true
+        }
+    };
+    app.on_open_link({
+        let play_link = play_link.clone();
+        move |text| {
+            let link = open_link::parse(&text);
+            let found = link.is_some();
+            link.into_iter().for_each(&play_link);
+            found
+        }
+    });
+    app.on_open_file({
+        let play_link = play_link.clone();
+        move || {
+            let file = rfd::FileDialog::new()
+                .set_title(tr("Open a video"))
+                .add_filter(tr("Videos"), &open_link::VIDEO_EXTENSIONS)
+                .pick_file();
+            if let Some(path) = file {
+                play_link(open_link::Link::File(path));
+            }
+        }
+    });
+    // Un archivo que se soltó sobre la ventana: un video se abre; unos subtítulos se cargan en lo
+    // que se está viendo.
+    app.on_drop_file({
+        let weak = app.as_weak();
+        move |path| {
+            let path = std::path::PathBuf::from(path.as_str());
+            if !path.is_file() {
+                return;
+            }
+            let watching = weak.upgrade().is_some_and(|app| app.get_page() == 2);
+            if watching && open_link::is_subtitle(&path) {
+                playback::add_subtitle_file(&path);
+            } else if open_link::is_video(&path) {
+                play_link(open_link::Link::File(path));
+            }
         }
     });
     app.on_play_first(|| {
@@ -328,8 +385,7 @@ fn connect_settings(
                 Ok(()) => (String::new(), false),
                 Err(e) => (trf("Couldn't save the setting: {}", &[&e]), true),
             };
-            app.set_settings_status(message.into());
-            app.set_settings_status_error(error);
+            settings_page::status(&app, "language", &message, error);
             app.invoke_refresh_cache_usage();
             settings_page::show(&app, &settings);
             bridge::language_changed();
@@ -353,7 +409,7 @@ fn connect_settings(
     let save_torrent_setting = {
         let weak = app.as_weak();
         let settings = settings.clone();
-        move |change: &dyn Fn(&mut settings::Settings)| {
+        move |at: &str, change: &dyn Fn(&mut settings::Settings)| {
             let Some(app) = weak.upgrade() else { return };
             let mut settings = settings.borrow_mut();
             change(&mut settings);
@@ -364,8 +420,7 @@ fn connect_settings(
                 ),
                 Err(e) => (trf("Couldn't save the setting: {}", &[&e]), true),
             };
-            app.set_settings_status(message.into());
-            app.set_settings_status_error(error);
+            settings_page::status(&app, at, &message, error);
         }
     };
     app.on_select_cache_size({
@@ -375,7 +430,7 @@ fn connect_settings(
             let Some(&gb) = settings::CACHE_SIZES_GB.get(index as usize) else {
                 return;
             };
-            save(&|s| s.cache_limit_gb = gb);
+            save("cache-size", &|s| s.cache_limit_gb = gb);
             if let Some(app) = weak.upgrade() {
                 app.set_cache_size(index);
             }
@@ -388,7 +443,7 @@ fn connect_settings(
             let Some(&minutes) = settings::IDLE_MINUTES.get(index as usize) else {
                 return;
             };
-            save(&|s| s.idle_minutes = minutes);
+            save("idle-time", &|s| s.idle_minutes = minutes);
             if let Some(app) = weak.upgrade() {
                 app.set_idle_time(index);
             }
@@ -420,12 +475,11 @@ fn connect_settings(
                     ),
                 };
                 app.set_stremio_links(enable);
-                app.set_settings_status(message.into());
-                app.set_settings_status_error(false);
+                settings_page::status(&app, "links", &message, false);
             }
             Err(e) => {
-                app.set_settings_status(trf("Couldn't change the option: {}", &[&e]).into());
-                app.set_settings_status_error(true);
+                let message = trf("Couldn't change the option: {}", &[&e]);
+                settings_page::status(&app, "links", &message, true);
             }
         }
     });
@@ -454,10 +508,9 @@ fn connect_cache_settings(
 
     let status = {
         let weak = app.as_weak();
-        move |message: String, error: bool| {
+        move |at: &str, message: String, error: bool| {
             if let Some(app) = weak.upgrade() {
-                app.set_settings_status(message.into());
-                app.set_settings_status_error(error);
+                settings_page::status(&app, at, &message, error);
             }
         }
     };
@@ -489,6 +542,41 @@ fn connect_cache_settings(
     refresh_usage();
     app.on_refresh_cache_usage(refresh_usage.clone());
 
+    // Después de cambiar la carpeta: si la que está en uso tiene torrents, qué hacer con ellos.
+    let offer_old = {
+        let weak = app.as_weak();
+        let settings = settings.clone();
+        let default_dir = default_dir.clone();
+        move || {
+            let (Some(app), Some(in_use)) = (weak.upgrade(), playback::torrent_cache_dir()) else {
+                return;
+            };
+            let mut settings = settings.borrow_mut();
+            let chosen = settings.torrent_dir.as_ref().unwrap_or(&default_dir);
+            if *chosen == in_use {
+                // Se volvió a la carpeta de antes: no queda nada por hacer.
+                if settings.old_cache.take().is_some() {
+                    let _ = settings.save();
+                }
+                app.set_old_cache_usage("".into());
+                app.set_old_cache_choice(0);
+                return;
+            }
+            let weak = weak.clone();
+            std::thread::spawn(move || {
+                let used = rustream_server::cache_usage(&in_use);
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    let text = if used == 0 {
+                        String::new()
+                    } else {
+                        streams::format_size(used)
+                    };
+                    app.set_old_cache_usage(text.into());
+                });
+            });
+        }
+    };
+
     app.on_clear_cache({
         let weak = app.as_weak();
         let status = status.clone();
@@ -505,14 +593,14 @@ fn connect_cache_settings(
                     } else {
                         trf("Freed {}.", &[&streams::format_size(freed)])
                     };
-                    app.set_settings_status(message.into());
-                    app.set_settings_status_error(false);
+                    settings_page::status(&app, "cache-usage", &message, false);
                     refresh_usage();
                 });
             });
             if !started {
                 app.set_cache_clearing(false);
-                status(tr("The torrent server isn't running.").into(), true);
+                let message = tr("The torrent server isn't running.");
+                status("cache-usage", message.into(), true);
             }
         }
     });
@@ -520,12 +608,12 @@ fn connect_cache_settings(
     let save = {
         let settings = settings.clone();
         let status = status.clone();
-        move |change: &dyn Fn(&mut settings::Settings), message: &str| {
+        move |at: &str, change: &dyn Fn(&mut settings::Settings), message: &str| {
             let mut settings = settings.borrow_mut();
             change(&mut settings);
             match settings.save() {
-                Ok(()) => status(message.to_string(), false),
-                Err(e) => status(trf("Couldn't save the setting: {}", &[&e]), true),
+                Ok(()) => status(at, message.to_string(), false),
+                Err(e) => status(at, trf("Couldn't save the setting: {}", &[&e]), true),
             }
         }
     };
@@ -539,7 +627,7 @@ fn connect_cache_settings(
             } else {
                 tr("Done: the torrent cache is kept when Rustream closes.")
             };
-            save(&|s| s.clear_cache_on_exit = on, message);
+            save("clear-on-exit", &|s| s.clear_cache_on_exit = on, message);
             if let Some(app) = weak.upgrade() {
                 app.set_clear_on_exit(on);
             }
@@ -550,6 +638,8 @@ fn connect_cache_settings(
         let save = save.clone();
         let show_dir = show_dir.clone();
         let default_dir = default_dir.clone();
+        let offer_old = offer_old.clone();
+        let settings = settings.clone();
         move || {
             let current = settings.borrow().torrent_dir.clone();
             let start = current.unwrap_or_else(|| default_dir.clone());
@@ -562,19 +652,78 @@ fn connect_cache_settings(
             };
             let chosen = (dir != default_dir).then_some(dir);
             save(
+                "cache-dir",
                 &|s| s.torrent_dir = chosen.clone(),
                 tr("Saved. The new folder is used the next time you open Rustream."),
             );
             show_dir();
+            offer_old();
         }
     });
 
-    app.on_reset_cache_dir(move || {
-        save(
-            &|s| s.torrent_dir = None,
-            tr("Saved. The default folder is used again the next time you open Rustream."),
-        );
-        show_dir();
+    app.on_reset_cache_dir({
+        let save = save.clone();
+        let offer_old = offer_old.clone();
+        move || {
+            save(
+                "cache-dir",
+                &|s| s.torrent_dir = None,
+                tr("Saved. The default folder is used again the next time you open Rustream."),
+            );
+            show_dir();
+            offer_old();
+        }
+    });
+
+    // Se hace al volver a abrir: hasta entonces el servidor sigue usando la carpeta anterior.
+    app.on_choose_old_cache({
+        let weak = app.as_weak();
+        move |choice| {
+            let (Some(app), Some(old)) = (weak.upgrade(), playback::torrent_cache_dir()) else {
+                return;
+            };
+            let (action, message) = match choice {
+                1 => (
+                    Some(settings::OldCache::Move),
+                    tr("Saved. They'll be moved the next time you open Rustream."),
+                ),
+                2 => (
+                    Some(settings::OldCache::Delete),
+                    tr("Saved. They'll be deleted the next time you open Rustream."),
+                ),
+                _ => (None, tr("Saved. They'll stay in the previous folder.")),
+            };
+            save(
+                "cache-dir",
+                &|s| s.old_cache = action.map(|action| (old.clone(), action)),
+                message,
+            );
+            app.set_old_cache_choice(choice);
+        }
+    });
+}
+
+/// Mueve o borra los torrents de la carpeta anterior de la caché, si se eligió en Ajustes.
+/// Corre en otro hilo: entre discos puede tardar. Si se corta, sigue la próxima vez.
+fn finish_cache_change(
+    old: std::path::PathBuf,
+    action: settings::OldCache,
+    new: std::path::PathBuf,
+) {
+    std::thread::spawn(move || {
+        let result = match action {
+            settings::OldCache::Move => rustream_server::move_cache_dir(&old, &new),
+            settings::OldCache::Delete => {
+                rustream_server::clear_cache_dir(&old);
+                Ok(())
+            }
+        };
+        match result {
+            Ok(()) => {
+                let _ = slint::invoke_from_event_loop(playback::old_cache_done);
+            }
+            Err(error) => eprintln!("[cache] no se pudo pasar la caché anterior: {error}"),
+        }
     });
 }
 
