@@ -162,4 +162,7 @@
     <string name="mark_season_watched">Marcar temporada como vista</string>
     <string name="mark_season_unwatched">Marcar temporada como no vista</string>
     <string name="hold_to_mark">Mantené OK para marcar un episodio</string>
+    <string name="interface_section">Interfaz</string>
+    <string name="interface_language">Idioma de la interfaz</string>
+    <string name="interface_language_help">Automático usa el idioma del sistema.</string>
 </resources>

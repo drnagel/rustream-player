@@ -1,5 +1,6 @@
 package io.github.drnagel.rustreamtv.ui
 
+import android.app.Activity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -74,6 +76,9 @@ fun SettingsScreen() {
                 Updates.setAutomatic(context, !automatic)
             }
         }
+
+        item { Section(R.string.interface_section) }
+        item { InterfaceLanguageRow() }
 
         item { Section(R.string.player) }
         item {
@@ -178,10 +183,17 @@ private fun SwitchRow(title: String, help: String?, on: Boolean, onClick: () -> 
 
 /** Un ajuste con varias opciones: OK abre la lista, pegada al borde derecho del renglón. */
 @Composable
-private fun ChoiceRow(title: String, help: String?, options: List<String>, selected: Int, onPick: (Int) -> Unit) {
+private fun ChoiceRow(
+    title: String,
+    help: String?,
+    options: List<String>,
+    selected: Int,
+    modifier: Modifier = Modifier,
+    onPick: (Int) -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
     Box(Modifier.width(ColumnWidth)) {
-        SettingRow(title, help, onClick = { open = true }) {
+        SettingRow(title, help, onClick = { open = true }, modifier = modifier) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(options.getOrNull(selected).orEmpty(), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 StrokeIcon(Icons.CHEVRON_DOWN, Palette.Soft, 12.dp)
@@ -191,6 +203,36 @@ private fun ChoiceRow(title: String, help: String?, options: List<String>, selec
             DropdownList(options, selected, 240.dp, Alignment.TopEnd, onPick) { open = false }
         }
     }
+}
+
+/** El idioma de la interfaz. Los nombres van en su propio idioma, para encontrar el de uno. */
+@Composable
+private fun InterfaceLanguageRow() {
+    val activity = LocalContext.current as? Activity ?: return
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        if (!InterfaceLanguage.reopening) return@LaunchedEffect
+        InterfaceLanguage.reopening = false
+        // La primera vez, la lista manda el foco a su primer renglón; ya adentro, no.
+        repeat(2) {
+            withFrameNanos { }
+            runCatching { focus.requestFocus() }
+        }
+    }
+    val current = remember { InterfaceLanguage.current(activity) }
+    ChoiceRow(
+        stringResource(R.string.interface_language),
+        stringResource(R.string.interface_language_help),
+        InterfaceLanguage.entries.map {
+            when (it) {
+                InterfaceLanguage.AUTOMATIC -> stringResource(R.string.language_default)
+                InterfaceLanguage.ENGLISH -> "English"
+                InterfaceLanguage.SPANISH -> "Español"
+            }
+        },
+        current.ordinal,
+        Modifier.focusRequester(focus),
+    ) { InterfaceLanguage.set(activity, InterfaceLanguage.entries[it]) }
 }
 
 @Composable
