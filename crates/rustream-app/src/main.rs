@@ -139,7 +139,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     title_prefs::init(&data_dir);
     addons::init(&data_dir);
-    downloads::init(data_dir.clone(), torrent_dir.clone(), moving_from);
+    downloads::init(data_dir.clone(), torrent_dir.clone(), moving_from, away);
     DesktopEnv::init(data_dir.clone(), catalog_dir)?;
     let (runtime, rx) = rustream_env::model::start_runtime()?;
 

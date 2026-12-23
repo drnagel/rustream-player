@@ -21,6 +21,9 @@ struct Downloads {
     /// Carpeta anterior de la caché, mientras se mueven sus torrents a la nueva.
     moving_from: Option<PathBuf>,
     progress: HashMap<String, f32>,
+    /// Lo anotado de la carpeta elegida, si hoy no está (un disco desconectado): no se muestra y
+    /// se vuelve a guardar tal cual.
+    away: HashMap<String, f32>,
     dirty: bool,
     saved_at: Option<Instant>,
 }
@@ -74,19 +77,24 @@ pub fn moved() {
     forget_missing();
 }
 
-/// Lee lo guardado. `torrent_dir` es la caché de torrents (una carpeta por infoHash).
-pub fn init(data_dir: PathBuf, torrent_dir: PathBuf, moving_from: Option<PathBuf>) {
+/// Lee lo guardado. `torrent_dir` es la caché de torrents (una carpeta por infoHash); `away`, si
+/// es la de siempre porque la elegida hoy no está.
+pub fn init(data_dir: PathBuf, torrent_dir: PathBuf, moving_from: Option<PathBuf>, away: bool) {
     let file = data_dir.join(FILE);
-    let progress = std::fs::read(&file)
+    let saved: HashMap<String, f32> = std::fs::read(&file)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
+    let (away, progress) = saved.into_iter().partition(|(key, _)| {
+        away && !parse_key(key).is_some_and(|(hash, _)| torrent_dir.join(hash).is_dir())
+    });
     DOWNLOADS.with(|d| {
         *d.borrow_mut() = Downloads {
             file,
             torrent_dir,
             moving_from,
             progress,
+            away,
             ..Default::default()
         }
     });
@@ -129,7 +137,9 @@ fn save(d: &mut Downloads) {
             dir.join(hash).is_dir() || old.as_ref().is_some_and(|o| o.join(hash).is_dir())
         })
     });
-    if let Ok(json) = serde_json::to_vec(&d.progress) {
+    let mut all = d.progress.clone();
+    all.extend(d.away.clone());
+    if let Ok(json) = serde_json::to_vec(&all) {
         let _ = std::fs::write(&d.file, json);
     }
     d.dirty = false;
@@ -159,7 +169,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rustream-downloads-{}", std::process::id()));
         let torrents = dir.join("torrents");
         std::fs::create_dir_all(torrents.join("aa")).unwrap();
-        init(dir.clone(), torrents.clone(), None);
+        init(dir.clone(), torrents.clone(), None, false);
         record("AA", Some(3), 0.5);
         record("aa", Some(3), 0.2);
         record("bb", None, 1.0);
@@ -167,7 +177,13 @@ mod tests {
         // "bb" no tiene carpeta en la caché.
         assert_eq!(get("bb", None), None);
         flush();
-        init(dir.clone(), torrents.clone(), None);
+        init(dir.clone(), torrents.clone(), None, false);
+        assert_eq!(get("aa", Some(3)), Some(0.5));
+        // La carpeta elegida no está: no se muestra, pero tampoco se pierde.
+        init(dir.clone(), dir.join("otra"), None, true);
+        assert_eq!(get("aa", Some(3)), None);
+        flush();
+        init(dir.clone(), torrents.clone(), None, false);
         assert_eq!(get("aa", Some(3)), Some(0.5));
         // Se vació la caché y el torrent se abrió de nuevo: lo bajado antes ya no vale.
         std::fs::remove_dir_all(torrents.join("aa")).unwrap();
