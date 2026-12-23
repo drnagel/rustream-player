@@ -300,7 +300,12 @@ impl Drop for Server {
 
 /// Lo que ocupan en disco los torrents guardados en `dir` (puede tardar con muchos archivos).
 pub fn cache_usage(dir: &Path) -> u64 {
-    files::cache_usage(dir)
+    cache_usage_except(dir, &HashSet::new())
+}
+
+/// Como [`cache_usage`], pero sin contar los torrents de `keep` (infoHash en minúsculas).
+pub fn cache_usage_except(dir: &Path, keep: &HashSet<String>) -> u64 {
+    files::cache_usage(dir, keep)
 }
 
 /// Borra todos los torrents guardados en `dir` (con el servidor detenido, por ejemplo al cerrar
@@ -318,7 +323,12 @@ pub fn clear_cache_dir_except(dir: &Path, keep: &HashSet<String>) -> u64 {
 /// ya está en `to` se deja como está y se borra el de `from`. Ninguna de las otras cosas que haya
 /// en esas carpetas se toca. `from` no puede ser la caché de un servidor en marcha.
 pub fn move_cache_dir(from: &Path, to: &Path) -> std::io::Result<()> {
-    files::move_cache(from, to)
+    files::move_cache(from, to, None)
+}
+
+/// Como [`move_cache_dir`], pero solo pasa los torrents de `only` (infoHash en minúsculas).
+pub fn move_cached_torrents(from: &Path, to: &Path, only: &HashSet<String>) -> std::io::Result<()> {
+    files::move_cache(from, to, Some(only))
 }
 
 /// Arranca el servidor en un hilo propio, con su runtime de tokio.

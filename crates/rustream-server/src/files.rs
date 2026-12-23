@@ -120,17 +120,24 @@ pub(crate) fn remove_file(path: &Path) -> u64 {
 }
 
 /// Lo que ocupan en disco las carpetas de torrents de la caché.
-pub(crate) fn cache_usage(dir: &Path) -> u64 {
-    hash_dirs(dir)
-        .map(|dirs| dirs.iter().map(|(_, path)| dir_usage(path).0).sum())
-        .unwrap_or(0)
+pub(crate) fn cache_usage(dir: &Path, keep: &HashSet<String>) -> u64 {
+    let dirs = hash_dirs(dir).unwrap_or_default();
+    dirs.iter()
+        .filter(|(hash, _)| !keep.contains(hash))
+        .map(|(_, path)| dir_usage(path).0)
+        .sum()
 }
 
 /// Nombre de una carpeta a medio copiar (no es un infoHash, así que nadie la toma por buena).
 const PARTIAL_PREFIX: &str = ".rustream-moving-";
 
-/// Pasa las carpetas de torrents de `from` a `to`. Si algo falla, lo que falta queda en `from`.
-pub(crate) fn move_cache(from: &Path, to: &Path) -> std::io::Result<()> {
+/// Pasa las carpetas de torrents de `from` a `to` (solo las de `only`, si se indica). Si algo
+/// falla, lo que falta queda en `from`.
+pub(crate) fn move_cache(
+    from: &Path,
+    to: &Path,
+    only: Option<&HashSet<String>>,
+) -> std::io::Result<()> {
     if !from.is_dir() {
         return Ok(());
     }
@@ -141,6 +148,9 @@ pub(crate) fn move_cache(from: &Path, to: &Path) -> std::io::Result<()> {
     }
     let mut result = Ok(());
     for (name, source) in hash_dirs(from)? {
+        if only.is_some_and(|only| !only.contains(&name.to_ascii_lowercase())) {
+            continue;
+        }
         if let Err(error) = move_dir(&source, &to.join(&name), &to.join(partial_name(&name))) {
             result = Err(error);
         }
@@ -328,10 +338,14 @@ mod tests {
         fs::write(to.join(&both).join("b.mkv"), b"nuevo").unwrap();
 
         // La misma carpeta: no se toca nada.
-        move_cache(&from, &from.join("..").join("from")).unwrap();
+        move_cache(&from, &from.join("..").join("from"), None).unwrap();
         assert!(from.join(&one).exists());
 
-        move_cache(&from, &to).unwrap();
+        // Solo las que se piden.
+        move_cache(&from, &to, Some(&HashSet::from([both.clone()]))).unwrap();
+        assert!(from.join(&one).exists() && !from.join(&both).exists());
+
+        move_cache(&from, &to, None).unwrap();
         assert_eq!(
             fs::read(to.join(&one).join("Season 1").join("a.mkv")).unwrap(),
             b"uno"
@@ -340,7 +354,7 @@ mod tests {
         assert!(!from.join(&one).exists() && !from.join(&both).exists());
         assert!(from.join("notas.txt").exists());
         // Una carpeta que ya no existe no es un error.
-        move_cache(&dir.join("nada"), &to).unwrap();
+        move_cache(&dir.join("nada"), &to, None).unwrap();
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -376,7 +390,7 @@ mod tests {
             fs::write(dir.join(name).join("file"), vec![1u8; 64 * 1024]).unwrap();
         }
         fs::write(dir.join("notas.txt"), b"hola").unwrap();
-        assert!(cache_usage(&dir) >= 2 * 64 * 1024);
+        assert!(cache_usage(&dir, &HashSet::new()) >= 2 * 64 * 1024);
 
         let freed = clear_cache(&dir, &HashSet::from([open.clone()])).unwrap();
         assert!(freed >= 64 * 1024);
