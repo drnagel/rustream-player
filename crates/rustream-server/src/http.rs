@@ -398,6 +398,7 @@ pub(crate) fn status(handle: &ManagedTorrent, file: Option<usize>) -> TorrentSta
         },
         peers,
         download_speed,
+        error: stats.error,
     }
 }
 
