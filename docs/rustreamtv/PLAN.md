@@ -91,10 +91,25 @@ The stick has 8 GB in total, so the desktop behavior (unlimited cache, optionall
 
 - A **cache size limit of 4 to 5 GB**, adjustable in Settings within that range, and never more than 80% of the storage that is actually free (raised from 60% on 17 Dec, so the setting has an effect on an 8 GB device) and always leaving 1 GiB free for the system (19 Dec).
 - While playing, **delete the oldest data first** to make room: other torrents first, then parts of the current file that were already played.
-- **Empty the cache when the app starts and when it has been in the background for a while**, because Android doesn't give a reliable "on exit".
+- **Empty the cache when the app starts and when it has been in the background for a while**, because Android doesn't give a reliable "on exit". What was [downloaded by hand](#downloads) is kept.
 - Files that don't fit in the cache (remuxes of tens of GB) should be shown with a warning in the stream list (decided: warn, don't hide). `streams.rs` already detects quality and size.
 
 librqbit doesn't evict pieces of a file that is still being streamed. This needs to be designed in `rustream-server` (the eviction strategy, and how it interacts with librqbit's piece tracking). Direct links and debrid streams don't use the cache and work without these limits.
+
+### Downloads
+
+Holding OK on a source offers to download the whole file before watching it (23 Dec). Only torrents: a direct link says it can't be downloaded.
+
+- **Kept until deleted.** Emptying the cache, trimming it or reopening the app doesn't touch a download, and one that was cut short goes on by itself. The same menu stops it, continues it or deletes it. It also deletes what was left from playing a source by mistake, which stops that torrent at once instead of after three idle minutes. Settings shows how much the downloads take and can delete them all.
+- **Room:** a download reserves its size within the cache limit. One that doesn't fit isn't started and says so, and the "too big" warning of the other sources counts what is reserved.
+- **Speed:** two at a time, at 6 MB/s, or 1 MB/s while the remote is being used (on the H616 box, scrolling the sources at full download speed took 57 ms per frame against 27 ms without it; at 1 MB/s it's 30 ms). They wait while something else plays.
+- **A finished download plays from the disk**, without the torrent server, which would check the whole file first (12 s for 640 MB on the box). It's no longer shared with peers once it's complete.
+- **Season packs:** each episode is a file of the same torrent; deleting one leaves the others.
+- **Continue watching** shows a downloaded title that hasn't been started, without making up any progress, and a series opens at the downloaded episode. From the first play on, the core's own entry takes over. It can be removed from the row like any other, and the download stays.
+- **In the code:** `preload.rs` in `rustream-ffi` (list, turns and state, in `rustream-preloads.json`), and in `rustream-server`: `download`, `stop_download`, `remove`, `keep`, `clear_cache_dir_except`, `Config::keep` and `TorrentStatus::error`.
+- **Limits:** it downloads while the app's process is alive. Android may stop it some time after leaving to the Home screen; it goes on when the app is opened again. There is no foreground service.
+- **Tested on the emulator** with Sintel, *Big Buck Bunny* and *Night of the Living Dead*: download, stop, continue, delete one file of a torrent, delete after playing by mistake, a file that doesn't fit, a direct link, waiting while another video plays, finishing one by watching it, closing the app halfway, emptying the cache and deleting everything. **On the 32-bit box:** *Night of the Living Dead* (1.5 GB): download, stop, reopen the app, continue, play it halfway, finish, play it from the disk (about 3 s to the picture) and delete it.
+- **Not tested:** a full disk in the middle of a download, a real season pack, and how long Android lets it go on after leaving the app.
 
 ## Roadmap
 
@@ -188,7 +203,7 @@ Each step ends with something that runs, merged with CI green (see [`CONTRIBUTIN
    - **Still to do:** R8 (`isMinifyEnabled`) to make the APK smaller.
    - Translations: English and Spanish in `res/values/strings.xml` and `res/values-es/strings.xml`.
 
-7. **Towards 1.0 (started 23 Dec).** `rustream-env`, `rustream-server` and the desktop app aren't touched: what the desktop already had is ported to `rustream-ffi`.
+7. **Towards 1.0 (started 23 Dec).** What the desktop already had is ported to `rustream-ffi`; `rustream-env` and the desktop app aren't touched. `rustream-server` only gets new functions, for [Downloads](#downloads), that the desktop doesn't call.
    - **Audio, subtitles and speed per title:** what's picked in the player is remembered for the film or the whole series (`title_prefs.rs`, `rustream-titles.json`, up to 500 titles) and wins over Settings. Audio is matched by language and track name, so "Latino" isn't confused with "Castellano". The player has a new Speed menu with the desktop's values (0.5x to 2x). An audio track picked before the addons' subtitles arrive is no longer lost when they're added.
    - **Next episode with the same release and language:** a port of the desktop's `next_source.rs`: the same torrent first, then the same release, then a source in the language that's playing. If there's none, the episode's sources are shown instead of changing the language without saying so.
    - **Skip intro and recap:** from the chapters in the file, as on desktop. Media3 doesn't give them, so `chapters.rs` reads the Matroska list over HTTP (64 KB at the start of the file and, if the index points elsewhere, that part), once the video has started. No online service is asked, so a file without named chapters, or an MP4, has nothing to skip. With the controls hidden, OK skips for the first 10 s and Left/Right still seek; with the controls showing it's one more button.
@@ -198,6 +213,7 @@ Each step ends with something that runs, merged with CI green (see [`CONTRIBUTIN
    - **Remove from Continue watching:** holding OK on a card offers to take it out, with a hint next to the row's title. It does what the desktop does: the saved position goes back to the start, and the title stays in the library with its watched episodes. Tested on the emulator: remove, cancel, remove the last one, reopen the app, and a 2.5 s hold (releasing the key doesn't pick anything).
    - **Watched marks:** like on desktop, a film and a whole season have a button to mark them as watched or not, and holding OK on an episode does the same for it. Episodes now show the mark, and how much was seen of the one in progress. A series opens at the episode to go on with instead of the first one. Going up from the episodes lands on the season picker, not on the button, so a stray OK doesn't mark a season. Tested on the emulator: marking and unmarking an episode, a season and a film, a series never started, and that it's kept after closing the app.
    - **Interface language:** Automatic (the system's), English or Spanish, in Settings, like on desktop. It applies at once and is kept; it also changes the names of the languages and the number format. The titles' descriptions come from the addons in their own language. Tested on the emulator between the three options and after closing the app.
+   - **Downloads:** holding OK on a source downloads it before watching it, or deletes what was downloaded. See [Downloads](#downloads).
    - **Fixed on the way:** opening the same episode twice in a row left its sources without playing on OK; the focus could end up on another source when an addon answered late (it follows the source now, and starts on the last used one); Discover kept the titles of an addon that was gone.
    - **Tested on the emulator** with a made-up series (generated video with chapters, three audio tracks and subtitles, from a local test addon) for all of the above, including the end of an episode going on by itself. **On the 32-bit box:** Discover, Addons and Settings, and *Night of the Living Dead* from a torrent, also at 1.5x (10 s, no stutter warnings). Moving through a drop-down there takes 21 ms per frame (median) against 17 ms for the poster grid; opening it has one frame of about 150 ms.
    - **Not tested:** a real torrent whose file has chapters; changing speed with audio passed through to a receiver; the first run after installing, before Android compiles the new screens (their rules were added to the baseline profile).
