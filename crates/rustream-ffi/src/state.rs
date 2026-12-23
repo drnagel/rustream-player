@@ -58,23 +58,16 @@ pub struct HomeState {
 }
 
 /// Un episodio de una serie.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct Episode {
     pub video_id: String,
     pub season: u32,
     pub episode: u32,
     pub title: String,
     pub thumbnail_url: Option<String>,
-}
-
-/// Un addon instalado.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct AddonItem {
-    pub url: String,
-    pub name: String,
-    pub description: Option<String>,
-    /// Los addons protegidos (Cinemeta, etc.) no se pueden desinstalar.
-    pub removable: bool,
+    pub watched: bool,
+    /// Cuánto se vio del que quedó empezado (0 a 1); 0 en los demás y en los vistos.
+    pub progress: f32,
 }
 
 /// Una fuente de la ficha, tal como la da el addon. `index` es lo que se le pasa a
@@ -108,6 +101,8 @@ pub struct StreamItem {
     pub watched: f32,
     /// Cuánto del torrent está bajado (0 a 1); -1 si no se sabe o no es un torrent.
     pub downloaded: f32,
+    /// Para bajarla antes de verla (`DownloadItem::key`); `None` si no es un torrent.
+    pub download_key: Option<String>,
 }
 
 /// La ficha de un título con sus fuentes.
@@ -124,7 +119,11 @@ pub struct DetailsState {
     pub episodes: Vec<Episode>,
     /// El episodio elegido, cuyas fuentes están en `streams`.
     pub video_id: Option<String>,
+    /// El episodio por el que se va (el empezado o el que sigue al último visto).
+    pub current_video_id: Option<String>,
     pub in_library: bool,
+    /// Una película ya vista. En una serie lo dice cada episodio.
+    pub watched: bool,
 }
 
 impl DetailsState {
@@ -140,7 +139,9 @@ impl DetailsState {
             streams: vec![],
             episodes: vec![],
             video_id: None,
+            current_video_id: None,
             in_library: false,
+            watched: false,
         }
     }
 }
@@ -195,15 +196,18 @@ pub fn home_state(catalogs: &[Catalog<MetaItemPreview>], addons: &[Descriptor]) 
                     .find(|c| c.id == id && c.r#type == kind)
             })
             .and_then(|c| c.name.clone());
-        rows.push(CatalogRow {
+        let row = CatalogRow {
             addon_url: page.request.base.to_string(),
             addon_name: addon_name(addons, &page.request.base),
             catalog_id: id.into(),
             catalog_name,
             kind: kind.into(),
             items: items.iter().take(HOME_ROW_ITEMS).map(title_card).collect(),
-        });
+        };
+        rows.push((crate::addons::rank(&page.request.base), row));
     }
+    rows.sort_by_key(|(rank, _)| *rank);
+    let rows: Vec<CatalogRow> = rows.into_iter().map(|(_, row)| row).collect();
     // Sigue en `Loading` mientras falte algún catálogo, aunque ya haya filas: así Kotlin pone
     // el foco inicial recién cuando el orden de las filas no va a cambiar.
     let status = if loading || catalogs.is_empty() {
@@ -247,18 +251,6 @@ pub fn library_cards(library: &LibraryBucket) -> Vec<TitleCard> {
         .collect();
     items.sort_by_key(|i| std::cmp::Reverse(i.mtime));
     items.into_iter().map(library_card).collect()
-}
-
-pub fn addon_items(addons: &[Descriptor]) -> Vec<AddonItem> {
-    addons
-        .iter()
-        .map(|a| AddonItem {
-            url: a.transport_url.to_string(),
-            name: a.manifest.name.clone(),
-            description: a.manifest.description.clone(),
-            removable: !a.flags.protected,
-        })
-        .collect()
 }
 
 /// Una opción de Descubrir (tipo, catálogo o género). En los tipos, `label` es el tipo tal
@@ -330,11 +322,12 @@ pub fn discover_state(
             }
         })
         .collect();
-    let catalogs: Vec<_> = selectable
+    let mut catalogs: Vec<_> = selectable
         .catalogs
         .iter()
         .filter(|c| !c.is_epg_guide)
         .collect();
+    catalogs.sort_by_key(|c| crate::addons::rank(&c.request.base));
     // Sin nombre en el manifest, el core usa el id del catálogo ("publicdomainmovies"): ahí se
     // muestra el nombre del addon, como en las filas de Inicio.
     let catalog_name = |c: &&_| -> String {
@@ -546,22 +539,48 @@ pub fn details_state(
             state.description = meta.preview.description.clone();
             state.background_url = meta.preview.background.as_ref().map(|u| u.to_string());
             state.status = LoadStatus::Ready;
+            // El episodio empezado, y cuánto se vio.
+            let started = details
+                .library_item
+                .as_ref()
+                .map(|item| &item.state)
+                .filter(|s| s.time_offset > 0)
+                .and_then(|s| {
+                    let part = match s.duration {
+                        0 => 0.0,
+                        duration => s.time_offset as f32 / duration as f32,
+                    };
+                    Some((s.video_id.as_deref()?, part))
+                });
             let mut episodes: Vec<Episode> = meta
                 .videos
                 .iter()
                 .filter_map(|v| {
                     let info = v.series_info.as_ref()?;
+                    let seen = details.watched.as_ref();
+                    let watched = seen.is_some_and(|w| w.get_video(&v.id));
+                    let progress = started
+                        // Uno ya visto no muestra la barra (el core deja el último en 100 %).
+                        .filter(|(id, part)| *id == v.id && !watched && *part < 0.95)
+                        .map_or(0.0, |(_, part)| part);
                     Some(Episode {
                         video_id: v.id.clone(),
                         season: info.season,
                         episode: info.episode,
                         title: v.title.clone(),
                         thumbnail_url: v.thumbnail.clone(),
+                        watched,
+                        progress,
                     })
                 })
                 .collect();
             // La temporada 0 (especiales) va al final.
             episodes.sort_by_key(|e| (e.season == 0, e.season, e.episode));
+            state.current_video_id = started
+                .map(|(id, _)| id.to_string())
+                // Sin empezar la serie, el que se bajó para ver.
+                .or_else(|| crate::preload::waiting_video(id))
+                .filter(|id| episodes.iter().any(|e| e.video_id == *id));
             state.episodes = episodes;
         }
         None => {
@@ -575,11 +594,12 @@ pub fn details_state(
             }
         }
     }
-    let lists: Vec<&ResourceLoadable<Vec<Stream>>> = details
+    let mut lists: Vec<&ResourceLoadable<Vec<Stream>>> = details
         .meta_streams
         .iter()
         .chain(details.streams.iter())
         .collect();
+    lists.sort_by_key(|l| crate::addons::rank(&l.request.base));
     // La fuente que se usó la última vez para este video (la guarda el core al reproducir) y
     // cuánto se vio.
     let video_key = state.video_id.clone().unwrap_or_else(|| id.to_string());
@@ -627,6 +647,7 @@ pub fn details_state(
                     last_used: is_last_used,
                     watched: if is_last_used { watched } else { 0.0 },
                     downloaded: crate::torrents::downloaded(stream).unwrap_or(-1.0),
+                    download_key: crate::torrents::download_key(stream),
                 });
                 originals.push(PlayableStream {
                     stream: stream.clone(),

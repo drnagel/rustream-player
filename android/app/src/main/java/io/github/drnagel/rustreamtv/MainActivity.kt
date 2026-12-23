@@ -1,8 +1,11 @@
 package io.github.drnagel.rustreamtv
 
+import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -59,6 +62,7 @@ import io.github.drnagel.rustreamtv.ui.StrokeIcon
 import io.github.drnagel.rustreamtv.ui.appColors
 import io.github.drnagel.rustreamtv.ui.appTypography
 import io.github.drnagel.rustreamtv.ui.HomeScreen
+import io.github.drnagel.rustreamtv.ui.InterfaceLanguage
 import io.github.drnagel.rustreamtv.ui.LibraryScreen
 import io.github.drnagel.rustreamtv.ui.PlayerScreen
 import io.github.drnagel.rustreamtv.ui.SearchScreen
@@ -86,8 +90,22 @@ private const val CLEAR_CACHE_AFTER_MS = 10 * 60 * 1000L
 class MainActivity : ComponentActivity() {
     private var launch by mutableStateOf(Launch(0, listOf(Screen.Home)))
 
+    // El idioma elegido en Ajustes se aplica antes de crear nada.
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(newBase)
+        InterfaceLanguage.override(newBase)?.let(::applyOverrideConfiguration)
+    }
+
+    // Android vuelve a poner el idioma del sistema por defecto en cada cambio de configuración.
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        InterfaceLanguage.applyDefault(this)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        InterfaceLanguage.applyDefault(this)
+        if (InterfaceLanguage.reopening) launch = Launch(0, listOf(Screen.Settings))
         if (BuildConfig.DEBUG && savedInstanceState == null) {
             debugStart(intent)?.let { launch = Launch(0, it) }
         }
@@ -101,6 +119,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) CoreRepository.userActive()
+        return super.dispatchKeyEvent(event)
     }
 
     private var stoppedAt = 0L

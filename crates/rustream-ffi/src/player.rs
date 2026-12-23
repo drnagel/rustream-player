@@ -11,8 +11,11 @@ use rustream_env::stremio_core::types::addon::{Descriptor, ResourcePath, Resourc
 use rustream_env::stremio_core::types::library::LibraryBucket;
 use rustream_env::stremio_core::types::player::VideoParams;
 use rustream_env::stremio_core::types::resource::{Stream, StreamSource as CoreSource};
+use rustream_env::DesktopEnv;
 
-use crate::{core, dispatch, invalid, lock, torrents, CoreError};
+use crate::chapters::{self, SkipRange};
+use crate::title_prefs::{self, AudioChoice, TitlePrefs};
+use crate::{core, dispatch, invalid, lock, next_source, torrents, CoreError};
 
 /// Nombre del dispositivo en el progreso guardado.
 const DEVICE: &str = "rustreamtv";
@@ -48,8 +51,6 @@ pub struct NextEpisode {
     pub season: u32,
     pub episode: u32,
     pub title: String,
-    /// Si el core ya tiene una fuente para seguir sin pasar por la ficha.
-    pub has_stream: bool,
 }
 
 /// Estado del reproductor que le importa a la pantalla.
@@ -61,6 +62,8 @@ pub struct PlayerState {
     /// Si hay algún addon de subtítulos instalado (si no, el menú lo avisa).
     pub has_subtitle_addon: bool,
     pub next_episode: Option<NextEpisode>,
+    /// La intro y otros tramos que se pueden saltar, si el archivo trae capítulos.
+    pub skips: Vec<SkipRange>,
 }
 
 /// Lo que se está reproduciendo, para mandarle el progreso al core.
@@ -75,6 +78,9 @@ pub(crate) struct Playing {
     sent_params: bool,
     /// Datos del archivo que da el addon (ayudan a encontrar subtítulos).
     hints: FileHints,
+    /// Ya se pidieron los capítulos del archivo.
+    chapters_asked: bool,
+    pub(crate) skips: Vec<SkipRange>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -133,6 +139,8 @@ pub fn play_stream(index: u32) -> Result<PlaybackStart, CoreError> {
             meta_request: None,
             sent_params: false,
             hints: FileHints::default(),
+            chapters_asked: false,
+            skips: vec![],
         },
     )?;
     Ok(PlaybackStart {
@@ -201,6 +209,8 @@ pub fn play_url(
             meta_request: None,
             sent_params: false,
             hints: FileHints::default(),
+            chapters_asked: false,
+            skips: vec![],
         },
     )?;
     Ok(PlaybackStart {
@@ -217,6 +227,8 @@ fn start(
     mut playing: Playing,
 ) -> Result<(), CoreError> {
     log::info!("play {}/{}", playing.kind, playing.video_id);
+    // Desde acá lo muestra el core en "Seguir viendo", con su progreso.
+    crate::preload::leave_continue_watching(&playing.meta_id, Some(&playing.video_id));
     let stream_hints = stream.behavior_hints.clone();
     dispatch(actions::load_player(Selected {
         stream,
@@ -271,6 +283,77 @@ pub fn player_loaded() -> Result<(), CoreError> {
             embedded_subtitle_signature: None,
         }),
     }))
+}
+
+/// El video ya arrancó: se leen los capítulos del archivo (una vez), para poder saltar la intro.
+/// No se hace antes para no pedirle otra cosa al torrent mientras carga. Llegan con el estado del
+/// reproductor.
+#[uniffi::export]
+pub fn load_chapters() -> Result<(), CoreError> {
+    let url = {
+        let mut view = lock(&core()?.view);
+        let Some(playing) = view.playing.as_mut().filter(|p| !p.chapters_asked) else {
+            return Ok(());
+        };
+        playing.chapters_asked = true;
+        playing.url.clone()
+    };
+    DesktopEnv::spawn(async move {
+        let skips = match chapters::skips(&url).await {
+            Ok(skips) => skips,
+            Err(e) => return log::warn!("couldn't read the chapters: {e}"),
+        };
+        log::info!("{} parts of the video can be skipped", skips.len());
+        let Ok(core) = core() else {
+            return;
+        };
+        {
+            let mut view = lock(&core.view);
+            // Mientras tanto se pudo pasar a otro video.
+            let Some(playing) = view.playing.as_mut().filter(|p| p.url == url) else {
+                return;
+            };
+            playing.skips = skips;
+        }
+        crate::refresh();
+    });
+    Ok(())
+}
+
+/// Lo que se eligió antes para el título que se reproduce (o para su serie).
+#[uniffi::export]
+pub fn playing_prefs() -> TitlePrefs {
+    playing_id()
+        .map(|id| title_prefs::get(&id))
+        .unwrap_or_default()
+}
+
+/// Se eligió una pista de audio: los demás episodios siguen con la misma.
+#[uniffi::export]
+pub fn remember_audio(choice: AudioChoice) {
+    if let Some(id) = playing_id() {
+        title_prefs::edit(&id, |p| p.audio = Some(choice));
+    }
+}
+
+/// Se eligió un idioma de subtítulos, u "off".
+#[uniffi::export]
+pub fn remember_subtitles(language: String) {
+    if let Some(id) = playing_id() {
+        title_prefs::edit(&id, |p| p.subtitles = Some(language));
+    }
+}
+
+#[uniffi::export]
+pub fn remember_speed(speed: f32) {
+    if let Some(id) = playing_id() {
+        title_prefs::edit(&id, |p| p.speed = (speed != 1.0).then_some(speed));
+    }
+}
+
+fn playing_id() -> Option<String> {
+    let view = lock(&core().ok()?.view);
+    view.playing.as_ref().map(|p| p.meta_id.clone())
 }
 
 /// Progreso de la reproducción, cada segundo mientras se reproduce.
@@ -333,16 +416,35 @@ pub fn stop_playback() -> Result<(), CoreError> {
     Ok(())
 }
 
-/// Pasa al próximo episodio. Si el core ya tiene una fuente para él (del mismo addon y grupo),
-/// la reproduce y devuelve cómo empezar; si no, abre sus fuentes en la ficha y devuelve `None`
-/// (Kotlin vuelve a la ficha para elegir una).
+/// La fuente del mismo addon con la que sigue el próximo episodio (ver `next_source.rs`).
+fn next_stream(player: &Player, playing: Option<&'static str>) -> Option<Stream> {
+    let current = &player.selected.as_ref()?.stream;
+    let episode = player.next_video.as_ref()?.series_info.as_ref();
+    let Some(Loadable::Ready(streams)) = &player.next_streams.as_ref()?.content else {
+        return None;
+    };
+    let playable: Vec<Stream> = streams
+        .iter()
+        .filter(|s| torrents::is_playable(s))
+        .cloned()
+        .collect();
+    let episode = episode.map(|i| (i.season, i.episode));
+    next_source::pick(current, &playable, playing, episode).cloned()
+}
+
+/// Pasa al próximo episodio. Si hay una fuente como la que se está viendo (misma versión y mismo
+/// idioma que `audio`, la pista que suena), la reproduce y devuelve cómo empezar; si no, abre sus
+/// fuentes en la ficha y devuelve `None` (Kotlin vuelve a la ficha para elegir una).
 #[uniffi::export]
-pub fn play_next() -> Result<Option<PlaybackStart>, CoreError> {
+pub fn play_next(audio: Option<AudioChoice>) -> Result<Option<PlaybackStart>, CoreError> {
     let core = core()?;
     let playing = lock(&core.view)
         .playing
         .clone()
         .ok_or_else(|| invalid("nothing is playing"))?;
+    let language = audio.and_then(|a| {
+        next_source::audio_language(&a.language?, a.label.as_deref().unwrap_or_default())
+    });
     let (next, stream, request, name, resume) = {
         let model = core
             .runtime
@@ -363,7 +465,7 @@ pub fn play_next() -> Result<Option<PlaybackStart>, CoreError> {
             .unwrap_or_default();
         let request = player.next_streams.as_ref().map(|l| l.request.clone());
         let resume = resume_ms(&model.ctx.library, &playing.meta_id, &next.id);
-        (next, player.next_stream.clone(), request, name, resume)
+        (next, next_stream(player, language), request, name, resume)
     };
     let title = match &next.series_info {
         Some(info) => format!("{name} · S{}E{}", info.season, info.episode),
@@ -379,6 +481,8 @@ pub fn play_next() -> Result<Option<PlaybackStart>, CoreError> {
                 video_id: next.id.clone(),
                 url: url.clone(),
                 sent_params: false,
+                chapters_asked: false,
+                skips: vec![],
                 ..playing
             },
         )?;
@@ -450,7 +554,11 @@ pub(crate) fn resume_ms(library: &LibraryBucket, meta_id: &str, video_id: &str) 
 }
 
 /// Arma el estado del reproductor a partir del modelo `Player`.
-pub(crate) fn player_state(player: &Player, addons: &[Descriptor]) -> PlayerState {
+pub(crate) fn player_state(
+    player: &Player,
+    addons: &[Descriptor],
+    skips: Vec<SkipRange>,
+) -> PlayerState {
     let mut subtitles = vec![];
     let mut loading = false;
     for list in &player.subtitles {
@@ -476,10 +584,6 @@ pub(crate) fn player_state(player: &Player, addons: &[Descriptor]) -> PlayerStat
             season: info.season,
             episode: info.episode,
             title: video.title.clone(),
-            has_stream: player
-                .next_stream
-                .as_ref()
-                .is_some_and(torrents::is_playable),
         })
     });
     PlayerState {
@@ -489,6 +593,7 @@ pub(crate) fn player_state(player: &Player, addons: &[Descriptor]) -> PlayerStat
             .iter()
             .any(|a| a.manifest.resources.iter().any(|r| r.name() == "subtitles")),
         next_episode,
+        skips,
     }
 }
 
@@ -533,7 +638,7 @@ mod tests {
 
     #[test]
     fn empty_player_has_no_subtitles() {
-        let state = player_state(&Player::default(), &[]);
+        let state = player_state(&Player::default(), &[], vec![]);
         assert!(state.subtitles.is_empty());
         assert!(!state.subtitles_loading);
         assert!(!state.has_subtitle_addon);

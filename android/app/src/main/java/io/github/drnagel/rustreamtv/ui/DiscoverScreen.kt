@@ -3,11 +3,9 @@ package io.github.drnagel.rustreamtv.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -15,8 +13,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.FilterChip
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import io.github.drnagel.rustreamtv.R
@@ -48,15 +44,24 @@ fun DiscoverScreen(onOpen: (TitleCard) -> Unit) {
             Message(stringResource(R.string.loading))
             return@Column
         }
-        Choices(current.kinds, DiscoverPick.KIND) { label ->
-            when (label) {
-                "movie" -> stringResource(R.string.movies)
-                "series" -> stringResource(R.string.series)
-                else -> label ?: ""
+        // Los tres filtros en una sola línea, como en el escritorio: queda lugar para una fila más
+        // de títulos que con las tres filas de botones de antes.
+        Row(
+            Modifier.padding(horizontal = 48.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Filter(R.string.filter_type, current.kinds, DiscoverPick.KIND) { label ->
+                when (label) {
+                    "movie" -> stringResource(R.string.movies)
+                    "series" -> stringResource(R.string.series)
+                    else -> label.orEmpty()
+                }
+            }
+            Filter(R.string.filter_catalog, current.catalogs, DiscoverPick.CATALOG) { it.orEmpty() }
+            Filter(R.string.filter_genre, current.genres, DiscoverPick.GENRE) {
+                it ?: stringResource(R.string.all_genres)
             }
         }
-        Choices(current.catalogs, DiscoverPick.CATALOG) { it.orEmpty() }
-        Choices(current.genres, DiscoverPick.GENRE) { it ?: stringResource(R.string.all_genres) }
 
         // Pages can repeat a title; the grid needs unique keys.
         val items = current.items.distinctBy(::cardKey)
@@ -83,22 +88,13 @@ fun DiscoverScreen(onOpen: (TitleCard) -> Unit) {
     }
 }
 
-/** One line of choices (chips); the chosen one stays the same node, so the focus stays. */
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun Choices(choices: List<Choice>, pick: DiscoverPick, label: @Composable (String?) -> String) {
+private fun Filter(caption: Int, choices: List<Choice>, pick: DiscoverPick, label: @Composable (String?) -> String) {
     if (choices.size < 2) return
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 48.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        itemsIndexed(choices, key = { index, _ -> index }) { index, choice ->
-            FilterChip(
-                selected = choice.selected,
-                onClick = { if (!choice.selected) CoreRepository.selectDiscover(pick, index) },
-            ) {
-                Text(label(choice.label))
-            }
-        }
-    }
+    Dropdown(
+        options = choices.map { label(it.label) },
+        selected = choices.indexOfFirst { it.selected },
+        onPick = { CoreRepository.selectDiscover(pick, it) },
+        caption = stringResource(caption),
+    )
 }

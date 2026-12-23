@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -16,19 +17,32 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import io.github.drnagel.rustreamtv.R
 import io.github.drnagel.rustreamtv.ffi.TitleCard
 
 /** A poster that remembers itself in [focus] when focused, and takes its requester back. */
 @Composable
-private fun RememberedCard(card: TitleCard, focus: CardFocus?, target: String?, onOpen: (TitleCard) -> Unit) {
+private fun RememberedCard(
+    card: TitleCard,
+    focus: CardFocus?,
+    target: String?,
+    onOpen: (TitleCard) -> Unit,
+    onLongClick: (() -> Unit)? = null,
+) {
     val modifier = if (focus != null && target == cardKey(card)) {
         Modifier.focusRequester(focus.requester)
     } else {
@@ -41,12 +55,14 @@ private fun RememberedCard(card: TitleCard, focus: CardFocus?, target: String?, 
             onOpen(card)
         },
         modifier = modifier.onFocusChanged { if (it.isFocused) focus?.moved(card) },
+        onLongClick = onLongClick,
     )
 }
 
 /**
  * A titled row of posters. With [focus], Back from a title returns to its card; [target] is the
- * card that takes the focus requester (the remembered one, or the first one of the screen).
+ * card that takes the focus requester (the remembered one, or the first one of the screen). With
+ * [onRemove], holding OK on a card offers to take it out of the row.
  */
 @Composable
 internal fun TitleRow(
@@ -56,21 +72,49 @@ internal fun TitleRow(
     focus: CardFocus? = null,
     target: String? = null,
     onFocus: () -> Unit = {},
+    onRemove: ((TitleCard) -> Unit)? = null,
 ) {
+    var focused by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxWidth()) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = 48.dp, bottom = 12.dp),
-        )
+        Row(
+            Modifier.padding(start = 48.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(text = title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            if (onRemove != null && focused) {
+                Text(stringResource(R.string.hold_to_remove), fontSize = 12.sp, color = Palette.Muted)
+            }
+        }
         LazyRow(
             contentPadding = PaddingValues(horizontal = 48.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
-            modifier = Modifier.onFocusChanged { if (it.hasFocus) onFocus() },
+            modifier = Modifier.onFocusChanged {
+                focused = it.hasFocus
+                if (it.hasFocus) onFocus()
+            },
         ) {
             items(cards, key = { cardKey(it) }) { card ->
-                RememberedCard(card, focus, target, onOpen)
+                Box {
+                    RememberedCard(
+                        card,
+                        focus,
+                        target,
+                        onOpen,
+                        onLongClick = if (onRemove != null) ({ menu = cardKey(card) }) else null,
+                    )
+                    if (onRemove != null && menu == cardKey(card)) {
+                        DropdownList(
+                            listOf(stringResource(R.string.remove_from_continue), stringResource(R.string.cancel)),
+                            selected = -1,
+                            width = 280.dp,
+                            alignment = Alignment.TopStart,
+                            onPick = { if (it == 0) onRemove(card) },
+                            onClose = { menu = null },
+                        )
+                    }
+                }
             }
         }
     }

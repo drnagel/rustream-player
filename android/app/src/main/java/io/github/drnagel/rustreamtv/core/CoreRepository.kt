@@ -4,24 +4,40 @@ import android.content.Context
 import android.system.Os
 import android.util.Log
 import io.github.drnagel.rustreamtv.BuildConfig
+import io.github.drnagel.rustreamtv.ffi.AddonInstall
 import io.github.drnagel.rustreamtv.ffi.AddonItem
+import io.github.drnagel.rustreamtv.ffi.AudioChoice
 import io.github.drnagel.rustreamtv.ffi.CatalogRow
 import io.github.drnagel.rustreamtv.ffi.CoreException
 import io.github.drnagel.rustreamtv.ffi.CoreListener
 import io.github.drnagel.rustreamtv.ffi.DetailsState
 import io.github.drnagel.rustreamtv.ffi.DiscoverPick
 import io.github.drnagel.rustreamtv.ffi.DiscoverState
+import io.github.drnagel.rustreamtv.ffi.DownloadItem
+import io.github.drnagel.rustreamtv.ffi.Episode
 import io.github.drnagel.rustreamtv.ffi.HomeState
 import io.github.drnagel.rustreamtv.ffi.LoadStatus
 import io.github.drnagel.rustreamtv.ffi.PlaybackStart
 import io.github.drnagel.rustreamtv.ffi.PlayerState
 import io.github.drnagel.rustreamtv.ffi.SettingsState
 import io.github.drnagel.rustreamtv.ffi.StreamItem
-import io.github.drnagel.rustreamtv.ffi.TorrentInfo
 import io.github.drnagel.rustreamtv.ffi.TitleCard
+import io.github.drnagel.rustreamtv.ffi.TitlePrefs
+import io.github.drnagel.rustreamtv.ffi.TorrentInfo
+import io.github.drnagel.rustreamtv.ffi.clearTorrentCache as coreClearTorrentCache
+import io.github.drnagel.rustreamtv.ffi.deleteAllDownloads as coreDeleteAllDownloads
+import io.github.drnagel.rustreamtv.ffi.deleteDownload as coreDeleteDownload
 import io.github.drnagel.rustreamtv.ffi.discoverMore as coreDiscoverMore
+import io.github.drnagel.rustreamtv.ffi.downloadStream
+import io.github.drnagel.rustreamtv.ffi.hasDownloaded as coreHasDownloaded
 import io.github.drnagel.rustreamtv.ffi.installAddon
+import io.github.drnagel.rustreamtv.ffi.listDownloads
+import io.github.drnagel.rustreamtv.ffi.loadChapters as coreLoadChapters
 import io.github.drnagel.rustreamtv.ffi.loadHome
+import io.github.drnagel.rustreamtv.ffi.markEpisodeWatched as coreMarkEpisodeWatched
+import io.github.drnagel.rustreamtv.ffi.markSeasonWatched as coreMarkSeasonWatched
+import io.github.drnagel.rustreamtv.ffi.markWatched as coreMarkWatched
+import io.github.drnagel.rustreamtv.ffi.moveAddon as coreMoveAddon
 import io.github.drnagel.rustreamtv.ffi.openDiscover as coreOpenDiscover
 import io.github.drnagel.rustreamtv.ffi.openEpisode as coreOpenEpisode
 import io.github.drnagel.rustreamtv.ffi.openTitle
@@ -33,16 +49,23 @@ import io.github.drnagel.rustreamtv.ffi.playerLoaded as corePlayerLoaded
 import io.github.drnagel.rustreamtv.ffi.playerPaused as corePlayerPaused
 import io.github.drnagel.rustreamtv.ffi.playerSeek as corePlayerSeek
 import io.github.drnagel.rustreamtv.ffi.playerTime as corePlayerTime
+import io.github.drnagel.rustreamtv.ffi.playingPrefs as corePlayingPrefs
+import io.github.drnagel.rustreamtv.ffi.rememberAudio as coreRememberAudio
+import io.github.drnagel.rustreamtv.ffi.rememberSpeed as coreRememberSpeed
+import io.github.drnagel.rustreamtv.ffi.rememberSubtitles as coreRememberSubtitles
+import io.github.drnagel.rustreamtv.ffi.removeFromContinueWatching as coreRemoveFromContinueWatching
 import io.github.drnagel.rustreamtv.ffi.search as coreSearch
 import io.github.drnagel.rustreamtv.ffi.seeAll as coreSeeAll
 import io.github.drnagel.rustreamtv.ffi.selectDiscover as coreSelectDiscover
-import io.github.drnagel.rustreamtv.ffi.setInLibrary as coreSetInLibrary
-import io.github.drnagel.rustreamtv.ffi.clearTorrentCache as coreClearTorrentCache
-import io.github.drnagel.rustreamtv.ffi.startCore
+import io.github.drnagel.rustreamtv.ffi.setAddonEnabled as coreSetAddonEnabled
 import io.github.drnagel.rustreamtv.ffi.setDownloadLimit as coreSetDownloadLimit
+import io.github.drnagel.rustreamtv.ffi.setInLibrary as coreSetInLibrary
+import io.github.drnagel.rustreamtv.ffi.startCore
 import io.github.drnagel.rustreamtv.ffi.startTorrentServer
-import io.github.drnagel.rustreamtv.ffi.torrentStatus as coreTorrentStatus
+import io.github.drnagel.rustreamtv.ffi.stopDownload as coreStopDownload
+import io.github.drnagel.rustreamtv.ffi.userActive as coreUserActive
 import io.github.drnagel.rustreamtv.ffi.stopPlayback as coreStopPlayback
+import io.github.drnagel.rustreamtv.ffi.torrentStatus as coreTorrentStatus
 import io.github.drnagel.rustreamtv.ffi.uninstallAddon
 import io.github.drnagel.rustreamtv.ffi.updateSettings as coreUpdateSettings
 import java.io.File
@@ -131,11 +154,8 @@ object CoreRepository : CoreListener {
      * it when it starts.
      */
     private fun startTorrents(context: Context) {
-        val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "torrents").apply { mkdirs() }
-        // Lo que ocupan de verdad: un archivo a medio bajar ya tiene su tamaño final, pero con huecos.
-        val used = dir.walkBottomUp().filter { it.isFile }
-            .sumOf { runCatching { Os.lstat(it.path).st_blocks * STAT_BLOCK }.getOrDefault(0L) }
-        val free = dir.usableSpace + used
+        val dir = torrentDir(context).apply { mkdirs() }
+        val free = dir.usableSpace + cacheUsed(context)
         cacheSizeState.value = prefs(context).getInt(PREF_CACHE_MB, CACHE_SIZES_MB.first())
         // Con poco espacio (una caja de 4 GiB) el 80 % no alcanza: el sistema se quedaba sin lugar y
         // la descarga fallaba con ENOSPC. Se deja siempre una reserva libre.
@@ -150,7 +170,17 @@ object CoreRepository : CoreListener {
         }
     }
 
-    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun torrentDir(context: Context) =
+        File(context.getExternalFilesDir(null) ?: context.filesDir, "torrents")
+
+    /**
+     * Lo que ocupa la caché de verdad, en bytes: un archivo a medio bajar ya tiene su tamaño final,
+     * pero con huecos. Recorre la carpeta: no llamar desde el hilo de la interfaz.
+     */
+    fun cacheUsed(context: Context): Long = torrentDir(context).walkBottomUp().filter { it.isFile }
+        .sumOf { runCatching { Os.lstat(it.path).st_blocks * STAT_BLOCK }.getOrDefault(0L) }
+
+    internal fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun setCacheSize(context: Context, megabytes: Int) {
         prefs(context).edit().putInt(PREF_CACHE_MB, megabytes).apply()
@@ -159,6 +189,25 @@ object CoreRepository : CoreListener {
 
     /** Empties the torrent cache, e.g. after a while in the background. */
     fun clearTorrentCache() = coreClearTorrentCache()
+
+    /** Baja una fuente antes de verla; queda hasta que se la borra (PLAN.md, Downloads). */
+    fun download(stream: StreamItem) = call("download the stream ${stream.index}") { downloadStream(stream.index) }
+
+    fun stopDownload(key: String) = coreStopDownload(key)
+
+    /** Borra lo bajado de una fuente, pedido a mano o no. */
+    fun deleteDownload(key: String) = coreDeleteDownload(key)
+
+    fun deleteAllDownloads() = coreDeleteAllDownloads()
+
+    /** Se tocó el control: las descargas van más despacio un momento, para no trabar los menús. */
+    fun userActive() = coreUserActive()
+
+    /** Las descargas pedidas a mano y cómo van. */
+    fun downloads(): List<DownloadItem> = listDownloads()
+
+    /** Si hay algo bajado de esa fuente, aunque no se haya pedido a mano. */
+    fun hasDownloaded(key: String): Boolean = coreHasDownloaded(key)
 
     /** Peers, speed and progress of the torrent being played, or null if it isn't one. */
     fun torrentStatus(): TorrentInfo? = coreTorrentStatus()
@@ -181,6 +230,17 @@ object CoreRepository : CoreListener {
 
     fun setInLibrary(inLibrary: Boolean) = call("change the library") { coreSetInLibrary(inLibrary) }
 
+    fun markWatched(watched: Boolean) = call("mark as watched") { coreMarkWatched(watched) }
+
+    fun markWatched(episode: Episode, watched: Boolean) =
+        call("mark ${episode.videoId} as watched") { coreMarkEpisodeWatched(episode.videoId, watched) }
+
+    fun markSeasonWatched(season: Int, watched: Boolean) =
+        call("mark season $season as watched") { coreMarkSeasonWatched(season.toUInt(), watched) }
+
+    fun removeFromContinueWatching(card: TitleCard) =
+        call("remove ${card.id} from Continue watching") { coreRemoveFromContinueWatching(card.id) }
+
     fun search(query: String) {
         if (query.isBlank()) return
         lastSearch.value = query.trim()
@@ -199,14 +259,29 @@ object CoreRepository : CoreListener {
 
     fun updateSettings(settings: SettingsState) = call("save the settings") { coreUpdateSettings(settings) }
 
-    /** Installs an addon from its manifest URL; returns the error to show, or null. */
-    fun install(url: String): String? =
+    private val addonInstallState = MutableStateFlow<AddonInstall?>(null)
+
+    /** Cómo va la última instalación pedida desde Addons; null si no hay nada que mostrar. */
+    val addonInstall: StateFlow<AddonInstall?> = addonInstallState.asStateFlow()
+
+    /** Installs an addon from its manifest URL; the result arrives in [addonInstall]. */
+    fun install(url: String) {
         try {
             installAddon(url)
-            null
         } catch (e: CoreException) {
-            e.message ?: e.toString()
+            addonInstallState.value = AddonInstall.Failed(e.message ?: e.toString())
         }
+    }
+
+    fun clearAddonInstall() {
+        addonInstallState.value = null
+    }
+
+    fun setAddonEnabled(addon: AddonItem, enabled: Boolean) =
+        call("enable or disable ${addon.url}") { coreSetAddonEnabled(addon.url, enabled) }
+
+    fun moveAddon(addon: AddonItem, down: Boolean) =
+        call("move ${addon.url}") { coreMoveAddon(addon.url, down) }
 
     fun uninstall(addon: AddonItem) = call("uninstall ${addon.url}") { uninstallAddon(addon.url) }
 
@@ -239,13 +314,14 @@ object CoreRepository : CoreListener {
         }
 
     /**
-     * Goes on to the next episode. Returns how to play it, or null when its streams were opened
-     * on the details page instead (or there's none).
+     * Goes on to the next episode, with a source like this one in the language of [audio]. Returns
+     * how to play it, or null when its streams were opened on the details page instead (or there's
+     * none).
      */
-    fun playNext(): PlaybackStart? =
+    fun playNext(audio: AudioChoice?): PlaybackStart? =
         try {
             playerStateFlow.value = null
-            corePlayNext()
+            corePlayNext(audio)
         } catch (e: CoreException) {
             Log.w(TAG, "Can't play the next episode", e)
             null
@@ -253,6 +329,18 @@ object CoreRepository : CoreListener {
 
     private val playerStateFlow = MutableStateFlow<PlayerState?>(null)
     val player: StateFlow<PlayerState?> = playerStateFlow.asStateFlow()
+
+    /** Lo que se eligió antes para el título (o la serie) que se reproduce. */
+    fun playingPrefs(): TitlePrefs = corePlayingPrefs()
+
+    fun rememberAudio(choice: AudioChoice) = coreRememberAudio(choice)
+
+    fun rememberSubtitles(language: String) = coreRememberSubtitles(language)
+
+    fun rememberSpeed(speed: Float) = coreRememberSpeed(speed)
+
+    /** Lee los capítulos del archivo; los tramos para saltar llegan en [player]. */
+    fun loadChapters() = call("read the chapters") { coreLoadChapters() }
 
     fun playerLoaded() = call("send the video params") { corePlayerLoaded() }
 
@@ -289,6 +377,10 @@ object CoreRepository : CoreListener {
 
     override fun addonsChanged(addons: List<AddonItem>) {
         addonsState.value = addons
+    }
+
+    override fun addonInstallChanged(state: AddonInstall) {
+        addonInstallState.value = state
     }
 
     override fun discoverChanged(state: DiscoverState) {

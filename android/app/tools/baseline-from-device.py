@@ -7,6 +7,10 @@ Uso, con la app ya usada un rato en el dispositivo (menús, detalles, series, re
     adb pull /data/misc/profman/io.github.drnagel.rustreamtv-primary.prof.txt perfil.txt
     python3 -I app/tools/baseline-from-device.py perfil.txt
 
+Con `--add` conserva las reglas que hay y suma solo las de la app y las de las ventanas emergentes:
+es lo que hace falta al agregar pantallas (un perfil completo de una app ya compilada trae también
+las reglas de las bibliotecas, que ellas mismas aportan al compilar).
+
 Un perfil base le dice a ART qué compilar al instalar la app. Sin él, Compose corre interpretado
 hasta que el JIT lo calienta y, en una caja barata, los menús van lentos los primeros minutos.
 (Las reglas con comodines no se expanden con este AGP, por eso se usa el perfil medido.)
@@ -56,7 +60,16 @@ for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
     rules.add("%sL%s;->%s%s" % (flags, cls.replace(".", "/"), name, sig))
     classes.add("L" + cls.replace(".", "/") + ";")
 
+ADDED = ("Lio/github/drnagel/", "Landroidx/compose/ui/window/")
+
 out = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/main/baseline-prof.txt")
+if "--add" in sys.argv:
+    own = lambda rule: rule[rule.index("L"):].startswith(ADDED)
+    rules, classes = set(filter(own, rules)), set(filter(own, classes))
+    for line in open(out, encoding="utf-8"):
+        line = line.strip()
+        if line and not line.startswith("#"):
+            (rules if "->" in line else classes).add(line)
 with open(out, "w") as f:
     f.write("# Generado por app/tools/baseline-from-device.py desde un perfil medido. No editar a mano.\n")
     f.write("\n".join(sorted(rules)) + "\n" + "\n".join(sorted(classes)) + "\n")

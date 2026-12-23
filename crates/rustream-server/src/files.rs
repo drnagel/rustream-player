@@ -94,12 +94,29 @@ pub(crate) fn clear_cache(dir: &Path, open: &HashSet<String>) -> std::io::Result
         if open.contains(&name) {
             continue;
         }
-        let (size, _) = dir_usage(&path);
-        if fs::remove_dir_all(&path).is_ok() {
-            freed += size;
-        }
+        freed += remove_dir(&path);
     }
     Ok(freed)
+}
+
+/// Borra una carpeta entera y devuelve cuánto espacio se liberó.
+pub(crate) fn remove_dir(path: &Path) -> u64 {
+    let (size, _) = dir_usage(path);
+    if fs::remove_dir_all(path).is_ok() {
+        size
+    } else {
+        0
+    }
+}
+
+/// Borra un archivo y devuelve cuánto espacio se liberó.
+pub(crate) fn remove_file(path: &Path) -> u64 {
+    let size = fs::metadata(path).map_or(0, |meta| disk_size(&meta));
+    if fs::remove_file(path).is_ok() {
+        size
+    } else {
+        0
+    }
 }
 
 /// Lo que ocupan en disco las carpetas de torrents de la caché.

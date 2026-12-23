@@ -81,6 +81,9 @@ pub struct Config {
     pub download_limit: Option<u32>,
     /// Límite de velocidad de subida en bytes por segundo (`None`: sin límite).
     pub upload_limit: Option<u32>,
+    /// Los torrents (infoHash en minúsculas) que no se borran al vaciar ni al recortar la caché.
+    /// Se cambian después con [`Server::keep`].
+    pub keep: HashSet<String>,
 }
 
 impl Config {
@@ -93,6 +96,7 @@ impl Config {
             metadata_timeout: Duration::from_secs(90),
             download_limit: None,
             upload_limit: None,
+            keep: HashSet::new(),
         }
     }
 }
@@ -110,6 +114,8 @@ pub struct TorrentStatus {
     pub peers: u32,
     /// Velocidad de bajada en bytes por segundo.
     pub download_speed: f64,
+    /// Por qué se cortó, si falló (por ejemplo, el disco lleno).
+    pub error: Option<String>,
 }
 
 /// Servidor en marcha. Al soltarlo se detiene.
@@ -202,6 +208,56 @@ impl Server {
         });
     }
 
+    /// Baja un archivo entero sin reproducirlo. Sigue hasta [`Server::stop_download`]: mientras
+    /// tanto el torrent no se cierra por inactividad. Si ya se está bajando no hace nada, y si no
+    /// se pudo abrir hay que volver a pedirlo. El avance lo da [`Server::status`].
+    pub fn download(
+        &self,
+        info_hash: &str,
+        file: Option<usize>,
+        trackers: Vec<String>,
+        must_include: Vec<String>,
+    ) {
+        if let Some(hash) = parse_hash(info_hash) {
+            let _runtime = self.runtime.enter();
+            self.state.download(hash, file, trackers, must_include);
+        }
+    }
+
+    /// Deja de bajar un archivo pedido con [`Server::download`]. Lo bajado queda en la caché; si
+    /// nadie más usa el torrent, queda en pausa.
+    pub fn stop_download(&self, info_hash: &str, file: Option<usize>) {
+        let Some(hash) = parse_hash(info_hash) else {
+            return;
+        };
+        let state = self.state.clone();
+        self.runtime.spawn(async move {
+            state.stop_download(hash, file).await;
+        });
+    }
+
+    /// Cierra un torrent y borra lo bajado: solo ese archivo o, con `None`, todo. Al terminar llama
+    /// a `done` con los bytes liberados.
+    pub fn remove(
+        &self,
+        info_hash: &str,
+        file: Option<usize>,
+        done: impl FnOnce(u64) + Send + 'static,
+    ) {
+        let Some(hash) = parse_hash(info_hash) else {
+            return done(0);
+        };
+        let state = self.state.clone();
+        self.runtime.spawn(async move {
+            done(state.remove(hash, file).await);
+        });
+    }
+
+    /// Cambia los torrents que no se borran al vaciar ni al recortar la caché.
+    pub fn keep(&self, hashes: HashSet<String>) {
+        *self.state.keep.lock().unwrap() = hashes;
+    }
+
     /// Cierra el puerto de la red local (al dejar de transmitir).
     pub fn stop_lan(&self) {
         self.lan.lock().unwrap().take();
@@ -250,7 +306,12 @@ pub fn cache_usage(dir: &Path) -> u64 {
 /// Borra todos los torrents guardados en `dir` (con el servidor detenido, por ejemplo al cerrar
 /// o al abrir la app) y devuelve los bytes liberados. No toca otros archivos de esa carpeta.
 pub fn clear_cache_dir(dir: &Path) -> u64 {
-    files::clear_cache(dir, &HashSet::new()).unwrap_or(0)
+    clear_cache_dir_except(dir, &HashSet::new())
+}
+
+/// Como [`clear_cache_dir`], pero deja los torrents de `keep` (infoHash en minúsculas).
+pub fn clear_cache_dir_except(dir: &Path, keep: &HashSet<String>) -> u64 {
+    files::clear_cache(dir, keep).unwrap_or(0)
 }
 
 /// Pasa los torrents guardados en `from` a `to` (también entre discos distintos). Un torrent que
@@ -350,6 +411,11 @@ async fn run(
         Err(error) => eprintln!("[server] error: {error}"),
     }
     reaper.abort();
+    // Cada descarga retiene el estado, que a su vez retiene las descargas.
+    let downloads = std::mem::take(&mut *state.downloads.lock().unwrap());
+    for download in downloads.into_values() {
+        download.cancel.cancel();
+    }
     state.session.stop().await;
 }
 
@@ -371,7 +437,21 @@ pub(crate) struct State {
     /// Conexiones abiertas por archivo, de la más vieja a la más nueva.
     streams: Mutex<HashMap<(Id20, usize), Vec<OpenStream>>>,
     next_stream: AtomicU64,
+    /// Lo que se baja sin reproducirlo, por torrent y archivo (`None`: el que elija el servidor).
+    downloads: Mutex<HashMap<(Id20, Option<usize>), Download>>,
+    /// Los torrents que no se borran al vaciar ni al recortar la caché.
+    keep: Mutex<HashSet<String>>,
 }
+
+/// Una descarga sin reproducción.
+struct Download {
+    cancel: CancellationToken,
+    /// El archivo que se baja y su permiso, cuando el torrent ya se abrió.
+    opened: Option<(usize, Lease)>,
+}
+
+/// Cuánto se espera para volver a intentar una descarga que no se pudo abrir.
+const DOWNLOAD_RETRY: Duration = Duration::from_secs(15);
 
 /// Una conexión abierta: su número y cómo cortarla.
 type OpenStream = (u64, CancellationToken);
@@ -454,6 +534,8 @@ impl State {
             .context("couldn't start the torrent engine")?;
         Ok(Arc::new(Self {
             session,
+            keep: Mutex::new(config.keep.clone()),
+            downloads: Mutex::new(HashMap::new()),
             config,
             addr,
             torrents: Mutex::new(HashMap::new()),
@@ -524,6 +606,147 @@ impl State {
             self.session.unpause(&handle).await?;
         }
         Ok((handle, file, lease))
+    }
+
+    /// Empieza a bajar un archivo, si no se estaba bajando. Hay que llamarla dentro del runtime.
+    fn download(
+        self: &Arc<Self>,
+        hash: Id20,
+        file: Option<usize>,
+        trackers: Vec<String>,
+        must_include: Vec<String>,
+    ) {
+        let key = (hash, file);
+        let cancel = CancellationToken::new();
+        {
+            let mut downloads = self.downloads.lock().unwrap();
+            if downloads.contains_key(&key) {
+                return;
+            }
+            let download = Download {
+                cancel: cancel.clone(),
+                opened: None,
+            };
+            downloads.insert(key, download);
+        }
+        let state = self.clone();
+        tokio::spawn(async move {
+            let opened = tokio::select! {
+                () = cancel.cancelled() => return,
+                opened = state.open(hash, file, trackers, &must_include) => opened,
+            };
+            match opened {
+                Ok((handle, index, lease)) => {
+                    {
+                        let mut downloads = state.downloads.lock().unwrap();
+                        // Se canceló justo ahora: el permiso se suelta acá, sin guardarlo.
+                        let Some(download) =
+                            downloads.get_mut(&key).filter(|_| !cancel.is_cancelled())
+                        else {
+                            drop(downloads);
+                            return drop(lease);
+                        };
+                        download.opened = Some((index, lease));
+                    }
+                    let status = http::status(&handle, Some(index));
+                    let missing = status.file_length as f64 * (1.0 - status.file_progress);
+                    state.make_room(missing as u64).await;
+                }
+                Err(error) => {
+                    eprintln!("[server] no se pudo bajar {}: {error:#}", hash.as_string());
+                    tokio::select! {
+                        () = cancel.cancelled() => {}
+                        () = tokio::time::sleep(DOWNLOAD_RETRY) => {
+                            state.downloads.lock().unwrap().remove(&key);
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    async fn stop_download(&self, hash: Id20, file: Option<usize>) {
+        // En una línea aparte: al soltar el permiso se bloquean los torrents.
+        let download = self.downloads.lock().unwrap().remove(&(hash, file));
+        let Some(download) = download else {
+            return;
+        };
+        download.cancel.cancel();
+        let index = download.opened.as_ref().map(|(index, _)| *index);
+        drop(download);
+
+        // Con el candado, una reproducción que está abriendo el torrent no queda en pausa.
+        let lock = self.adding.lock().unwrap().entry(hash).or_default().clone();
+        let _guard = lock.lock().await;
+        let Some(handle) = self.get(&hash) else {
+            return;
+        };
+        let watching = |index| self.streams.lock().unwrap().contains_key(&(hash, index));
+        if let Some(index) = index.filter(|index| !watching(*index)) {
+            let mut only: HashSet<usize> = handle
+                .only_files()
+                .unwrap_or_default()
+                .into_iter()
+                .collect();
+            if only.remove(&index) {
+                if let Err(error) = self.session.update_only_files(&handle, &only).await {
+                    eprintln!("[server] no se pudo dejar de bajar el archivo: {error:#}");
+                }
+            }
+        }
+        let unused = {
+            let torrents = self.torrents.lock().unwrap();
+            torrents.get(&hash).is_some_and(|entry| entry.active == 0)
+        };
+        if unused && !handle.is_paused() && self.session.pause(&handle).await.is_err() {
+            // Falló (por ejemplo, el disco lleno): se cierra, para poder abrirlo de nuevo.
+            self.close(hash).await;
+        }
+    }
+
+    /// Cierra un torrent; sus archivos quedan en la caché.
+    async fn close(&self, hash: Id20) {
+        self.torrents.lock().unwrap().remove(&hash);
+        self.adding.lock().unwrap().remove(&hash);
+        if let Err(error) = self.session.delete(hash.into(), false).await {
+            eprintln!("[server] no se pudo cerrar {}: {error}", hash.as_string());
+        }
+    }
+
+    /// Cierra un torrent y borra uno de sus archivos o, con `None`, todos. Devuelve lo liberado.
+    async fn remove(&self, hash: Id20, file: Option<usize>) -> u64 {
+        // Todas las descargas del torrent, porque se cierra; las otras se pueden volver a pedir.
+        let downloads: Vec<Download> = {
+            let mut all = self.downloads.lock().unwrap();
+            let keys: Vec<_> = all.keys().filter(|(h, _)| *h == hash).copied().collect();
+            keys.iter().filter_map(|key| all.remove(key)).collect()
+        };
+        for download in &downloads {
+            download.cancel.cancel();
+        }
+        drop(downloads);
+        for ((open, _), list) in self.streams.lock().unwrap().iter() {
+            if *open == hash {
+                list.iter().for_each(|(_, cancel)| cancel.cancel());
+            }
+        }
+        let lock = self.adding.lock().unwrap().entry(hash).or_default().clone();
+        let _guard = lock.lock().await;
+        self.torrents.lock().unwrap().remove(&hash);
+        // Si no estaba abierto da error, y no importa.
+        let _ = self.session.delete(hash.into(), false).await;
+        let folder = self.config.cache_dir.join(hash.as_string());
+        tokio::task::spawn_blocking(move || match file {
+            None => files::remove_dir(&folder),
+            Some(index) => {
+                let path = std::fs::read(folder.join(METADATA_FILE))
+                    .ok()
+                    .and_then(|bytes| file_path(&bytes, index));
+                path.map_or(0, |path| files::remove_file(&folder.join(path)))
+            }
+        })
+        .await
+        .unwrap_or(0)
     }
 
     /// Anota una conexión nueva para un archivo y corta las más viejas.
@@ -616,12 +839,8 @@ impl State {
             return;
         }
         for hash in idle {
-            self.torrents.lock().unwrap().remove(&hash);
-            self.adding.lock().unwrap().remove(&hash);
             // Los archivos quedan en la caché por si se vuelve a ver.
-            if let Err(error) = self.session.delete(hash.into(), false).await {
-                eprintln!("[server] no se pudo cerrar {}: {error}", hash.as_string());
-            }
+            self.close(hash).await;
         }
         self.enforce_cache_limit().await;
     }
@@ -638,19 +857,9 @@ impl State {
                 .collect()
         };
         for hash in unused {
-            self.torrents.lock().unwrap().remove(&hash);
-            self.adding.lock().unwrap().remove(&hash);
-            if let Err(error) = self.session.delete(hash.into(), false).await {
-                eprintln!("[server] no se pudo cerrar {}: {error}", hash.as_string());
-            }
+            self.close(hash).await;
         }
-        let open: HashSet<String> = self
-            .torrents
-            .lock()
-            .unwrap()
-            .keys()
-            .map(|hash| hash.as_string())
-            .collect();
+        let open = self.protected();
         let dir = self.config.cache_dir.clone();
         match tokio::task::spawn_blocking(move || files::clear_cache(&dir, &open)).await {
             Ok(Ok(freed)) => freed,
@@ -662,16 +871,23 @@ impl State {
         }
     }
 
+    /// Los torrents que no se pueden borrar: los abiertos y los que se pidió conservar.
+    fn protected(&self) -> HashSet<String> {
+        let mut hashes = self.keep.lock().unwrap().clone();
+        let torrents = self.torrents.lock().unwrap();
+        hashes.extend(torrents.keys().map(|hash| hash.as_string()));
+        hashes
+    }
+
     async fn enforce_cache_limit(&self) {
-        let open: HashSet<String> = self
-            .torrents
-            .lock()
-            .unwrap()
-            .keys()
-            .map(|hash| hash.as_string())
-            .collect();
+        self.make_room(0).await;
+    }
+
+    /// Recorta la caché para que entren `bytes` más sin pasar el límite.
+    async fn make_room(&self, bytes: u64) {
+        let open = self.protected();
         let dir = self.config.cache_dir.clone();
-        let limit = self.config.cache_limit;
+        let limit = self.config.cache_limit.saturating_sub(bytes);
         let result =
             tokio::task::spawn_blocking(move || files::trim_cache(&dir, limit, &open)).await;
         if let Ok(Err(error)) = result {
@@ -686,6 +902,17 @@ const METADATA_FILE: &str = ".rustream.torrent";
 /// Si los datos guardados están completos y son de ese torrent.
 fn is_torrent(bytes: &[u8], hash: Id20) -> bool {
     librqbit::torrent_from_bytes(bytes).is_ok_and(|t| t.info_hash == hash)
+}
+
+/// La ruta de un archivo del torrent dentro de su carpeta.
+fn file_path(torrent: &[u8], index: usize) -> Option<PathBuf> {
+    let torrent = librqbit::torrent_from_bytes(torrent).ok()?;
+    let info = torrent.info.data.validate().ok()?;
+    let path = info.iter_file_details().nth(index)?.filename.to_pathbuf();
+    // Nunca fuera de la carpeta del torrent.
+    path.components()
+        .all(|part| matches!(part, std::path::Component::Normal(_)))
+        .then_some(path)
 }
 
 fn save_torrent(cache_dir: &Path, bytes: &[u8]) -> anyhow::Result<(String, Option<String>)> {
@@ -741,5 +968,92 @@ mod tests {
         ));
         assert!(save_torrent(&dir, b"<html>").is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Un torrent con dos archivos de una pieza: 16 KB de "a" y 16 KB de "b".
+    fn two_files() -> Vec<u8> {
+        let pieces = [
+            "12ff347b4f27d69e1f328e6f4b5573e3666e122f",
+            "76024243187a14d9cfa7ed6f212c8151b72f7b92",
+        ];
+        let mut torrent = b"d4:infod5:filesl".to_vec();
+        for name in ["a.mkv", "b.mkv"] {
+            torrent.extend(format!("d6:lengthi16384e4:pathl5:{name}ee").bytes());
+        }
+        torrent.extend(b"e4:name4:test12:piece lengthi16384e6:pieces40:");
+        for piece in pieces {
+            torrent.extend(parse_hash(piece).unwrap().0);
+        }
+        torrent.extend(b"ee");
+        torrent
+    }
+
+    fn wait(what: &str, ready: impl Fn() -> bool) {
+        let start = Instant::now();
+        while !ready() {
+            assert!(start.elapsed() < Duration::from_secs(20), "{what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Con los archivos ya en el disco, la descarga termina sin conectarse a nadie.
+    #[test]
+    fn downloads_keeps_and_removes() {
+        let dir = std::env::temp_dir().join(format!("rustream-download-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (hash, _) = save_torrent(&dir, &two_files()).unwrap();
+        let folder = dir.join(&hash);
+        let (first, second) = (folder.join("a.mkv"), folder.join("b.mkv"));
+        std::fs::write(&first, [b'a'; 16384]).unwrap();
+        std::fs::write(&second, [b'b'; 16384]).unwrap();
+        let mut config = Config::new(dir.clone());
+        config.port = 0;
+        config.keep = HashSet::from([hash.clone()]);
+        let server = start(config).unwrap();
+        let active = || {
+            let torrents = server.state.torrents.lock().unwrap();
+            torrents.values().map(|entry| entry.active).sum::<usize>()
+        };
+
+        server.download(&hash, Some(0), vec![], vec![]);
+        server.download(&hash, Some(0), vec![], vec![]);
+        wait("downloaded", || {
+            server.complete_file(&hash, Some(0)).is_some()
+        });
+        assert_eq!(server.complete_file(&hash, Some(0)), Some(first.clone()));
+        wait("in use", || active() == 1);
+        server.stop_download(&hash, Some(0));
+        let id = parse_hash(&hash).unwrap();
+        wait("paused", || {
+            active() == 0 && server.state.get(&id).is_some_and(|t| t.is_paused())
+        });
+
+        // Vaciar la caché no toca lo que se conserva.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let clear = |tx: std::sync::mpsc::Sender<u64>| {
+            server.clear_cache(move |freed| tx.send(freed).unwrap());
+            rx.recv_timeout(Duration::from_secs(20)).unwrap()
+        };
+        assert_eq!(clear(tx.clone()), 0);
+        assert!(first.is_file() && second.is_file());
+
+        // Borrar un archivo deja los otros.
+        let done = tx.clone();
+        server.remove(&hash, Some(0), move |freed| done.send(freed).unwrap());
+        assert!(rx.recv_timeout(Duration::from_secs(20)).unwrap() > 0);
+        assert!(!first.exists() && second.is_file());
+
+        server.keep(HashSet::new());
+        assert!(clear(tx) > 0);
+        assert!(!folder.exists());
+        server.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn file_paths_stay_in_the_folder() {
+        let torrent = two_files();
+        assert_eq!(file_path(&torrent, 1), Some(PathBuf::from("b.mkv")));
+        assert_eq!(file_path(&torrent, 2), None);
     }
 }

@@ -2,12 +2,7 @@ package io.github.drnagel.rustreamtv.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.window.PopupProperties
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,11 +12,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -37,14 +33,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -126,6 +123,14 @@ private fun Header(state: DetailsState, compact: Boolean) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        // Una serie se marca por episodio o por temporada.
+        if (!compact && state.episodes.isEmpty()) {
+            WatchedButton(
+                stringResource(if (state.watched) R.string.watched else R.string.mark_watched),
+                watched = state.watched,
+                corner = 20.dp,
+            ) { CoreRepository.markWatched(!state.watched) }
+        }
         if (!compact) {
             FocusPanel(
                 onClick = { CoreRepository.setInLibrary(!state.inLibrary) },
@@ -179,10 +184,17 @@ private fun EpisodeTitle(state: DetailsState) {
 private fun Episodes(state: DetailsState, onPick: () -> Unit, modifier: Modifier) {
     val seasons = state.episodes.map { it.season.toInt() }.distinct()
     val current = state.episodes.firstOrNull { it.videoId == state.videoId }?.season?.toInt()
-    var season by rememberSaveable(state.id) { mutableStateOf(current ?: seasons.first()) }
+    // Al abrir la ficha se empieza por donde se iba. Queda fijo: marcar un episodio como visto pasa
+    // al siguiente, y el foco no tiene que saltar.
+    val start = rememberSaveable(state.id) { state.currentVideoId.orEmpty() }
+    var season by rememberSaveable(state.id) {
+        mutableStateOf(current ?: state.episodes.firstOrNull { it.videoId == start }?.season?.toInt() ?: seasons.first())
+    }
     val episodes = state.episodes.filter { it.season.toInt() == season }
     val target = remember { FocusRequester() }
-    val targetPosition = episodes.indexOfFirst { it.videoId == state.videoId }.coerceAtLeast(0)
+    val targetPosition = episodes.indexOfFirst { it.videoId == (state.videoId ?: start) }.coerceAtLeast(0)
+    val list = rememberLazyListState()
+    var menu by remember { mutableStateOf<String?>(null) }
 
     // Otro episodio elegido sin la lista (el reproductor pasó al siguiente): se ve su temporada.
     LaunchedEffect(current) {
@@ -191,6 +203,8 @@ private fun Episodes(state: DetailsState, onPick: () -> Unit, modifier: Modifier
     // Al mostrar la lista, el foco va al episodio elegido (o al primero).
     LaunchedEffect(state.id) {
         withFrameNanos { } // los episodios de la temporada pueden cambiar antes
+        list.scrollToItem((targetPosition - 1).coerceAtLeast(0))
+        withFrameNanos { }
         runCatching { target.requestFocus() }
     }
 
@@ -200,113 +214,115 @@ private fun Episodes(state: DetailsState, onPick: () -> Unit, modifier: Modifier
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
         )
-        if (seasons.size > 1) {
-            SeasonPicker(seasons, season, episodes.size) { season = it }
-        }
+        SeasonBar(seasons, season, episodes) { season = it }
         LazyColumn(
+            state = list,
             contentPadding = PaddingValues(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             itemsIndexed(episodes, key = { _, e -> e.videoId }) { position, episode ->
-                EpisodeRow(
-                    episode,
-                    selected = episode.videoId == state.videoId,
-                    onClick = {
-                        CoreRepository.openEpisode(episode.videoId)
-                        onPick()
-                    },
-                    modifier = if (position == targetPosition) Modifier.focusRequester(target) else Modifier,
-                )
+                Box {
+                    EpisodeRow(
+                        episode,
+                        selected = episode.videoId == state.videoId,
+                        onClick = {
+                            CoreRepository.openEpisode(episode.videoId)
+                            onPick()
+                        },
+                        onLongClick = { menu = episode.videoId },
+                        modifier = if (position == targetPosition) Modifier.focusRequester(target) else Modifier,
+                    )
+                    if (menu == episode.videoId) {
+                        val mark = if (episode.watched) R.string.mark_unwatched else R.string.mark_watched
+                        DropdownList(
+                            listOf(stringResource(mark), stringResource(R.string.cancel)),
+                            selected = -1,
+                            width = 260.dp,
+                            alignment = Alignment.TopStart,
+                            onPick = { if (it == 0) CoreRepository.markWatched(episode, !episode.watched) },
+                            onClose = { menu = null },
+                        )
+                    }
+                }
             }
         }
     }
 }
 
-private fun seasonLabel(number: Int, specials: String, season: (Int) -> String) =
-    if (number == 0) specials else season(number)
-
 /**
  * Las temporadas en un desplegable (como en el escritorio), para que una serie con muchas no
- * haga una fila larga: un botón con la temporada elegida y, al abrirlo, la lista vertical con
- * la elegida marcada.
+ * haga una fila larga, y el botón para marcar vista la elegida.
  */
+@OptIn(ExperimentalComposeUiApi::class)
+@Suppress("DEPRECATION") // `enter`, replaced by `onEnter` in newer Compose
 @Composable
-private fun SeasonPicker(seasons: List<Int>, season: Int, episodeCount: Int, onPick: (Int) -> Unit) {
-    var open by remember { mutableStateOf(false) }
+private fun SeasonBar(seasons: List<Int>, season: Int, episodes: List<Episode>, onPick: (Int) -> Unit) {
     val specials = stringResource(R.string.specials)
-    val resources = androidx.compose.ui.platform.LocalContext.current.resources
-    val name = { n: Int -> seasonLabel(n, specials) { resources.getString(R.string.season, it) } }
-    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box {
-            FocusPanel(onClick = { open = true }, corner = 18.dp, selected = open) {
-                Row(
-                    Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(name(season), fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = Palette.Text)
-                    StrokeIcon(Icons.CHEVRON_DOWN, Palette.Soft, 12.dp)
-                }
-            }
-            if (open) {
-                val chosen = remember { FocusRequester() }
-                LaunchedEffect(Unit) { runCatching { chosen.requestFocus() } }
-                Popup(
-                    alignment = Alignment.TopStart,
-                    offset = IntOffset(0, with(androidx.compose.ui.platform.LocalDensity.current) { 40.dp.roundToPx() }),
-                    onDismissRequest = { open = false },
-                    properties = PopupProperties(focusable = true),
-                ) {
-                    LazyColumn(
-                        modifier = Modifier
-                            .width(220.dp)
-                            .heightIn(max = 300.dp)
-                            .background(Palette.Card, RoundedCornerShape(12.dp))
-                            .border(1.dp, Palette.Border, RoundedCornerShape(12.dp))
-                            .padding(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        items(seasons, key = { it }) { number ->
-                            FocusPanel(
-                                onClick = {
-                                    onPick(number)
-                                    open = false
-                                },
-                                selected = number == season,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .then(if (number == season) Modifier.focusRequester(chosen) else Modifier),
-                            ) {
-                                Row(
-                                    Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        name(number),
-                                        fontSize = 14.sp,
-                                        fontWeight = if (number == season) FontWeight.Bold else FontWeight.Medium,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (number == season) StrokeIcon(Icons.CHECK, Palette.Accent, 14.dp)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    val names = seasons.map { if (it == 0) specials else stringResource(R.string.season, it) }
+    val watched = episodes.isNotEmpty() && episodes.all { it.watched }
+    // Al subir desde los episodios se entra por el desplegable: por cercanía caería en el botón, y un
+    // OK distraído marcaría la temporada entera.
+    val picker = remember { FocusRequester() }
+    val several = seasons.size > 1
+    Row(
+        Modifier
+            .focusProperties { enter = { if (several) picker else FocusRequester.Default } }
+            .focusGroup(),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (several) {
+            Dropdown(
+                names,
+                seasons.indexOf(season),
+                onPick = { onPick(seasons[it]) },
+                modifier = Modifier.focusRequester(picker),
+                listWidth = 220.dp,
+            )
         }
+        WatchedButton(
+            stringResource(if (watched) R.string.mark_season_unwatched else R.string.mark_season_watched),
+            watched,
+            corner = 18.dp,
+        ) { CoreRepository.markSeasonWatched(season, !watched) }
         Text(
-            pluralStringResource(R.plurals.episodes_count, episodeCount, episodeCount),
+            pluralStringResource(R.plurals.episodes_count, episodes.size, episodes.size) +
+                "  ·  " + stringResource(R.string.hold_to_mark),
             color = Palette.Muted,
             fontSize = 13.sp,
         )
     }
 }
 
-/** Un episodio: miniatura, número y nombre. */
 @Composable
-private fun EpisodeRow(episode: Episode, selected: Boolean, onClick: () -> Unit, modifier: Modifier) {
-    FocusPanel(onClick = onClick, selected = selected, modifier = modifier.fillMaxWidth()) {
+private fun WatchedButton(text: String, watched: Boolean, corner: Dp, onClick: () -> Unit) {
+    FocusPanel(onClick = onClick, corner = corner, selected = watched) {
+        Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (watched) StrokeIcon(Icons.CHECK, Palette.Accent, 12.dp)
+            Text(text, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+        }
+    }
+}
+
+/** Un episodio: miniatura (con la marca de visto o cuánto se vio), número y nombre. */
+@Composable
+private fun EpisodeRow(
+    episode: Episode,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier,
+) {
+    FocusPanel(
+        onClick = onClick,
+        onLongClick = onLongClick,
+        selected = selected,
+        modifier = modifier.fillMaxWidth(),
+    ) {
         Row(
             Modifier.padding(8.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -324,7 +340,26 @@ private fun EpisodeRow(episode: Episode, selected: Boolean, onClick: () -> Unit,
                         model = it,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().alpha(if (episode.watched) 0.45f else 1f),
+                    )
+                }
+                if (episode.watched) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(5.dp)
+                            .size(18.dp)
+                            .background(Palette.AccentFill, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) { StrokeIcon(Icons.CHECK, Palette.Text, 11.dp) }
+                }
+                if (episode.progress > 0f) {
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth(episode.progress.coerceIn(0.02f, 1f))
+                            .height(4.dp)
+                            .background(Palette.Accent),
                     )
                 }
             }
@@ -334,7 +369,11 @@ private fun EpisodeRow(episode: Episode, selected: Boolean, onClick: () -> Unit,
                 overflow = TextOverflow.Ellipsis,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 16.sp,
-                color = if (selected) Palette.Accent else Palette.Text,
+                color = when {
+                    selected -> Palette.Accent
+                    episode.watched -> Palette.Muted
+                    else -> Palette.Text
+                },
                 modifier = Modifier.weight(1f),
             )
         }

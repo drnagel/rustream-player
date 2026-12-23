@@ -122,15 +122,24 @@ fn text_after(text: &str, marks: &[char]) -> Option<String> {
 /// "💾 2.1 GB" o cualquier "número + GB/MB/TB" del texto, en bytes.
 fn size_after(text: &str) -> Option<u64> {
     let words: Vec<&str> = text.split_whitespace().collect();
-    for pair in words.windows(2) {
-        let unit = pair[1].trim_matches(|c: char| !c.is_alphanumeric());
+    // También pegado a la unidad ("2.1GB").
+    let glued = words.iter().filter_map(|word| {
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+        let at = word
+            .find(|c: char| c.is_alphabetic())
+            .filter(|at| *at > 0)?;
+        Some(word.split_at(at))
+    });
+    let spaced = words.windows(2).map(|pair| (pair[0], pair[1]));
+    for (number, unit) in spaced.chain(glued) {
+        let unit = unit.trim_matches(|c: char| !c.is_alphanumeric());
         let factor: f64 = match unit.to_ascii_uppercase().as_str() {
             "TB" | "TIB" => 1024f64.powi(4),
             "GB" | "GIB" => 1024f64.powi(3),
             "MB" | "MIB" => 1024f64.powi(2),
             _ => continue,
         };
-        let number = pair[0].trim_start_matches(|c: char| !c.is_ascii_digit());
+        let number = number.trim_start_matches(|c: char| !c.is_ascii_digit());
         if let Ok(value) = number.replace(',', ".").parse::<f64>() {
             return Some((value * factor) as u64);
         }
@@ -153,8 +162,8 @@ fn is_emoji_modifier(c: char) -> bool {
     matches!(c as u32, 0xFE00..=0xFE0F | 0x200D)
 }
 
-/// Países de las banderas del texto (🇪🇸 → "ES"), sin repetir. Si hay "latino" sin bandera de
-/// Latinoamérica se agrega "MX", y si no hay ninguna bandera pero sí varios audios, queda vacío
+/// Países de las banderas del texto (🇪🇸 → "ES"), sin repetir. Si dice "latino" o "castellano" sin
+/// la bandera se agrega ("MX", "ES"), y si no hay ninguna bandera pero sí varios audios, queda vacío
 /// (las etiquetas MULTI/DUAL lo dicen).
 fn flags(text: &str) -> Vec<String> {
     let mut found: Vec<String> = vec![];
@@ -173,8 +182,18 @@ fn flags(text: &str) -> Vec<String> {
         }
     }
     let lower = text.to_lowercase();
-    if lower.contains("latino") && !found.iter().any(|c| c == "MX") {
-        found.push("MX".into());
+    let word = |w: &str| {
+        lower
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|part| part == w)
+    };
+    // "LAT" solo también puede ser letón: se toma con "Dual-Lat".
+    let several = lower.contains("dual") || lower.contains("multi");
+    let latin = lower.contains("latino") || word("latam") || (several && word("lat"));
+    for (named, country) in [(latin, "MX"), (word("castellano"), "ES")] {
+        if named && !found.iter().any(|c| c == country) {
+            found.push(country.into());
+        }
     }
     found
 }
@@ -212,7 +231,13 @@ fn tags(text: &str) -> Vec<String> {
     if has(&["atmos"]) {
         tags.push("Atmos");
     }
-    if has(&["cam", "camrip", "hdcam", "ts", "telesync"]) {
+    // "TS" (telesync) no es lo mismo que la extensión de un archivo `.ts`.
+    let ts = text
+        .split_whitespace()
+        .map(|w| w.strip_suffix(".ts").unwrap_or(w))
+        .flat_map(|w| w.split(|c: char| !c.is_alphanumeric()))
+        .any(|w| w.eq_ignore_ascii_case("ts"));
+    if ts || has(&["cam", "camrip", "hdcam", "hdts", "telesync"]) {
         tags.push("CAM");
     }
     if lower.contains("multi audio") || lower.contains("multi-audio") {
@@ -281,5 +306,16 @@ mod tests {
         assert_eq!(i.flags, ["MX"]);
         assert_eq!(i.tags, ["DUAL"]);
         assert_eq!(i.quality, "720p");
+    }
+
+    #[test]
+    fn reads_glued_sizes_and_spanish_names() {
+        let i = parse("Addon", "Show.S01E02.Dual-Lat.1080p 2.1GB", None, None);
+        assert_eq!(i.size, Some((2.1 * GB as f64) as u64));
+        assert_eq!(i.flags, ["MX"]);
+        let i = parse("Addon", "Show Castellano", Some("show.ts"), None);
+        assert_eq!(i.flags, ["ES"]);
+        assert!(i.tags.is_empty());
+        assert_eq!(parse("Addon", "Movie TS 720p", None, None).tags, ["CAM"]);
     }
 }

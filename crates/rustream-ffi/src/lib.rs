@@ -10,7 +10,7 @@
 //! Paso 4 (en `player`): progreso, reanudar, subtítulos de addons y próximo episodio.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -19,25 +19,33 @@ use rustream_env::model::{
     actions, start_runtime, CoreEvent, CoreRuntime, DesktopModel, DesktopModelField,
 };
 use rustream_env::stremio_core::models::common::Loadable;
-use rustream_env::stremio_core::runtime::msg::{Action, ActionCtx};
+use rustream_env::stremio_core::runtime::msg::{Action, ActionCtx, ActionMetaDetails};
 use rustream_env::stremio_core::runtime::RuntimeAction;
-use rustream_env::stremio_core::types::addon::{
-    Descriptor, Manifest, ResourcePath, ResourceRequest,
-};
+use rustream_env::stremio_core::types::addon::{ResourcePath, ResourceRequest};
 use rustream_env::DesktopEnv;
 
+mod addons;
+mod chapters;
 mod downloads;
+mod next_source;
 mod player;
+mod preload;
 mod state;
 mod stream_info;
+mod title_prefs;
 mod torrents;
 
+pub use addons::{AddonInstall, AddonItem};
+pub use chapters::{SkipKind, SkipRange};
+pub use title_prefs::{AudioChoice, TitlePrefs};
+
 pub use player::{NextEpisode, PlaybackStart, PlayerState, SubtitleTrack};
+pub use preload::{DownloadItem, DownloadStatus};
 pub use torrents::TorrentInfo;
 
 pub use state::{
-    AddonItem, CatalogRow, Choice, DetailsState, DiscoverPick, DiscoverState, Episode, HomeState,
-    LoadStatus, SettingsState, StreamItem, TitleCard,
+    CatalogRow, Choice, DetailsState, DiscoverPick, DiscoverState, Episode, HomeState, LoadStatus,
+    SettingsState, StreamItem, TitleCard,
 };
 
 uniffi::setup_scaffolding!();
@@ -55,6 +63,7 @@ pub trait CoreListener: Send + Sync {
     fn search_changed(&self, state: HomeState);
     fn library_changed(&self, items: Vec<TitleCard>);
     fn addons_changed(&self, addons: Vec<AddonItem>);
+    fn addon_install_changed(&self, state: AddonInstall);
     fn discover_changed(&self, state: DiscoverState);
     fn settings_changed(&self, settings: SettingsState);
     fn player_changed(&self, state: PlayerState);
@@ -133,6 +142,13 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Escribe un archivo propio de la app sin dejarlo a medias si se corta en el medio.
+fn write_json(file: &Path, value: &impl serde::Serialize) -> std::io::Result<()> {
+    let tmp = file.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_vec(value)?)?;
+    std::fs::rename(&tmp, file)
+}
+
 /// Arranca el núcleo con su carpeta de datos. Se puede llamar más de una vez: solo la primera
 /// hace algo (el proceso de Android vive más que la Activity).
 #[uniffi::export]
@@ -144,6 +160,8 @@ pub fn start_core(data_dir: String, listener: Box<dyn CoreListener>) -> Result<(
     }
     let data_path = PathBuf::from(&data_dir);
     let catalog_dir = data_path.join("catalogs");
+    addons::init(&data_path);
+    title_prefs::init(&data_path);
     DesktopEnv::init(data_path, catalog_dir).map_err(|e| CoreError::Init {
         reason: e.to_string(),
     })?;
@@ -225,7 +243,15 @@ pub fn open_episode(video_id: String) -> Result<(), CoreError> {
     let core = core()?;
     let (kind, id) = {
         let mut view = lock(&core.view);
-        view.streams.clear();
+        // El mismo episodio otra vez: el core no cambia nada, así que las fuentes que hay valen (si
+        // se vaciaran, nadie las volvería a llenar y OK no haría nada).
+        let same = view
+            .details
+            .as_ref()
+            .is_some_and(|d| d.video_id.as_deref() == Some(video_id.as_str()));
+        if !same {
+            view.streams.clear();
+        }
         view.open
             .clone()
             .ok_or_else(|| invalid("no title is open"))?
@@ -270,6 +296,62 @@ pub fn set_in_library(in_library: bool) -> Result<(), CoreError> {
     })
 }
 
+/// Marca la película abierta como vista, o no.
+#[uniffi::export]
+pub fn mark_watched(watched: bool) -> Result<(), CoreError> {
+    meta_details(ActionMetaDetails::MarkAsWatched(watched))
+}
+
+/// Marca un episodio de la serie abierta como visto, o no. Si era por el que se iba, "Seguir viendo"
+/// pasa al siguiente.
+#[uniffi::export]
+pub fn mark_episode_watched(video_id: String, watched: bool) -> Result<(), CoreError> {
+    let video = {
+        let model = core()?
+            .runtime
+            .model()
+            .map_err(|_| invalid("the core is busy"))?;
+        let mut metas = model.meta_details.meta_items.iter();
+        metas.find_map(|m| match &m.content {
+            Some(Loadable::Ready(meta)) => meta.videos.iter().find(|v| v.id == video_id).cloned(),
+            _ => None,
+        })
+    };
+    let video = video.ok_or_else(|| invalid("unknown episode"))?;
+    meta_details(ActionMetaDetails::MarkVideoAsWatched(video, watched))
+}
+
+/// Marca todos los episodios de una temporada de la serie abierta.
+#[uniffi::export]
+pub fn mark_season_watched(season: u32, watched: bool) -> Result<(), CoreError> {
+    meta_details(ActionMetaDetails::MarkSeasonAsWatched(season, watched))
+}
+
+fn meta_details(action: ActionMetaDetails) -> Result<(), CoreError> {
+    dispatch(RuntimeAction {
+        field: Some(DesktopModelField::MetaDetails),
+        action: Action::MetaDetails(action),
+    })
+}
+
+/// Quita un título de "Seguir viendo", como el escritorio: olvida por dónde iba (y sus avisos).
+/// Sigue en la biblioteca, y los episodios vistos siguen marcados.
+#[uniffi::export]
+pub fn remove_from_continue_watching(id: String) -> Result<(), CoreError> {
+    log::info!("remove from continue watching {id}");
+    preload::leave_continue_watching(&id, None);
+    for action in [
+        ActionCtx::RewindLibraryItem(id.clone()),
+        ActionCtx::DismissNotificationItem(id),
+    ] {
+        dispatch(RuntimeAction {
+            field: None,
+            action: Action::Ctx(action),
+        })?;
+    }
+    Ok(())
+}
+
 /// Busca en los addons que soportan búsqueda. El resultado llega por `search_changed`.
 #[uniffi::export]
 pub fn search(query: String) -> Result<(), CoreError> {
@@ -285,38 +367,16 @@ pub fn search(query: String) -> Result<(), CoreError> {
     ))
 }
 
-/// Desinstala un addon (los protegidos no).
-#[uniffi::export]
-pub fn uninstall_addon(url: String) -> Result<(), CoreError> {
-    let core = core()?;
-    let descriptor = {
-        let model = core
-            .runtime
-            .model()
-            .map_err(|_| invalid("the core is busy"))?;
-        model
-            .ctx
-            .profile
-            .addons
-            .iter()
-            .find(|a| a.transport_url.as_str() == url && !a.flags.protected)
-            .cloned()
-    };
-    let descriptor = descriptor.ok_or_else(|| invalid("unknown or protected addon"))?;
-    log::info!("uninstall addon {url}");
-    dispatch(RuntimeAction {
-        field: None,
-        action: Action::Ctx(ActionCtx::UninstallAddon(descriptor)),
-    })
-}
-
-/// Abre Descubrir. Si todavía no se eligió nada, el núcleo elige el primer catálogo.
+/// Abre Descubrir. Si todavía no se eligió nada, o el addon del catálogo elegido ya no está (se
+/// desinstaló o se deshabilitó), el núcleo elige el primer catálogo.
 #[uniffi::export]
 pub fn open_discover() -> Result<(), CoreError> {
-    let loaded = core()?
-        .runtime
-        .model()
-        .is_ok_and(|model| model.discover.selected.is_some());
+    let loaded = core()?.runtime.model().is_ok_and(|model| {
+        model.discover.selected.as_ref().is_some_and(|s| {
+            let mut addons = model.ctx.profile.addons.iter();
+            addons.any(|a| a.transport_url == s.request.base)
+        })
+    });
     if loaded {
         return Ok(());
     }
@@ -374,52 +434,6 @@ pub fn update_settings(settings: SettingsState) -> Result<(), CoreError> {
     })
 }
 
-/// Instala (o actualiza) un addon desde la URL de su manifest. Se usa en desarrollo hasta que
-/// esté la pantalla de addons. La descarga sigue en segundo plano.
-#[uniffi::export]
-pub fn install_addon(manifest_url: String) -> Result<(), CoreError> {
-    core()?;
-    let url: url::Url = manifest_url
-        .trim()
-        .parse()
-        .map_err(|_| invalid("the URL isn't valid"))?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return Err(invalid("the URL has to start with https:// or http://"));
-    }
-    DesktopEnv::spawn(async move {
-        match fetch_manifest(&url).await {
-            Ok(manifest) => {
-                log::info!("addon installed: {url}");
-                let descriptor = Descriptor {
-                    manifest,
-                    transport_url: url,
-                    flags: Default::default(),
-                };
-                let _ = dispatch(RuntimeAction {
-                    field: None,
-                    action: Action::Ctx(ActionCtx::InstallAddon(descriptor)),
-                });
-                let _ = load_home();
-            }
-            Err(e) => log::warn!("couldn't install the addon {url}: {e}"),
-        }
-    });
-    Ok(())
-}
-
-async fn fetch_manifest(url: &url::Url) -> Result<Manifest, String> {
-    let response = DesktopEnv::http()
-        .get(url.as_str())
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    if !response.status().is_success() {
-        return Err(format!("HTTP {}", response.status()));
-    }
-    let text = response.text().await.map_err(|e| e.to_string())?;
-    serde_json::from_str::<Manifest>(&text).map_err(|e| e.to_string())
-}
-
 /// En Android los mensajes van a logcat con la etiqueta `RustreamCore`
 /// (`adb logcat -s RustreamCore`). En otros sistemas no se inicializa nada.
 fn init_logging() {
@@ -444,7 +458,10 @@ fn refresh() {
     };
     let (open, playing) = {
         let view = lock(&core.view);
-        (view.open.clone(), view.playing.is_some())
+        (
+            view.open.clone(),
+            view.playing.as_ref().map(|p| p.skips.clone()),
+        )
     };
     // Se arma todo con el modelo bloqueado y se llama a Kotlin después, sin el bloqueo.
     let (mut home, details, search, library, addon_list, discover, settings, player, errors) = {
@@ -453,24 +470,22 @@ fn refresh() {
         };
         let addons = &model.ctx.profile.addons;
         let mut home = state::home_state(&model.board.catalogs, addons);
-        home.continue_watching = state::continue_watching(&model.continue_watching_preview.items);
+        let started = state::continue_watching(&model.continue_watching_preview.items);
+        home.continue_watching = preload::continue_watching(started);
         let details = open.as_ref().map(|(kind, id)| {
             let (mut details, streams) =
                 state::details_state(&model.meta_details, kind, id, addons, &model.ctx.streams);
-            details.in_library = model
-                .ctx
-                .library
-                .items
-                .get(id)
-                .is_some_and(|i| !i.removed && !i.temp);
+            let item = model.ctx.library.items.get(id);
+            details.in_library = item.is_some_and(|i| !i.removed && !i.temp);
+            details.watched = item.is_some_and(|i| i.watched());
             (details, streams)
         });
         let search = state::home_state(&model.search.catalogs, addons);
         let library = state::library_cards(&model.ctx.library);
-        let addon_list = state::addon_items(addons);
+        let addon_list = addons::items(addons);
         let discover = state::discover_state(&model.discover, addons);
         let settings = state::settings_state(&model.ctx.profile.settings);
-        let player = playing.then(|| player::player_state(&model.player, addons));
+        let player = playing.map(|skips| player::player_state(&model.player, addons, skips));
         let mut errors = state::catalog_errors(&model.board.catalogs);
         errors.extend(state::catalog_errors(&model.search.catalogs));
         errors.extend(state::details_errors(&model.meta_details));
@@ -504,9 +519,9 @@ fn refresh() {
         let mut details_changed = None;
         // Si mientras tanto se abrió otro título, este resultado ya no sirve.
         if let Some((state, streams)) = details.filter(|_| view.open == open) {
+            view.streams = streams;
             if view.details.as_ref() != Some(&state) {
                 view.details = Some(state.clone());
-                view.streams = streams;
                 details_changed = Some(state);
             }
         }
