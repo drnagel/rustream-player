@@ -94,13 +94,13 @@ internal fun appColors() = darkColorScheme(
     onSurface = Palette.Text,
     surfaceVariant = Palette.Card,
     onSurfaceVariant = Palette.Muted,
-    // Lo enfocado en los componentes de serie: fondo gris claro y texto blanco, no un bloque
-    // blanco.
-    inverseSurface = Palette.CardFocused,
-    inverseOnSurface = Palette.Text,
+    // Lo enfocado en los componentes de serie (botones, listas, chips): fondo claro y texto oscuro.
+    // Los botones usan `onSurface` de fondo, así que el texto no puede ser claro.
+    inverseSurface = Palette.Text,
+    inverseOnSurface = Palette.Bg,
     secondaryContainer = Palette.Selected,
     onSecondaryContainer = Palette.Text,
-    border = Palette.FocusRing,
+    border = Palette.Border,
     borderVariant = Palette.Border,
 )
 
