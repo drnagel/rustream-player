@@ -3,7 +3,7 @@
 //! Media3 lee el archivo del torrent por HTTP desde `127.0.0.1`, como mpv en el escritorio.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use rustream_env::stremio_core::types::resource::{Stream, StreamSource as CoreSource};
@@ -25,6 +25,8 @@ pub struct TorrentInfo {
     pub download_speed: u64,
     /// Parte del archivo ya bajada, de 0 a 100.
     pub percent: u8,
+    /// Tamaño del archivo en bytes (0 si todavía no se sabe).
+    pub file_length: u64,
 }
 
 /// Arranca el servidor de torrents. La caché se vacía al arrancar: Android no avisa cuando la
@@ -36,9 +38,9 @@ pub fn start_torrent_server(cache_dir: String, cache_limit: u64) -> Result<(), C
         return Ok(());
     }
     let dir = PathBuf::from(cache_dir);
-    // El avance de lo bajado se guarda al lado de la caché, que se vacía al arrancar.
-    crate::downloads::init(dir.parent().unwrap_or(&dir).to_path_buf(), dir.clone());
     let freed = rustream_server::clear_cache_dir(&dir);
+    // El avance de lo bajado se guarda al lado de la caché, que se acaba de vaciar.
+    crate::downloads::init(dir.parent().unwrap_or(&dir).to_path_buf(), dir.clone());
     let mut config = rustream_server::Config::new(dir);
     config.cache_limit = cache_limit;
     let started = rustream_server::start(config).map_err(|e| CoreError::Init {
@@ -62,7 +64,10 @@ pub fn start_torrent_server(cache_dir: String, cache_limit: u64) -> Result<(), C
 #[uniffi::export]
 pub fn clear_torrent_cache() {
     if let Some(server) = lock(&SERVER).as_ref() {
-        server.clear_cache(|freed| log::info!("torrent cache cleared ({} MB)", freed / 1_000_000));
+        server.clear_cache(|freed| {
+            crate::downloads::forget_missing();
+            log::info!("torrent cache cleared ({} MB)", freed / 1_000_000);
+        });
     }
 }
 
@@ -113,6 +118,23 @@ fn lower_server_priority() {}
 #[cfg(target_os = "android")]
 const SERVER_NICE: i32 = 10;
 
+/// Límite de bajada en bytes por segundo. Bajar a toda velocidad ocupa el procesador, la memoria
+/// y el disco de un equipo chico, y el video se traba. Queda puesto al cerrar el reproductor,
+/// porque el torrent sigue bajando un rato y trabaría los menús. Solo se aplica si cambió: cada
+/// cambio reinicia la cuenta.
+#[uniffi::export]
+pub fn set_download_limit(bytes_per_second: u32) {
+    static CURRENT: AtomicU32 = AtomicU32::new(0);
+    let server = lock(&SERVER);
+    let Some(server) = server.as_ref() else {
+        return;
+    };
+    if CURRENT.swap(bytes_per_second, Ordering::Relaxed) != bytes_per_second {
+        log::info!("download limit: {} KB/s", bytes_per_second / 1024);
+        server.set_limits(Some(bytes_per_second), None);
+    }
+}
+
 /// Estado del torrent que se está reproduciendo (`None` si no es un torrent).
 #[uniffi::export]
 pub fn torrent_status() -> Option<TorrentInfo> {
@@ -134,6 +156,7 @@ fn info(status: &rustream_server::TorrentStatus) -> TorrentInfo {
         peers: status.peers,
         download_speed: status.download_speed.max(0.0) as u64,
         percent: (status.file_progress.clamp(0.0, 1.0) * 100.0).floor() as u8,
+        file_length: status.file_length,
     }
 }
 
@@ -316,7 +339,8 @@ mod tests {
                 searching: false,
                 peers: 7,
                 download_speed: 1_500_000,
-                percent: 25
+                percent: 25,
+                file_length: 100,
             }
         );
     }

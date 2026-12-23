@@ -86,15 +86,17 @@ import kotlinx.coroutines.withContext
 /** Seconds before the next episode starts by itself (binge watching). */
 private const val NEXT_COUNTDOWN = 5
 
+/** Reintentos si falla un decodificador. */
+private const val MAX_DECODER_RETRIES = 2
+
 /** The next episode is offered this long before the end (the credits). */
 private const val NEXT_BEFORE_END_MS = 40_000L
 
-// Colchón del reproductor: espera 10 s de video cargado antes de arrancar (y 5 s tras un corte)
-// para que el torrent adelante un poco y no se trabe al comienzo. El tope en bytes evita que el
-// buffer de ExoPlayer crezca sin límite en equipos de 1,5 GB de RAM.
+// Colchón del reproductor: espera 5 s de video cargado antes de arrancar o de seguir tras un corte.
+// El tope en bytes evita que el buffer de ExoPlayer crezca sin límite en equipos de 1,5 GB de RAM.
 private const val MIN_BUFFER_MS = 30_000
 private const val MAX_BUFFER_MS = 40_000
-private const val START_BUFFER_MS = 10_000
+private const val START_BUFFER_MS = 5_000
 private const val REBUFFER_MS = 5_000
 private const val MAX_BUFFER_BYTES = 48 * 1024 * 1024
 
@@ -164,6 +166,9 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
     // Cuenta las pistas de subtítulos reelegidas en pausa, para redibujar cada una.
     var redraw by remember { mutableIntStateOf(0) }
 
+    // Reintentos por fallas de un decodificador en lo que se está viendo.
+    var decoderRetries by remember { mutableIntStateOf(0) }
+
     fun rebuild() {
         val at = player.currentPosition
         player.setMediaItem(mediaItem(current.url, applied, localCopies), at)
@@ -175,6 +180,7 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
         loading = true
         torrent = null
         error = null
+        decoderRetries = 0
         shifter.clear()
         player.setMediaItem(mediaItem(current.url, emptyList(), emptyMap()), current.resumeMs?.toLong() ?: 0L)
         player.playWhenReady = true
@@ -242,12 +248,20 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
         }
     }
 
-    // While a torrent loads, its peers, speed and progress (the server can take a while to find
-    // the metadata and the first pieces).
-    LaunchedEffect(current, loading) {
-        if (!loading) return@LaunchedEffect
+    // Se consulta el torrent durante toda la reproducción: así queda anotado cuánto se bajó y se
+    // ajusta el límite de bajada. La pantalla solo lo usa (y se redibuja) mientras carga.
+    LaunchedEffect(current) {
+        val limiter = DownloadLimiter()
         while (true) {
-            torrent = withContext(Dispatchers.IO) { CoreRepository.torrentStatus() }
+            val info = withContext(Dispatchers.IO) { CoreRepository.torrentStatus() }
+            if (loading) torrent = info
+            if (info != null) {
+                // Con el nombre del archivo ya se pueden pedir los subtítulos. Si llegan antes de
+                // que arranque el video, sumarlos no lo corta.
+                if (tracked && info.fileLength > 0uL) CoreRepository.playerLoaded()
+                val limit = limiter.next(loading, player.totalBufferedDuration, info.fileLength.toLong(), player.duration)
+                withContext(Dispatchers.IO) { CoreRepository.setDownloadLimit(limit) }
+            }
             delay(1_000)
         }
     }
@@ -284,6 +298,15 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
             }
 
             override fun onPlayerError(e: PlaybackException) {
+                // Con el equipo muy cargado un decodificador puede no responder a tiempo: se
+                // reintenta desde el mismo lugar antes de mostrar el error.
+                val decoder = e.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                    e.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+                if (decoder && decoderRetries < MAX_DECODER_RETRIES) {
+                    decoderRetries++
+                    player.prepare()
+                    return
+                }
                 error = e.cause?.message ?: e.errorCodeName
                 loading = false
                 controls = true

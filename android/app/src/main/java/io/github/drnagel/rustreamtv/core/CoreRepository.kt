@@ -38,6 +38,7 @@ import io.github.drnagel.rustreamtv.ffi.selectDiscover as coreSelectDiscover
 import io.github.drnagel.rustreamtv.ffi.setInLibrary as coreSetInLibrary
 import io.github.drnagel.rustreamtv.ffi.clearTorrentCache as coreClearTorrentCache
 import io.github.drnagel.rustreamtv.ffi.startCore
+import io.github.drnagel.rustreamtv.ffi.setDownloadLimit as coreSetDownloadLimit
 import io.github.drnagel.rustreamtv.ffi.startTorrentServer
 import io.github.drnagel.rustreamtv.ffi.torrentStatus as coreTorrentStatus
 import io.github.drnagel.rustreamtv.ffi.stopPlayback as coreStopPlayback
@@ -155,6 +156,10 @@ object CoreRepository : CoreListener {
 
     /** Peers, speed and progress of the torrent being played, or null if it isn't one. */
     fun torrentStatus(): TorrentInfo? = coreTorrentStatus()
+
+    /** Límite de bajada de los torrents en bytes por segundo. */
+    fun setDownloadLimit(bytesPerSecond: Long) =
+        coreSetDownloadLimit(bytesPerSecond.coerceIn(1, Int.MAX_VALUE.toLong()).toUInt())
 
     fun open(card: TitleCard) = open(card.kind, card.id)
 

@@ -52,6 +52,14 @@ pub(crate) fn init(data_dir: PathBuf, torrent_dir: PathBuf) {
         progress,
         ..Default::default()
     });
+    drop(guard);
+    forget_missing();
+}
+
+/// Olvida los torrents que ya no están en la caché. Hay que llamarla cada vez que se vacía: si
+/// el torrent se abre de nuevo su carpeta vuelve a existir, y se mostraría lo bajado antes.
+pub(crate) fn forget_missing() {
+    with(save);
 }
 
 /// Anota el avance (0 a 1) del archivo que se está bajando.
@@ -124,8 +132,13 @@ mod tests {
         // "bb" no tiene carpeta en la caché.
         assert_eq!(get("bb", None), None);
         flush();
-        init(dir.clone(), torrents);
+        init(dir.clone(), torrents.clone());
         assert_eq!(get("aa", Some(3)), Some(0.5));
+        // Se vació la caché y el torrent se abrió de nuevo: lo bajado antes ya no vale.
+        std::fs::remove_dir_all(torrents.join("aa")).unwrap();
+        forget_missing();
+        std::fs::create_dir_all(torrents.join("aa")).unwrap();
+        assert_eq!(get("aa", Some(3)), None);
         let _ = std::fs::remove_dir_all(dir);
     }
 }
