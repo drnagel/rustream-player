@@ -7,6 +7,7 @@
 | Windows (portable, no install) | `Rustream-Player-{{VERSION}}-windows-x64-portable.zip` |
 | Linux x86_64 | `Rustream-Player-{{VERSION}}-linux-x86_64.AppImage` |
 | Linux ARM64 (aarch64) | `Rustream-Player-{{VERSION}}-linux-aarch64.AppImage` |
+| Android TV / Google TV (**RustreamTV**) | `RustreamTV-{{VERSION}}.apk` |
 
 ### macOS (macOS 15 Sequoia or later)
 
@@ -29,6 +30,14 @@ chmod +x Rustream-Player-{{VERSION}}-linux-*.AppImage
 ```
 
 If it doesn't start, FUSE 2 may be missing (on Ubuntu: `sudo apt install libfuse2t64`).
+
+### Android TV / Google TV
+
+**RustreamTV** is the version for the TV, controlled with the remote (Android 7 or later).
+
+1. On the TV, allow installing apps from unknown sources for the app you'll use to open the file.
+2. Open the `.apk` with a file manager or a downloader app, or install it from a computer with `adb install RustreamTV-{{VERSION}}.apk`.
+3. To update, install the new version over the old one: your addons and progress are kept.
 
 ---
 

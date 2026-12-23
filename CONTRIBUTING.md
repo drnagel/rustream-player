@@ -6,23 +6,18 @@ If you are working on the Android TV / Google TV version, read [`docs/rustreamtv
 
 ## How we work
 
-There are two lines of work, each on its own branch:
+Both apps live on `main` and share the core and the torrent server:
 
-| Branch | What it is for | Who pushes |
-|---|---|---|
-| `main` | The desktop app (macOS, Windows, Linux) and its releases | Only the maintainer. It is protected: other collaborators can't push to it or create release tags. |
-| `tv` | RustreamTV, the Android TV / Google TV version ([plan](docs/rustreamtv/PLAN.md)) | RustreamTV collaborators, directly, with no pull request or approval needed |
+| App | Its own code |
+|---|---|
+| Rustream Player, the desktop app (macOS, Windows, Linux) | `crates/rustream-app`, `crates/rustream-player`, `packaging/` |
+| RustreamTV, the Android TV / Google TV app ([plan](docs/rustreamtv/PLAN.md)) | `android/`, `crates/rustream-ffi` |
+| Shared | `crates/rustream-env`, `crates/rustream-server`, `vendor/` |
 
-Working on RustreamTV:
-
-- **Push your work to `tv`.** Commit and push as often as you like. Short-lived branches of your own (for example `tv-ffi-bridge`) are fine too if you want to try something; merge them into `tv` yourself when they work.
-- **Never rewrite `tv`'s history** (no `git push --force` and no rebasing commits that are already pushed). Others may have pulled them.
-- **Keep `tv` up to date with `main`.** Every now and then, and before a big change to a shared crate, bring in the desktop changes with `git fetch origin && git merge origin/main` on `tv`, fix any conflicts and push. Small, frequent merges are easier than one big one.
-- **`tv` will be merged into `main` later**, when the maintainer decides. To keep that merge easy:
-  - New code goes in `android/` and in new crates (`crates/rustream-ffi`, `crates/rustream-common`).
-  - Don't change desktop-only code (`crates/rustream-app`, `crates/rustream-player`, desktop packaging and the desktop release workflow), except to move shared logic into `rustream-common` as the plan describes.
-  - Changes to the shared crates (`rustream-env`, `rustream-server`) must keep the desktop app building and working.
-- **Keep CI green.** Every push to `tv` runs [`ci.yml`](.github/workflows/ci.yml): formatting, clippy with warnings as errors, tests and a release build on macOS, Windows and Linux. Run the same checks locally before pushing:
+- **One short branch per change**, taken from an up-to-date `main` and named after the app: `desktop/…` or `tv/…`. Open a pull request and merge it when CI is green, then delete the branch. Small changes, merged often, are what keeps the two apps from drifting apart.
+- **Never rewrite `main`'s history** (no `git push --force`).
+- **Shared crates** must keep both apps building and working. Say in the pull request what changes for the other app, and don't change the same shared crate from two branches at once.
+- **Keep CI green.** [`ci.yml`](.github/workflows/ci.yml) runs formatting, clippy with warnings as errors, tests and a release build on macOS, Windows and Linux; [`android.yml`](.github/workflows/android.yml) builds the TV app when `android/` or the crates change. Run the same checks locally before pushing:
 
   ```bash
   cargo fmt --all
@@ -30,8 +25,17 @@ Working on RustreamTV:
   cargo test --workspace
   ```
 
-- **Don't create tags.** A `v*` tag starts the desktop release workflow (and is blocked for collaborators). RustreamTV releases will use `tv-v*` tags once the release workflow for Android exists (see the plan).
-- **Test in the real app** (emulator or device), not only with unit tests, and write in the commit message or in the plan what you tested when it matters.
+- **Test in the real app** (desktop, emulator or device), not only with unit tests, and write in the commit message or in the plan what you tested when it matters.
+
+## Releases
+
+Both apps have the same version, `version` in the root `Cargo.toml`, and go in the same release. Only the maintainer makes them:
+
+1. Change the version on `main`, with the commit `Version X.Y.Z`.
+2. Push the tag `vX.Y.Z`. [`release.yml`](.github/workflows/release.yml) builds the desktop packages and `RustreamTV-X.Y.Z.apk`, and creates a draft release with all of them.
+3. Check the draft and publish it. The desktop app looks for updates in the latest release, so don't publish a release with only the TV app.
+
+The APK is signed with a key kept in the repository secrets `RUSTREAMTV_KEYSTORE_BASE64` and `RUSTREAMTV_KEYSTORE_PASSWORD` (alias `rustreamtv`). Android only updates an app signed with the same key, so it must never be lost or changed. Without the secrets, the APK is built but not published.
 
 ## Language conventions
 
@@ -47,6 +51,8 @@ Working on RustreamTV:
 | [`crates/rustream-env`](crates/rustream-env) | stremio-core running with our environment: networking, storage, tasks, the app model and its actions |
 | [`crates/rustream-player`](crates/rustream-player) | libmpv integration that draws the video in the window (desktop only) |
 | [`crates/rustream-server`](crates/rustream-server) | Local torrent streaming server (librqbit) on `127.0.0.1:11570` |
+| [`crates/rustream-ffi`](crates/rustream-ffi) | The core and the torrent server for Kotlin (UniFFI), used by RustreamTV |
+| [`android`](android) | RustreamTV: the Android TV app (Kotlin, Compose for TV, Media3) |
 | [`vendor`](vendor) | Patched dependencies (see [`vendor/README.md`](vendor/README.md)) |
 | [`packaging`](packaging) | Icons, macOS bundle script, Windows installer, release notes, third-party notices |
 | [`docs`](docs) | Screenshots and plans |
@@ -55,7 +61,7 @@ Working on RustreamTV:
 
 ## Setting up
 
-You need stable Rust (1.85 or later) and, for the desktop app, libmpv. The [README](README.md#build-from-source) has the steps for each system. Then:
+You need stable Rust (1.87 or later) and, for the desktop app, libmpv. The [README](README.md#build-from-source) has the steps for each system. Then:
 
 ```bash
 cargo run -p rustream-app

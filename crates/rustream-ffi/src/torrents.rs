@@ -1,0 +1,376 @@
+//! Torrents (paso 5): el mismo servidor local que usa el escritorio (`rustream-server`), con
+//! la caché en la carpeta que elige Android y un límite chico, porque el stick tiene 8 GB.
+//! Media3 lee el archivo del torrent por HTTP desde `127.0.0.1`, como mpv en el escritorio.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::Mutex;
+
+use rustream_env::stremio_core::types::resource::{Stream, StreamSource as CoreSource};
+
+use crate::{core, invalid, lock, CoreError};
+
+static SERVER: Mutex<Option<rustream_server::Server>> = Mutex::new(None);
+
+/// Límite de la caché del servidor en marcha, en bytes (0 si no arrancó).
+static CACHE_LIMIT: AtomicU64 = AtomicU64::new(0);
+
+/// Estado del torrent que se reproduce, para mostrarlo mientras carga.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct TorrentInfo {
+    /// Todavía no se tienen los metadatos (no se sabe ni el tamaño).
+    pub searching: bool,
+    pub peers: u32,
+    /// Bytes por segundo.
+    pub download_speed: u64,
+    /// Parte del archivo ya bajada, de 0 a 100.
+    pub percent: u8,
+    /// Tamaño del archivo en bytes (0 si todavía no se sabe).
+    pub file_length: u64,
+}
+
+/// Arranca el servidor de torrents. La caché se vacía al arrancar: Android no avisa cuando la
+/// app se cierra, así que es el único momento seguro. Se puede llamar más de una vez.
+#[uniffi::export]
+pub fn start_torrent_server(cache_dir: String, cache_limit: u64) -> Result<(), CoreError> {
+    let mut server = lock(&SERVER);
+    if server.is_some() {
+        return Ok(());
+    }
+    let dir = PathBuf::from(cache_dir);
+    let freed = rustream_server::clear_cache_dir(&dir);
+    // El avance de lo bajado se guarda al lado de la caché, que se acaba de vaciar.
+    crate::downloads::init(dir.parent().unwrap_or(&dir).to_path_buf(), dir.clone());
+    let mut config = rustream_server::Config::new(dir);
+    config.cache_limit = cache_limit;
+    let started = rustream_server::start(config).map_err(|e| CoreError::Init {
+        reason: format!("torrent server: {e:#}"),
+    })?;
+    log::info!(
+        "torrent server on {} (cache limit {} MB, {} MB freed)",
+        started.url(),
+        cache_limit / 1_000_000,
+        freed / 1_000_000
+    );
+    *server = Some(started);
+    drop(server);
+    lower_server_priority();
+    CACHE_LIMIT.store(cache_limit, Ordering::Relaxed);
+    Ok(())
+}
+
+/// Vacía la caché de torrents (por ejemplo, después de un rato en segundo plano). No toca
+/// los torrents abiertos.
+#[uniffi::export]
+pub fn clear_torrent_cache() {
+    if let Some(server) = lock(&SERVER).as_ref() {
+        server.clear_cache(|freed| {
+            crate::downloads::forget_missing();
+            log::info!("torrent cache cleared ({} MB)", freed / 1_000_000);
+        });
+    }
+}
+
+/// Les baja la prioridad a los hilos del servidor de torrents. Heredan la del proceso en primer
+/// plano (la misma que el dibujo de la interfaz y la decodificación), y en un equipo de 4 núcleos
+/// flojos la descarga a toda velocidad (red, comprobar piezas, escribir) le quita el tiempo a la
+/// interfaz y al audio: el video se traba y los menús del reproductor se mueven con retraso.
+/// Los hilos que el servidor crea después heredan de estos, pero se revisa cada tanto.
+#[cfg(target_os = "android")]
+fn lower_server_priority() {
+    use std::sync::atomic::AtomicU64;
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    if now.saturating_sub(LAST.load(Ordering::Relaxed)) < 3 {
+        return;
+    }
+    LAST.store(now, Ordering::Relaxed);
+    let Ok(tasks) = std::fs::read_dir("/proc/self/task") else {
+        return;
+    };
+    for task in tasks.flatten() {
+        let Some(tid) = task
+            .file_name()
+            .to_str()
+            .and_then(|t| t.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        let name = std::fs::read_to_string(task.path().join("comm")).unwrap_or_default();
+        if !name.starts_with("rustream-server") {
+            continue;
+        }
+        // SAFETY: setpriority solo cambia la prioridad de un hilo de este proceso.
+        unsafe {
+            if libc::getpriority(libc::PRIO_PROCESS, tid) < SERVER_NICE {
+                libc::setpriority(libc::PRIO_PROCESS, tid, SERVER_NICE);
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn lower_server_priority() {}
+
+/// Prioridad (nice) de los hilos del servidor: más alta es más baja prioridad.
+#[cfg(target_os = "android")]
+const SERVER_NICE: i32 = 10;
+
+/// Límite de bajada en bytes por segundo. Bajar a toda velocidad ocupa el procesador, la memoria
+/// y el disco de un equipo chico, y el video se traba. Queda puesto al cerrar el reproductor,
+/// porque el torrent sigue bajando un rato y trabaría los menús. Solo se aplica si cambió: cada
+/// cambio reinicia la cuenta.
+#[uniffi::export]
+pub fn set_download_limit(bytes_per_second: u32) {
+    static CURRENT: AtomicU32 = AtomicU32::new(0);
+    let server = lock(&SERVER);
+    let Some(server) = server.as_ref() else {
+        return;
+    };
+    if CURRENT.swap(bytes_per_second, Ordering::Relaxed) != bytes_per_second {
+        log::info!("download limit: {} KB/s", bytes_per_second / 1024);
+        server.set_limits(Some(bytes_per_second), None);
+    }
+}
+
+/// Estado del torrent que se está reproduciendo (`None` si no es un torrent).
+#[uniffi::export]
+pub fn torrent_status() -> Option<TorrentInfo> {
+    lower_server_priority();
+    let url = lock(&core().ok()?.view).playing.as_ref()?.url.clone();
+    let server = lock(&SERVER);
+    let server = server.as_ref()?;
+    let (hash, file) = torrent_of_url(server.url(), &url)?;
+    let status = server.status(&hash, file).unwrap_or_default();
+    if status.file_length > 0 {
+        crate::downloads::record(&hash, file, status.file_progress);
+    }
+    Some(info(&status))
+}
+
+fn info(status: &rustream_server::TorrentStatus) -> TorrentInfo {
+    TorrentInfo {
+        searching: status.file_length == 0,
+        peers: status.peers,
+        download_speed: status.download_speed.max(0.0) as u64,
+        percent: (status.file_progress.clamp(0.0, 1.0) * 100.0).floor() as u8,
+        file_length: status.file_length,
+    }
+}
+
+/// Lo bajado de un torrent de una fuente (0 a 1), si se sabe: lo anotado mientras se reproducía.
+pub(crate) fn downloaded(stream: &Stream) -> Option<f32> {
+    match &stream.source {
+        CoreSource::Torrent {
+            info_hash,
+            file_idx,
+            ..
+        } => crate::downloads::get(&hex(info_hash), file_idx.map(usize::from)),
+        _ => None,
+    }
+}
+
+/// Si el servidor está en marcha (sin él, los torrents no se pueden reproducir).
+pub(crate) fn server_running() -> bool {
+    lock(&SERVER).is_some()
+}
+
+/// Nombre del archivo del torrent, cuando ya se tienen los metadatos.
+pub(crate) fn torrent_file_name(url: &str) -> Option<String> {
+    let server = lock(&SERVER);
+    let server = server.as_ref()?;
+    let (hash, file) = torrent_of_url(server.url(), url)?;
+    server.status(&hash, file)?.file_name
+}
+
+/// Si la app sabe reproducir esta fuente: links directos, y torrents con el servidor andando.
+pub(crate) fn is_playable(stream: &Stream) -> bool {
+    match &stream.source {
+        CoreSource::Url { .. } => true,
+        CoreSource::Torrent { .. } => server_running(),
+        _ => false,
+    }
+}
+
+/// El tamaño de una fuente que no entra en la caché, en bytes (`None` si entra, si no se
+/// sabe o si no es un torrent).
+pub(crate) fn oversize(stream: &Stream) -> Option<u64> {
+    larger_than(stream, CACHE_LIMIT.load(Ordering::Relaxed))
+}
+
+fn larger_than(stream: &Stream, limit: u64) -> Option<u64> {
+    if limit == 0 || !matches!(stream.source, CoreSource::Torrent { .. }) {
+        return None;
+    }
+    stream_size(stream).filter(|size| *size > limit)
+}
+
+/// El tamaño del archivo: el que declara el addon o, si no, el que escribe en el texto de la
+/// fuente ("💾 2.1 GB").
+fn stream_size(stream: &Stream) -> Option<u64> {
+    stream
+        .behavior_hints
+        .video_size
+        .filter(|size| *size > 0)
+        .or_else(|| {
+            [stream.description.as_deref(), stream.name.as_deref()]
+                .into_iter()
+                .flatten()
+                .find_map(size_in_text)
+        })
+}
+
+/// El primer "número + MB/GB/TB" de un texto, en bytes.
+fn size_in_text(text: &str) -> Option<u64> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    words.windows(2).find_map(|pair| {
+        let unit = pair[1].trim_matches(|c: char| !c.is_alphanumeric());
+        let factor: u64 = match unit.to_ascii_uppercase().as_str() {
+            "TB" | "TIB" => 1 << 40,
+            "GB" | "GIB" => 1 << 30,
+            "MB" | "MIB" => 1 << 20,
+            _ => return None,
+        };
+        let number = pair[0].trim_start_matches(|c: char| !c.is_ascii_digit());
+        let value: f64 = number.replace(',', ".").parse().ok()?;
+        Some((value * factor as f64) as u64)
+    })
+}
+
+/// La URL que se le pasa a Media3. Los torrents van por el servidor local, con la misma forma
+/// que en el escritorio: `/{infoHash}/{fileIdx}?tr=...&f=...`.
+pub(crate) fn stream_url(stream: &Stream) -> Result<String, CoreError> {
+    match &stream.source {
+        CoreSource::Url { url } => Ok(url.to_string()),
+        CoreSource::Torrent { .. } => {
+            let server = lock(&SERVER);
+            let server = server
+                .as_ref()
+                .ok_or_else(|| invalid("the torrent server isn't running"))?;
+            torrent_url(server.url(), stream).ok_or_else(|| invalid("invalid torrent"))
+        }
+        _ => Err(invalid("this kind of stream isn't supported yet")),
+    }
+}
+
+fn torrent_url(server: &str, stream: &Stream) -> Option<String> {
+    let CoreSource::Torrent {
+        info_hash,
+        file_idx,
+        announce,
+        file_must_include,
+    } = &stream.source
+    else {
+        return None;
+    };
+    let mut url = url::Url::parse(server).ok()?;
+    url.path_segments_mut().ok()?.pop_if_empty().extend([
+        hex(info_hash),
+        file_idx.map_or_else(|| "-1".to_string(), |idx| idx.to_string()),
+    ]);
+    {
+        let mut query = url.query_pairs_mut();
+        for tracker in announce {
+            query.append_pair("tr", tracker);
+        }
+        for text in file_must_include {
+            query.append_pair("f", text);
+        }
+    }
+    Some(url.to_string().trim_end_matches('?').to_string())
+}
+
+/// infoHash y archivo de una URL del servidor (`None` si no es del servidor).
+fn torrent_of_url(server: &str, url: &str) -> Option<(String, Option<usize>)> {
+    let path = url.strip_prefix(server)?;
+    let mut parts = path.split(['/', '?']);
+    let hash = parts.next().filter(|h| h.len() == 40)?;
+    let file = parts.next().and_then(|f| f.parse().ok());
+    Some((hash.to_ascii_lowercase(), file))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SERVER_URL: &str = "http://127.0.0.1:11570/";
+
+    #[test]
+    fn torrent_url_round_trip() {
+        let stream: Stream = serde_json::from_str(
+            r#"{"infoHash":"0123456789abcdef0123456789abcdef01234567","fileIdx":2,
+                "sources":["tracker:udp://tracker.example:80"],"name":"x"}"#,
+        )
+        .unwrap();
+        let url = torrent_url(SERVER_URL, &stream).unwrap();
+        assert!(
+            url.starts_with("http://127.0.0.1:11570/0123456789abcdef0123456789abcdef01234567/2")
+        );
+        assert_eq!(
+            torrent_of_url(SERVER_URL, &url),
+            Some(("0123456789abcdef0123456789abcdef01234567".into(), Some(2)))
+        );
+        assert_eq!(
+            torrent_of_url(SERVER_URL, "https://example.com/a.mp4"),
+            None
+        );
+    }
+
+    #[test]
+    fn status_while_searching() {
+        let status = rustream_server::TorrentStatus::default();
+        assert!(info(&status).searching);
+        let status = rustream_server::TorrentStatus {
+            file_length: 100,
+            file_progress: 0.256,
+            peers: 7,
+            download_speed: 1.5e6,
+            ..Default::default()
+        };
+        assert_eq!(
+            info(&status),
+            TorrentInfo {
+                searching: false,
+                peers: 7,
+                download_speed: 1_500_000,
+                percent: 25,
+                file_length: 100,
+            }
+        );
+    }
+
+    #[test]
+    fn only_torrents_over_the_limit_are_oversize() {
+        let torrent = |extra: &str| -> Stream {
+            serde_json::from_str(&format!(
+                r#"{{"infoHash":"0123456789abcdef0123456789abcdef01234567"{extra}}}"#
+            ))
+            .unwrap()
+        };
+        let limit = 4 << 30;
+        let text = torrent(r#","description":"Movie\n👤 5 💾 40,5 GB""#);
+        assert_eq!(
+            larger_than(&text, limit),
+            Some((40.5 * 1_073_741_824.0) as u64)
+        );
+        // El tamaño declarado vale más que el texto.
+        let hints = torrent(r#","description":"40 GB","behaviorHints":{"videoSize":1000}"#);
+        assert_eq!(larger_than(&hints, limit), None);
+        assert_eq!(
+            larger_than(&torrent(r#","name":"1080p 2.1 GB""#), limit),
+            None
+        );
+        assert_eq!(larger_than(&torrent(""), limit), None);
+        assert_eq!(larger_than(&text, 0), None);
+        let direct: Stream =
+            serde_json::from_str(r#"{"url":"https://example.com/v.mkv","description":"40 GB"}"#)
+                .unwrap();
+        assert_eq!(larger_than(&direct, limit), None);
+    }
+}

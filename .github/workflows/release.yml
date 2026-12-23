@@ -222,9 +222,60 @@ jobs:
             dist/*.AppImage
           if-no-files-found: error
 
+  # RustreamTV: un solo APK para equipos de 32 y 64 bits, con la misma versión que el escritorio.
+  # Android exige que esté firmado; la clave está en los secretos del repositorio. Sin ella se
+  # compila igual (sirve de prueba), pero el APK no se publica.
+  android:
+    name: Package (Android TV)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build APK
+        working-directory: android
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RUSTREAMTV_KEYSTORE_BASE64 }}
+          RUSTREAMTV_KEYSTORE_PASSWORD: ${{ secrets.RUSTREAMTV_KEYSTORE_PASSWORD }}
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            export RUSTREAMTV_KEYSTORE="$RUNNER_TEMP/rustreamtv.jks"
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUSTREAMTV_KEYSTORE"
+          fi
+          ./gradlew assembleRelease -PrustreamAbis=arm64-v8a,armeabi-v7a --stacktrace
+          rm -f "$RUNNER_TEMP/rustreamtv.jks"
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' ../Cargo.toml | head -1)
+          mkdir -p ../dist
+          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+            cp app/build/outputs/apk/release/app-release.apk "../dist/RustreamTV-$version.apk"
+          else
+            echo "::warning::RUSTREAMTV_KEYSTORE_BASE64 is not set: the APK is unsigned and won't be published"
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rustream-android-tv
+          path: dist/*.apk
+          if-no-files-found: warn
+
   release:
     name: Draft release
-    needs: package
+    needs: [package, android]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -238,6 +289,10 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           sed "s/{{VERSION}}/$version/g" packaging/RELEASE_NOTES.md > notes.md
+          # Sin APK firmado, las notas no lo mencionan.
+          if ! ls dist/RustreamTV-*.apk > /dev/null 2>&1; then
+            sed -i -e '/^| Android TV/d' -e '/^### Android TV/,/^---$/{/^---$/!d;}' notes.md
+          fi
       - uses: softprops/action-gh-release@v3
         with:
           draft: true

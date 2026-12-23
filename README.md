@@ -62,12 +62,14 @@ Get the latest version from the [Releases page](https://github.com/drnagel/rustr
 | Windows 10/11 | `…-windows-x64-setup.exe` (installer) or `…-windows-x64-portable.zip` |
 | Linux x86_64 | `…-linux-x86_64.AppImage` |
 | Linux ARM64 | `…-linux-aarch64.AppImage` |
+| Android TV / Google TV (Android 7 or later) | `RustreamTV-….apk` |
 
 The builds are not signed by Apple or Microsoft yet, so the first launch needs one extra click:
 
 - **macOS:** right-click (or Control-click) the app and choose **Open**. If macOS says it can't be opened, go to **System Settings > Privacy & Security** and click **Open Anyway**.
 - **Windows:** if SmartScreen shows "Windows protected your PC", click **More info > Run anyway**.
 - **Linux:** `chmod +x` the AppImage and run it. If it doesn't start, install FUSE 2 (on Ubuntu: `sudo apt install libfuse2t64`).
+- **Android TV:** allow apps from unknown sources and open the `.apk` with a file manager, or use `adb install`. RustreamTV doesn't update itself yet: install the new version over the old one.
 
 ## Build from source
 
@@ -131,6 +133,7 @@ The mouse's back and forward buttons move between pages. In lists, the middle bu
 | [`crates/rustream-env`](crates/rustream-env) | Connects [`stremio-core`](https://github.com/Stremio/stremio-core) to the desktop: networking, storage and tasks |
 | [`crates/rustream-player`](crates/rustream-player) | libmpv integration that draws the video inside the window (OpenGL) |
 | [`crates/rustream-server`](crates/rustream-server) | Local torrent streaming server, compatible with Stremio's routes |
+| [`crates/rustream-ffi`](crates/rustream-ffi) and [`android`](android) | RustreamTV: the bridge to Kotlin and the Android TV app |
 | [`packaging`](packaging) | Icons, macOS bundle script, Windows installer, release notes |
 | [`vendor`](vendor) | Patched dependencies (see [`vendor/README.md`](vendor/README.md)) |
 
@@ -138,7 +141,7 @@ The mouse's back and forward buttons move between pages. In lists, the middle bu
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for how to set up, test and send changes.
 
-**RustreamTV**, a version for Android TV and Google TV controlled with the remote, is planned and reuses the core, addons and torrent server of the desktop app. Its plan is in [docs/rustreamtv/PLAN.md](docs/rustreamtv/PLAN.md).
+**RustreamTV**, the version for Android TV and Google TV controlled with the remote, lives in [`android`](android) and reuses the core, addons and torrent server of the desktop app. What's done and what's left is in [docs/rustreamtv/PLAN.md](docs/rustreamtv/PLAN.md).
 
 ## Privacy
 

@@ -1,0 +1,8 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+# Se generan al compilar (cargo-ndk y uniffi-bindgen).
+app/src/main/jniLibs/
