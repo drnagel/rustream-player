@@ -153,4 +153,7 @@
     <string name="cache_free">Liberar espacio</string>
     <string name="cache_used">Los torrents ocupan %1$s.</string>
     <string name="cache_free_action">Vaciar ahora</string>
+    <string name="hold_to_remove">Mantené apretado OK para quitar un título</string>
+    <string name="remove_from_continue">Quitar de Seguir viendo</string>
+    <string name="cancel">Cancelar</string>
 </resources>

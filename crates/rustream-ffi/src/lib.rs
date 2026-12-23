@@ -294,6 +294,23 @@ pub fn set_in_library(in_library: bool) -> Result<(), CoreError> {
     })
 }
 
+/// Quita un título de "Seguir viendo", como el escritorio: olvida por dónde iba (y sus avisos).
+/// Sigue en la biblioteca, y los episodios vistos siguen marcados.
+#[uniffi::export]
+pub fn remove_from_continue_watching(id: String) -> Result<(), CoreError> {
+    log::info!("remove from continue watching {id}");
+    for action in [
+        ActionCtx::RewindLibraryItem(id.clone()),
+        ActionCtx::DismissNotificationItem(id),
+    ] {
+        dispatch(RuntimeAction {
+            field: None,
+            action: Action::Ctx(action),
+        })?;
+    }
+    Ok(())
+}
+
 /// Busca en los addons que soportan búsqueda. El resultado llega por `search_changed`.
 #[uniffi::export]
 pub fn search(query: String) -> Result<(), CoreError> {

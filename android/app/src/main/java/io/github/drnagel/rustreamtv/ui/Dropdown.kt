@@ -25,6 +25,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -93,6 +96,9 @@ internal fun DropdownList(
     val target = selected.coerceIn(0, (options.size - 1).coerceAtLeast(0))
     val list = rememberLazyListState((target - ABOVE_SELECTED).coerceAtLeast(0))
     LaunchedEffect(Unit) { runCatching { chosen.requestFocus() } }
+    // Si se abrió manteniendo OK, la tecla sigue apretada: hasta que se la vuelva a apretar no cuenta,
+    // o al soltarla se elegiría la primera opción.
+    var armed by remember { mutableStateOf(false) }
     val below = with(LocalDensity.current) { 40.dp.roundToPx() }
     Popup(
         alignment = alignment,
@@ -103,6 +109,10 @@ internal fun DropdownList(
         LazyColumn(
             state = list,
             modifier = Modifier
+                .onPreviewKeyEvent {
+                    if (it.type == KeyEventType.KeyDown && it.nativeKeyEvent.repeatCount == 0) armed = true
+                    !armed
+                }
                 .width(width)
                 .heightIn(max = 300.dp)
                 .background(Palette.Card, RoundedCornerShape(12.dp))

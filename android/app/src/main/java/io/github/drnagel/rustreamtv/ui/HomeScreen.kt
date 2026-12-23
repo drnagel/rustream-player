@@ -84,6 +84,17 @@ fun HomeScreen(onOpen: (TitleCard) -> Unit, onSeeAll: (CatalogRow) -> Unit) {
         FocusMemory.homeRow = CONTINUE_ROW
     }
 
+    // Al quitar un título, el foco pasa al de al lado (o al primer catálogo, si era el último).
+    val onRemove = { card: TitleCard ->
+        val cards = state.continueWatching
+        val index = cards.indexOfFirst { it.id == card.id }
+        val neighbor = cards.getOrNull(index + 1) ?: cards.getOrNull(index - 1)
+        if (neighbor != null) continueFocus.moved(neighbor) else FocusMemory.homeRow = null
+        userMoved = false
+        autoFocused = null
+        CoreRepository.removeFromContinueWatching(card)
+    }
+
     if (state.rows.isEmpty() && state.continueWatching.isEmpty()) {
         val message = when {
             error != null -> stringResource(R.string.core_error, error.orEmpty())
@@ -109,6 +120,7 @@ fun HomeScreen(onOpen: (TitleCard) -> Unit, onSeeAll: (CatalogRow) -> Unit) {
                     focus = continueFocus,
                     target = continueTarget,
                     onFocus = onContinueFocus,
+                    onRemove = onRemove,
                 )
             }
         }
@@ -123,7 +135,7 @@ fun HomeScreen(onOpen: (TitleCard) -> Unit, onSeeAll: (CatalogRow) -> Unit) {
     // "Continue watching" goes first, above the catalogs.
     val rowOffset = if (state.continueWatching.isEmpty()) 0 else 1
 
-    LaunchedEffect(ready, targetKey) {
+    LaunchedEffect(ready, targetKey, startOnContinue) {
         if (startOnContinue || !ready || userMoved || autoFocused == targetKey) return@LaunchedEffect
         listState.scrollToItem(targetRow + rowOffset)
         rowStates[rowKey(state.rows[targetRow])]?.scrollToItem(targetCard)
@@ -147,6 +159,7 @@ fun HomeScreen(onOpen: (TitleCard) -> Unit, onSeeAll: (CatalogRow) -> Unit) {
                     focus = continueFocus,
                     target = continueTarget,
                     onFocus = onContinueFocus,
+                    onRemove = onRemove,
                 )
             }
         }
@@ -220,7 +233,12 @@ private fun rowKey(row: CatalogRow) = "${row.addonName}/${row.kind}/${row.catalo
 
 /** Un póster con el nombre abajo, como en la app de escritorio. */
 @Composable
-internal fun PosterCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun PosterCard(
+    card: TitleCard,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
+) {
     // Al enfocar solo se trae a la vista la tarjeta: se pide la columna entera para que el
     // nombre no quede fuera de la pantalla.
     val whole = remember { BringIntoViewRequester() }
@@ -233,6 +251,7 @@ internal fun PosterCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier
     ) {
         FocusPanel(
             onClick = onClick,
+            onLongClick = onLongClick,
             corner = 10.dp,
             modifier = modifier
                 .onFocusChanged { if (it.isFocused) scope.launch { whole.bringIntoView() } }

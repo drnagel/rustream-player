@@ -135,11 +135,13 @@ internal fun FocusPanel(
     enabled: Boolean = true,
     selected: Boolean = false,
     corner: Dp = 10.dp,
+    onLongClick: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val shape = RoundedCornerShape(corner)
     Surface(
         onClick = onClick,
+        onLongClick = onLongClick,
         enabled = enabled,
         modifier = modifier,
         shape = ClickableSurfaceDefaults.shape(shape, shape, shape, shape, shape),

@@ -43,6 +43,7 @@ import io.github.drnagel.rustreamtv.ffi.playingPrefs as corePlayingPrefs
 import io.github.drnagel.rustreamtv.ffi.rememberAudio as coreRememberAudio
 import io.github.drnagel.rustreamtv.ffi.rememberSpeed as coreRememberSpeed
 import io.github.drnagel.rustreamtv.ffi.rememberSubtitles as coreRememberSubtitles
+import io.github.drnagel.rustreamtv.ffi.removeFromContinueWatching as coreRemoveFromContinueWatching
 import io.github.drnagel.rustreamtv.ffi.search as coreSearch
 import io.github.drnagel.rustreamtv.ffi.seeAll as coreSeeAll
 import io.github.drnagel.rustreamtv.ffi.selectDiscover as coreSelectDiscover
@@ -197,6 +198,9 @@ object CoreRepository : CoreListener {
     fun openEpisode(videoId: String) = call("open episode $videoId") { coreOpenEpisode(videoId) }
 
     fun setInLibrary(inLibrary: Boolean) = call("change the library") { coreSetInLibrary(inLibrary) }
+
+    fun removeFromContinueWatching(card: TitleCard) =
+        call("remove ${card.id} from Continue watching") { coreRemoveFromContinueWatching(card.id) }
 
     fun search(query: String) {
         if (query.isBlank()) return
