@@ -82,7 +82,7 @@ internal fun Dropdown(
     }
 }
 
-/** La lista abierta de un desplegable, debajo de quien la muestra. */
+/** La lista abierta de un desplegable, [drop] más abajo que el borde de arriba de quien la muestra. */
 @Composable
 internal fun DropdownList(
     options: List<String>,
@@ -90,6 +90,7 @@ internal fun DropdownList(
     width: Dp,
     alignment: Alignment,
     onPick: (Int) -> Unit,
+    drop: Dp = 40.dp,
     onClose: () -> Unit,
 ) {
     val chosen = remember { FocusRequester() }
@@ -99,7 +100,7 @@ internal fun DropdownList(
     // Si se abrió manteniendo OK, la tecla sigue apretada: hasta que se la vuelva a apretar no cuenta,
     // o al soltarla se elegiría la primera opción.
     var armed by remember { mutableStateOf(false) }
-    val below = with(LocalDensity.current) { 40.dp.roundToPx() }
+    val below = with(LocalDensity.current) { drop.roundToPx() }
     Popup(
         alignment = alignment,
         offset = IntOffset(0, below),

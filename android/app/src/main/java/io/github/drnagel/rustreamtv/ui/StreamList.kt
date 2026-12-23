@@ -20,6 +20,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -45,9 +46,14 @@ import androidx.tv.material3.Text
 import io.github.drnagel.rustreamtv.R
 import io.github.drnagel.rustreamtv.core.CoreRepository
 import io.github.drnagel.rustreamtv.ffi.DetailsState
+import io.github.drnagel.rustreamtv.ffi.DownloadItem
+import io.github.drnagel.rustreamtv.ffi.DownloadStatus
 import io.github.drnagel.rustreamtv.ffi.PlaybackStart
 import io.github.drnagel.rustreamtv.ffi.StreamItem
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 // Anchos de las columnas, iguales en el encabezado y en cada fila para comparar de un vistazo.
 private val QUALITY_W = 54.dp
@@ -158,6 +164,15 @@ internal fun StreamList(state: DetailsState, onPlay: (PlaybackStart) -> Unit, mo
         runCatching { target.requestFocus() }
     }
 
+    // Las descargas avanzan solas: se consultan mientras se ve la lista.
+    val downloads by produceState(emptyMap<String, DownloadItem>()) {
+        while (true) {
+            value = withContext(Dispatchers.IO) { CoreRepository.downloads() }.associateBy { it.key }
+            delay(1_000)
+        }
+    }
+    var menu by remember(state.videoId) { mutableStateOf<String?>(null) }
+
     Column(
         modifier.onPreviewKeyEvent {
             if (it.type == KeyEventType.KeyDown) moved = true
@@ -173,11 +188,14 @@ internal fun StreamList(state: DetailsState, onPlay: (PlaybackStart) -> Unit, mo
             )
             return@Column
         }
-        Text(
-            pluralStringResource(R.plurals.sources_count, streams.size, streams.size),
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                pluralStringResource(R.plurals.sources_count, streams.size, streams.size),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(stringResource(R.string.hold_to_download), color = Palette.Muted, fontSize = 12.sp)
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             QUALITY_FILTERS.forEachIndexed { i, label ->
                 FilterChip(stringResource(label), selected = quality == i) { quality = i }
@@ -214,23 +232,91 @@ internal fun StreamList(state: DetailsState, onPlay: (PlaybackStart) -> Unit, mo
                     }
                     is Entry.Source -> {
                         val stream = e.stream
-                        StreamRow(
-                            stream,
-                            fallbackTitle = state.name,
-                            onClick = {
-                                CoreRepository.play(stream)?.let { start ->
-                                    FocusMemory.playedStreams[titleKey] = e.key
-                                    onPlay(start)
-                                }
-                            },
-                            modifier = if (e.key == targetKey) Modifier.focusRequester(target) else Modifier,
-                        )
+                        val download = stream.downloadKey?.let(downloads::get)
+                        val play = {
+                            CoreRepository.play(stream)?.let { start ->
+                                FocusMemory.playedStreams[titleKey] = e.key
+                                onPlay(start)
+                            }
+                            Unit
+                        }
+                        Box {
+                            StreamRow(
+                                stream,
+                                download,
+                                fallbackTitle = state.name,
+                                onClick = play,
+                                onLongClick = { menu = e.key },
+                                modifier = if (e.key == targetKey) Modifier.focusRequester(target) else Modifier,
+                            )
+                            if (menu == e.key) StreamMenu(stream, download, play) { menu = null }
+                        }
                     }
                 }
             }
         }
     }
 }
+
+/** Lo que se puede hacer con una fuente al mantener OK: bajarla antes de verla o borrar lo bajado. */
+@Composable
+private fun StreamMenu(stream: StreamItem, download: DownloadItem?, onPlay: () -> Unit, onClose: () -> Unit) {
+    val key = stream.downloadKey
+    // Lo que quedó de haberla reproducido también se puede borrar. Hasta saberlo no se abre, para
+    // que las opciones no se corran con el foco puesto.
+    val downloaded by produceState<Boolean?>(null, key) {
+        value = key != null && withContext(Dispatchers.IO) { CoreRepository.hasDownloaded(key) }
+    }
+    val some = downloaded ?: return
+    // Las opciones son las del momento en que se abrió, aunque la descarga cambie de estado.
+    val status = remember { download?.status }
+    val options = buildList<Pair<Int, () -> Unit>> {
+        add(R.string.play to onPlay)
+        if (key == null) {
+            add(R.string.download_only_torrents to {})
+        } else {
+            when (status) {
+                null, DownloadStatus.NO_SPACE -> add(R.string.download to { CoreRepository.download(stream) })
+                DownloadStatus.STOPPED -> add(R.string.download_resume to { CoreRepository.download(stream) })
+                DownloadStatus.DONE -> {}
+                else -> add(R.string.download_stop to { CoreRepository.stopDownload(key) })
+            }
+            if (status != null || some) add(R.string.download_delete to { CoreRepository.deleteDownload(key) })
+        }
+        add(R.string.cancel to {})
+    }
+    DropdownList(
+        options.map { stringResource(it.first) },
+        selected = -1,
+        width = 340.dp,
+        alignment = Alignment.TopStart,
+        drop = 60.dp,
+        onPick = { options[it].second() },
+        onClose = onClose,
+    )
+}
+
+/** Cómo va lo bajado de una fuente. */
+@Composable
+private fun DownloadChip(stream: StreamItem, download: DownloadItem?) {
+    val percent = download?.percent?.toInt() ?: 0
+    when (download?.status) {
+        null -> if (stream.downloaded >= 0.99f) {
+            Chip(stringResource(R.string.downloaded), Palette.Good)
+        } else if (stream.downloaded > 0.005f) {
+            Chip(stringResource(R.string.downloaded_percent, (stream.downloaded * 100).toInt()), Palette.Good)
+        }
+        DownloadStatus.PREPARING -> Chip(stringResource(R.string.download_preparing), Palette.Warn)
+        DownloadStatus.DOWNLOADING ->
+            Chip(stringResource(R.string.download_running, percent, megabytes(download.speed.toLong())), Palette.Warn)
+        DownloadStatus.WAITING -> Chip(stringResource(R.string.download_waiting, percent), Palette.Warn)
+        DownloadStatus.STOPPED -> Chip(stringResource(R.string.download_stopped, percent), Palette.Soft)
+        DownloadStatus.NO_SPACE -> Chip("⚠ " + stringResource(R.string.download_no_space), Palette.Huge)
+        DownloadStatus.DONE -> Chip(stringResource(R.string.download_kept), Palette.Good)
+    }
+}
+
+private fun megabytes(bytes: Long) = String.format(Locale.getDefault(), "%.1f", bytes / 1_000_000.0)
 
 @Composable
 private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
@@ -277,10 +363,18 @@ private fun HeaderLabel(text: String, modifier: Modifier, align: TextAlign) {
 
 /** Una fuente: calidad, archivo con etiquetas e idiomas, tamaño, semillas y origen. */
 @Composable
-private fun StreamRow(stream: StreamItem, fallbackTitle: String, onClick: () -> Unit, modifier: Modifier) {
+private fun StreamRow(
+    stream: StreamItem,
+    download: DownloadItem?,
+    fallbackTitle: String,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier,
+) {
     val quality = qualityColor(stream.quality)
     FocusPanel(
         onClick = onClick,
+        onLongClick = onLongClick,
         enabled = stream.playable,
         modifier = modifier
             .fillMaxWidth()
@@ -326,18 +420,12 @@ private fun StreamRow(stream: StreamItem, fallbackTitle: String, onClick: () -> 
                         modifier = Modifier.height(20.dp),
                     ) {
                         if (!stream.playable) Chip(stringResource(R.string.not_supported), Palette.Bad)
-                        if (stream.oversize != null) {
+                        // El de la descarga dice lo mismo.
+                        if (stream.oversize != null && download?.status != DownloadStatus.NO_SPACE) {
                             Chip("⚠ " + stringResource(R.string.too_big_short), Palette.Huge)
                         }
                         if (stream.lastUsed) Chip(stringResource(R.string.last_used), Palette.Accent)
-                        if (stream.downloaded >= 0.99f) {
-                            Chip(stringResource(R.string.downloaded), Palette.Good)
-                        } else if (stream.downloaded > 0.005f) {
-                            Chip(
-                                stringResource(R.string.downloaded_percent, (stream.downloaded * 100).toInt()),
-                                Palette.Good,
-                            )
-                        }
+                        DownloadChip(stream, download)
                         if (stream.instant) Chip(stringResource(R.string.instant), Palette.Good)
                         stream.tags.take(3).forEach { Chip(it, Palette.Soft) }
                         Languages(stream.flags)

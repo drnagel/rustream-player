@@ -13,6 +13,7 @@ import io.github.drnagel.rustreamtv.ffi.CoreListener
 import io.github.drnagel.rustreamtv.ffi.DetailsState
 import io.github.drnagel.rustreamtv.ffi.DiscoverPick
 import io.github.drnagel.rustreamtv.ffi.DiscoverState
+import io.github.drnagel.rustreamtv.ffi.DownloadItem
 import io.github.drnagel.rustreamtv.ffi.Episode
 import io.github.drnagel.rustreamtv.ffi.HomeState
 import io.github.drnagel.rustreamtv.ffi.LoadStatus
@@ -24,8 +25,13 @@ import io.github.drnagel.rustreamtv.ffi.TitleCard
 import io.github.drnagel.rustreamtv.ffi.TitlePrefs
 import io.github.drnagel.rustreamtv.ffi.TorrentInfo
 import io.github.drnagel.rustreamtv.ffi.clearTorrentCache as coreClearTorrentCache
+import io.github.drnagel.rustreamtv.ffi.deleteAllDownloads as coreDeleteAllDownloads
+import io.github.drnagel.rustreamtv.ffi.deleteDownload as coreDeleteDownload
 import io.github.drnagel.rustreamtv.ffi.discoverMore as coreDiscoverMore
+import io.github.drnagel.rustreamtv.ffi.downloadStream
+import io.github.drnagel.rustreamtv.ffi.hasDownloaded as coreHasDownloaded
 import io.github.drnagel.rustreamtv.ffi.installAddon
+import io.github.drnagel.rustreamtv.ffi.listDownloads
 import io.github.drnagel.rustreamtv.ffi.loadChapters as coreLoadChapters
 import io.github.drnagel.rustreamtv.ffi.loadHome
 import io.github.drnagel.rustreamtv.ffi.markEpisodeWatched as coreMarkEpisodeWatched
@@ -56,6 +62,8 @@ import io.github.drnagel.rustreamtv.ffi.setDownloadLimit as coreSetDownloadLimit
 import io.github.drnagel.rustreamtv.ffi.setInLibrary as coreSetInLibrary
 import io.github.drnagel.rustreamtv.ffi.startCore
 import io.github.drnagel.rustreamtv.ffi.startTorrentServer
+import io.github.drnagel.rustreamtv.ffi.stopDownload as coreStopDownload
+import io.github.drnagel.rustreamtv.ffi.userActive as coreUserActive
 import io.github.drnagel.rustreamtv.ffi.stopPlayback as coreStopPlayback
 import io.github.drnagel.rustreamtv.ffi.torrentStatus as coreTorrentStatus
 import io.github.drnagel.rustreamtv.ffi.uninstallAddon
@@ -181,6 +189,25 @@ object CoreRepository : CoreListener {
 
     /** Empties the torrent cache, e.g. after a while in the background. */
     fun clearTorrentCache() = coreClearTorrentCache()
+
+    /** Baja una fuente antes de verla; queda hasta que se la borra (PLAN.md, Downloads). */
+    fun download(stream: StreamItem) = call("download the stream ${stream.index}") { downloadStream(stream.index) }
+
+    fun stopDownload(key: String) = coreStopDownload(key)
+
+    /** Borra lo bajado de una fuente, pedido a mano o no. */
+    fun deleteDownload(key: String) = coreDeleteDownload(key)
+
+    fun deleteAllDownloads() = coreDeleteAllDownloads()
+
+    /** Se tocó el control: las descargas van más despacio un momento, para no trabar los menús. */
+    fun userActive() = coreUserActive()
+
+    /** Las descargas pedidas a mano y cómo van. */
+    fun downloads(): List<DownloadItem> = listDownloads()
+
+    /** Si hay algo bajado de esa fuente, aunque no se haya pedido a mano. */
+    fun hasDownloaded(key: String): Boolean = coreHasDownloaded(key)
 
     /** Peers, speed and progress of the torrent being played, or null if it isn't one. */
     fun torrentStatus(): TorrentInfo? = coreTorrentStatus()

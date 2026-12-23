@@ -165,4 +165,19 @@
     <string name="interface_section">Interfaz</string>
     <string name="interface_language">Idioma de la interfaz</string>
     <string name="interface_language_help">Automático usa el idioma del sistema.</string>
+    <string name="hold_to_download">Mantené OK para descargar una fuente antes de verla</string>
+    <string name="download">Descargar</string>
+    <string name="download_resume">Seguir descargando</string>
+    <string name="download_stop">Detener la descarga</string>
+    <string name="download_delete">Borrar lo descargado</string>
+    <string name="download_only_torrents">Un enlace directo no se puede descargar</string>
+    <string name="download_preparing">Preparando…</string>
+    <string name="download_running">Descargando %1$d%% · %2$s MB/s</string>
+    <string name="download_waiting">En espera · %1$d%%</string>
+    <string name="download_stopped">Detenida · %1$d%%</string>
+    <string name="download_no_space">No hay lugar para descargarla</string>
+    <string name="download_kept">Descargada · se conserva</string>
+    <string name="downloads">Descargas</string>
+    <string name="downloads_used">Lo que descargaste para ver después: %1$s. Vaciar la caché no lo borra.</string>
+    <string name="downloads_delete">Borrar todo</string>
 </resources>

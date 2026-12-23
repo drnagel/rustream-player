@@ -132,6 +132,7 @@ fun SettingsScreen() {
         item { Section(R.string.torrents) }
         item { CacheSize() }
         item { FreeSpace() }
+        item { Downloads() }
 
         item { Section(R.string.about) }
         item {
@@ -271,7 +272,13 @@ private fun FreeSpace() {
     suspend fun measure() {
         used = withContext(Dispatchers.IO) { CoreRepository.cacheUsed(context) }
     }
-    LaunchedEffect(Unit) { measure() }
+    // También cambia al borrar las descargas, acá abajo.
+    LaunchedEffect(Unit) {
+        while (true) {
+            measure()
+            delay(3_000)
+        }
+    }
     SettingRow(
         title = stringResource(R.string.cache_free),
         help = used?.let { stringResource(R.string.cache_used, gigabytes(it)) },
@@ -290,6 +297,43 @@ private fun FreeSpace() {
             fontWeight = FontWeight.SemiBold,
             color = Palette.Accent,
         )
+    }
+}
+
+/** Lo que se bajó a mano para ver después, si hay algo: cuánto ocupa, y OK lo borra (pregunta antes). */
+@Composable
+private fun Downloads() {
+    var used by remember { mutableStateOf<Long?>(null) }
+    var asking by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val all = withContext(Dispatchers.IO) { CoreRepository.downloads() }
+            // Si se acaban de borrar, la fila sigue (en 0): tiene el foco.
+            if (all.isNotEmpty() || used != null) used = all.sumOf { it.bytes.toLong() }
+            delay(1_000)
+        }
+    }
+    val bytes = used ?: return
+    val delete = stringResource(R.string.downloads_delete)
+    Box {
+        SettingRow(
+            title = stringResource(R.string.downloads),
+            help = stringResource(R.string.downloads_used, gigabytes(bytes)),
+            onClick = { asking = true },
+        ) {
+            Text(delete, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Palette.Accent)
+        }
+        if (asking) {
+            DropdownList(
+                listOf(stringResource(R.string.cancel), delete),
+                selected = -1,
+                width = 260.dp,
+                alignment = Alignment.TopEnd,
+                drop = 58.dp,
+                onPick = { if (it == 1) CoreRepository.deleteAllDownloads() },
+                onClose = { asking = false },
+            )
+        }
     }
 }
 
