@@ -1,36 +1,7 @@
 // Pantalla de ajustes y "Acerca de".
 
 import { Theme, Icons, Icon } from "theme.slint";
-import { SectionTitle, Chip, PillButton, ScrollPage, Dropdown } from "widgets.slint";
-
-component Switch inherits Rectangle {
-    in-out property <bool> checked;
-    in property <bool> enabled: true;
-    callback toggled(bool);
-    width: 46px;
-    height: 26px;
-    border-radius: 13px;
-    opacity: root.enabled ? 1 : 0.4;
-    background: root.checked ? Theme.toggle-on : #ffffff26;
-    animate background { duration: 120ms; }
-    Rectangle {
-        width: 20px;
-        height: 20px;
-        y: 3px;
-        x: root.checked ? parent.width - self.width - 3px : 3px;
-        border-radius: 10px;
-        background: white;
-        animate x { duration: 120ms; }
-    }
-    TouchArea {
-        mouse-cursor: root.enabled ? pointer : default;
-        clicked => {
-            if (root.enabled) {
-                root.toggled(!root.checked);
-            }
-        }
-    }
-}
+import { SectionTitle, Chip, PillButton, ScrollPage, Dropdown, Switch } from "widgets.slint";
 
 component Card inherits Rectangle {
     background: Theme.card;

@@ -733,8 +733,8 @@ msgstr "el archivo bajado no coincide con el del release (SHA-256)"
 msgid "The full list, with versions, is in the repository's Cargo.lock file."
 msgstr "La lista completa, con sus versiones, está en el archivo Cargo.lock del repositorio."
 
-msgid "The order here is the order in which each addon's streams appear."
-msgstr "El orden define en qué orden aparecen las fuentes de cada complemento."
+msgid "The order here is the order in which each addon's streams appear. An addon that's switched off keeps its place and its URL, but isn't used."
+msgstr "El orden de acá es el orden en que aparecen las fuentes de cada complemento. Uno apagado conserva su lugar y su URL, pero no se usa."
 
 msgid "the torrent server isn't running"
 msgstr "el servidor de torrents no está funcionando"
@@ -1453,3 +1453,9 @@ msgstr "Lo que compartís con otras personas mientras un torrent está abierto."
 
 msgid "this isn't a valid .torrent file"
 msgstr "este no es un archivo .torrent válido"
+
+msgid "Couldn't save the change: {}"
+msgstr "No se pudo guardar el cambio: {}"
+
+msgid "· off"
+msgstr "· apagado"

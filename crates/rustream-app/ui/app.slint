@@ -424,6 +424,7 @@ export component AppWindow inherits Window {
     callback install-addon(string);
     callback uninstall-addon(string);
     callback move-addon(string, int);
+    callback enable-addon(string, bool);
     callback configure-addon(string);
 
     // Ajustes
@@ -799,6 +800,7 @@ export component AppWindow inherits Window {
                         install(u) => { root.install-addon(u); }
                         uninstall(u) => { root.uninstall-addon(u); }
                         move(u, d) => { root.move-addon(u, d); }
+                        enable(u, on) => { root.enable-addon(u, on); }
                         configure(u) => { root.configure-addon(u); }
                     }
                     if root.page == 5: SettingsPage {

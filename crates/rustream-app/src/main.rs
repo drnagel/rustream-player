@@ -130,6 +130,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .filter(|(_, action)| *action == settings::OldCache::Move)
         .map(|(old, _)| old.clone());
     title_prefs::init(&data_dir);
+    addons::init(&data_dir);
     downloads::init(data_dir.clone(), torrent_dir.clone(), moving_from);
     DesktopEnv::init(data_dir.clone(), catalog_dir)?;
     let (runtime, rx) = rustream_env::model::start_runtime()?;

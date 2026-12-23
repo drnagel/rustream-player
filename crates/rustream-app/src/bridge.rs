@@ -384,6 +384,12 @@ pub(crate) fn language_changed() {
     schedule_refresh();
 }
 
+/// Cambió el orden de los addons: se rearman las pantallas donde se ve.
+pub(crate) fn order_changed() {
+    with(|b| b.streams_key.clear());
+    schedule_refresh();
+}
+
 /// Orden y filtro de la biblioteca (de los ajustes).
 pub(crate) fn library_options(sort: &str, unwatched: bool) {
     with(|b| {
@@ -716,11 +722,7 @@ impl Bridge {
         }
 
         // Addons
-        let key = addons
-            .iter()
-            .map(|a| format!("{}@{}", a.transport_url, a.manifest.version))
-            .collect::<Vec<_>>()
-            .join("|");
+        let key = crate::addons::list_key(addons);
         if key != self.addons_key {
             self.addons_key = key;
             app.set_addons(ModelRc::new(VecModel::from(crate::addons::rows(addons))));
@@ -770,11 +772,12 @@ impl Bridge {
         let selected_type = types.iter().position(|t| t.selected);
 
         // Catálogos del tipo elegido. Si dos se llaman igual, se agrega el nombre del addon.
-        let catalogs: Vec<_> = selectable
+        let mut catalogs: Vec<_> = selectable
             .catalogs
             .iter()
             .filter(|c| !c.is_epg_guide)
             .collect();
+        catalogs.sort_by_key(|c| crate::addons::rank(&c.request.base));
         let catalog_labels: Vec<String> = catalogs
             .iter()
             .map(|c| {
@@ -1005,6 +1008,8 @@ impl Bridge {
                 request,
             ));
         }
+        // En el orden elegido para los addons.
+        rows.sort_by_key(|(_, _, request)| crate::addons::rank(&request.base));
         rows
     }
 
@@ -1165,11 +1170,12 @@ impl Bridge {
         }
 
         // Fuentes
-        let lists: Vec<&ResourceLoadable<Vec<Stream>>> = details
+        let mut lists: Vec<&ResourceLoadable<Vec<Stream>>> = details
             .meta_streams
             .iter()
             .chain(details.streams.iter())
             .collect();
+        lists.sort_by_key(|list| crate::addons::rank(&list.request.base));
         // La fuente que se usó la última vez para este video (la guarda el core al reproducir)
         // y cuánto se vio.
         let video_key = stream_video.clone().unwrap_or_else(|| id.clone());
@@ -1192,7 +1198,7 @@ impl Bridge {
             .map_or(0.0, |state| {
                 (state.time_offset as f32 / state.duration as f32).clamp(0.0, 1.0)
             });
-        // Una lista por addon, en el orden de los addons instalados. `items` guarda la fuente
+        // Una lista por addon, en el orden elegido para los addons. `items` guarda la fuente
         // original de stremio-core de cada fila, para reproducirla.
         let mut groups: Vec<(String, Vec<StreamSource>)> = vec![];
         let mut items: Vec<PlayItem> = vec![];

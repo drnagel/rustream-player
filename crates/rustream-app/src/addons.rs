@@ -1,11 +1,20 @@
 //! Gestión de addons: instalar desde la URL del manifest, ordenar, desinstalar y configurar.
 //!
-//! Todo se guarda en el perfil local de stremio-core (no hay cuenta ni sincronización).
+//! Los instalados se guardan en el perfil local de stremio-core (no hay cuenta ni sincronización).
+//! El core no tiene cómo deshabilitar un addon ni cómo ordenarlos. Uno deshabilitado se quita del
+//! perfil (así nada le pide datos) y se guarda entero en `rustream-addons.json`, para volver a
+//! ponerlo sin tener la URL. En el mismo archivo va el orden, que se aplica al mostrar:
+//! reinstalarlos para ordenarlos haría que el core olvide la última fuente usada de cada título.
+//! Es el mismo formato que en RustreamTV (`rustream-ffi/src/addons.rs`).
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 
 use rustream_env::stremio_core::runtime::msg::{Action, ActionCtx};
 use rustream_env::stremio_core::runtime::RuntimeAction;
 use rustream_env::stremio_core::types::addon::{Descriptor, Manifest};
 use rustream_env::DesktopEnv;
+use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, SharedString};
 use url::Url;
 
@@ -13,19 +22,144 @@ use crate::bridge::{self, with};
 use crate::i18n::{tr, trf};
 use crate::{AddonInfo, AppWindow};
 
+/// Nombre del archivo, sin `.json` (también lo usa la copia de seguridad).
+pub const KEY: &str = "rustream-addons";
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Saved {
+    /// Las URL en el orden en que se muestran; los que no están van al final.
+    order: Vec<String>,
+    disabled: Vec<Descriptor>,
+}
+
+#[derive(Default)]
+struct Store {
+    file: PathBuf,
+    saved: Saved,
+}
+
+thread_local! {
+    static STORE: RefCell<Store> = RefCell::new(Store::default());
+}
+
+impl Saved {
+    fn rank(&self, url: &str) -> usize {
+        let position = self.order.iter().position(|u| u == url);
+        position.unwrap_or(usize::MAX)
+    }
+
+    /// Los instalados y los deshabilitados, en el orden elegido.
+    fn list<'a>(&'a self, installed: &'a [Descriptor]) -> Vec<(&'a Descriptor, bool)> {
+        let mut list: Vec<_> = installed.iter().map(|a| (a, true)).collect();
+        list.extend(
+            self.disabled
+                .iter()
+                // Si está en los dos lados, manda el perfil.
+                .filter(|d| !installed.iter().any(|a| a.transport_url == d.transport_url))
+                .map(|a| (a, false)),
+        );
+        list.sort_by_key(|(a, _)| self.rank(a.transport_url.as_str()));
+        list
+    }
+
+    /// Fija el orden que se ve ahora, para que lo que se quite conserve su lugar.
+    fn keep_order(&mut self, installed: &[Descriptor]) {
+        self.order = self
+            .list(installed)
+            .iter()
+            .map(|(a, _)| a.transport_url.to_string())
+            .collect();
+    }
+
+    fn disabled(&self, url: &str) -> Option<&Descriptor> {
+        let mut disabled = self.disabled.iter();
+        disabled.find(|a| a.transport_url.as_str() == url)
+    }
+
+    fn disable(&mut self, installed: &[Descriptor], addon: Descriptor) {
+        self.keep_order(installed);
+        // Los que ya se volvieron a habilitar.
+        self.disabled
+            .retain(|d| !installed.iter().any(|a| a.transport_url == d.transport_url));
+        self.disabled.push(addon);
+    }
+
+    /// Mueve un addon un lugar entre los que se pueden mover; devuelve si cambió algo.
+    fn shift(&mut self, installed: &[Descriptor], url: &str, delta: i32) -> bool {
+        self.keep_order(installed);
+        let movable: Vec<String> = self
+            .list(installed)
+            .iter()
+            .filter(|(a, _)| !a.flags.protected)
+            .map(|(a, _)| a.transport_url.to_string())
+            .collect();
+        let from = movable.iter().position(|u| u == url);
+        let to = from.and_then(|from| from.checked_add_signed(delta as isize));
+        let Some(other) = to.and_then(|to| movable.get(to)) else {
+            return false;
+        };
+        let (a, b) = (self.rank(url), self.rank(other));
+        self.order.swap(a, b);
+        true
+    }
+}
+
+pub fn init(data_dir: &Path) {
+    let file = data_dir.join(format!("{KEY}.json"));
+    let saved = std::fs::read(&file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    STORE.with(|s| *s.borrow_mut() = Store { file, saved });
+}
+
+/// Cambia lo guardado y lo escribe. Si no se pudo escribir no cambia nada y lo avisa: así no se
+/// quita del perfil un addon que no quedó anotado en ningún lado.
+fn edit<T>(change: impl FnOnce(&mut Saved) -> T) -> Option<T> {
+    let result = STORE.with(|s| -> std::io::Result<T> {
+        let mut store = s.borrow_mut();
+        let mut saved = store.saved.clone();
+        let result = change(&mut saved);
+        let temp = store.file.with_extension("tmp");
+        std::fs::write(&temp, serde_json::to_vec_pretty(&saved)?)?;
+        std::fs::rename(&temp, &store.file)?;
+        store.saved = saved;
+        Ok(result)
+    });
+    result
+        .inspect_err(|e| set_status(&trf("Couldn't save the change: {}", &[e]), true))
+        .ok()
+}
+
+/// El lugar de un addon en la lista, para ordenar lo que viene de cada uno.
+pub fn rank(url: &Url) -> usize {
+    STORE.with(|s| s.borrow().saved.rank(url.as_str()))
+}
+
+/// Cambia si hay que volver a mostrar la lista.
+pub fn list_key(installed: &[Descriptor]) -> String {
+    STORE.with(|s| {
+        let store = s.borrow();
+        let list = store.saved.list(installed);
+        list.iter()
+            .map(|(a, on)| format!("{}@{}{on}|", a.transport_url, a.manifest.version))
+            .collect()
+    })
+}
+
 /// Conecta los callbacks de la pantalla de addons.
 pub fn connect(app: &AppWindow) {
     app.on_install_addon(install);
-    app.on_uninstall_addon(|url| {
-        if let Some(addon) = find(&url) {
-            if !addon.flags.protected {
-                bridge::dispatch(ctx(ActionCtx::UninstallAddon(addon.clone())));
-                set_status(&trf("Uninstalled {}.", &[&addon.manifest.name]), false);
-                bridge::reload_board();
-            }
+    app.on_uninstall_addon(|url| uninstall(&url));
+    app.on_enable_addon(|url, on| set_enabled(&url, on));
+    app.on_move_addon(|url, delta| {
+        let installed = installed();
+        if edit(|saved| saved.shift(&installed, &url, delta)) == Some(true) {
+            set_status("", false);
+            bridge::order_changed();
         }
     });
-    app.on_move_addon(|url, delta| move_addon(&url, delta));
     app.on_configure_addon(|url| {
         if let Some(url) = configure_url(&url) {
             if let Err(e) = open_in_browser(&url) {
@@ -55,18 +189,22 @@ pub fn offer_link(link: &str) {
     });
 }
 
-/// Convierte la lista de addons del perfil en filas para la interfaz.
-pub fn rows(addons: &[Descriptor]) -> Vec<AddonInfo> {
-    let user: Vec<&str> = addons
+/// Los addons del perfil y los deshabilitados, como filas para la interfaz.
+pub fn rows(installed: &[Descriptor]) -> Vec<AddonInfo> {
+    STORE.with(|s| build_rows(&s.borrow().saved.list(installed)))
+}
+
+fn build_rows(list: &[(&Descriptor, bool)]) -> Vec<AddonInfo> {
+    let user: Vec<&str> = list
         .iter()
-        .filter(|a| !a.flags.protected)
-        .map(|a| a.transport_url.as_str())
+        .filter(|(a, _)| !a.flags.protected)
+        .map(|(a, _)| a.transport_url.as_str())
         .collect();
-    addons
-        .iter()
-        .map(|a| {
+    list.iter()
+        .map(|(a, enabled)| {
             let position = user.iter().position(|u| *u == a.transport_url.as_str());
             AddonInfo {
+                enabled: *enabled,
                 name: a.manifest.name.as_str().into(),
                 version: a.manifest.version.to_string().into(),
                 description: a
@@ -198,7 +336,8 @@ fn install(input: SharedString) {
                 );
             }
             let name = manifest.name.clone();
-            let updated = find(url.as_str()).is_some();
+            let disabled = STORE.with(|s| s.borrow().saved.disabled(url.as_str()).is_some());
+            let updated = disabled || find(url.as_str()).is_some();
             let descriptor = Descriptor {
                 manifest,
                 transport_url: url,
@@ -243,32 +382,49 @@ async fn fetch_manifest(url: &Url) -> Result<Manifest, String> {
         .map_err(|_| tr("The URL doesn't return a valid addon manifest.").to_string())
 }
 
-/// Mueve un addon del usuario una posición. stremio-core no tiene una acción para ordenar, así
-/// que se desinstalan los addons del usuario y se vuelven a instalar en el orden nuevo. Los del
-/// sistema (protegidos) no se tocan.
-fn move_addon(url: &str, delta: i32) {
-    let user: Vec<Descriptor> = installed()
-        .into_iter()
-        .filter(|a| !a.flags.protected)
-        .collect();
-    let Some(from) = user.iter().position(|a| a.transport_url.as_str() == url) else {
-        return;
-    };
-    let to = from as i64 + i64::from(delta);
-    if to < 0 || to as usize >= user.len() {
+/// Desinstala un addon, habilitado o no (los protegidos no).
+fn uninstall(url: &str) {
+    let addon = find(url);
+    if addon.as_ref().is_some_and(|a| a.flags.protected) {
         return;
     }
-    let mut reordered = user.clone();
-    reordered.swap(from, to as usize);
-    for addon in &user {
+    let forgotten = edit(|saved| {
+        let disabled = saved.disabled(url).cloned();
+        saved.order.retain(|u| u != url);
+        saved.disabled.retain(|a| a.transport_url.as_str() != url);
+        disabled
+    });
+    let Some(disabled) = forgotten else { return };
+    if let Some(addon) = &addon {
         bridge::dispatch(ctx(ActionCtx::UninstallAddon(addon.clone())));
+        bridge::reload_board();
     }
-    for addon in reordered {
+    if let Some(addon) = addon.or(disabled) {
+        set_status(&trf("Uninstalled {}.", &[&addon.manifest.name]), false);
+    }
+    bridge::schedule_refresh();
+}
+
+/// Deshabilita un addon sin perder su URL ni su lugar, o lo vuelve a habilitar.
+fn set_enabled(url: &str, on: bool) {
+    if on {
+        // Se olvida recién al deshabilitar otro: si la app se cierra en el medio, sigue en la lista.
+        let addon = STORE.with(|s| s.borrow().saved.disabled(url).cloned());
+        let Some(addon) = addon else { return };
         bridge::dispatch(ctx(ActionCtx::InstallAddon(addon)));
+    } else {
+        let Some(addon) = find(url).filter(|a| !a.flags.protected) else {
+            return;
+        };
+        let installed = installed();
+        if edit(|saved| saved.disable(&installed, addon.clone())).is_none() {
+            return;
+        }
+        bridge::dispatch(ctx(ActionCtx::UninstallAddon(addon)));
     }
-    // Al quitarlos y volver a ponerlos, Inicio pierde sus catálogos: hay que pedirlos.
-    bridge::reload_board();
     set_status("", false);
+    bridge::reload_board();
+    bridge::schedule_refresh();
 }
 
 /// Abre una página en el navegador. Solo `http` y `https`: la dirección puede venir de un addon.
@@ -339,5 +495,60 @@ mod tests {
             Some("https://example.com/a/configure")
         );
         assert_eq!(configure_url("https://example.com/a"), None);
+    }
+
+    fn addon(host: &str, protected: bool) -> Descriptor {
+        serde_json::from_value(serde_json::json!({
+            "manifest": {
+                "id": host, "version": "1.0.0", "name": host,
+                "resources": [], "types": ["movie"], "catalogs": []
+            },
+            "transportUrl": url(host),
+            "flags": { "official": protected, "protected": protected }
+        }))
+        .unwrap()
+    }
+
+    fn url(host: &str) -> String {
+        format!("https://{host}.example/manifest.json")
+    }
+
+    fn names(saved: &Saved, installed: &[Descriptor]) -> Vec<String> {
+        let list = saved.list(installed);
+        let name = |(a, on): &(&Descriptor, bool)| format!("{}{}", a.manifest.id, u8::from(*on));
+        list.iter().map(name).collect()
+    }
+
+    #[test]
+    fn a_disabled_addon_keeps_its_place() {
+        let mut installed = vec![addon("core", true), addon("a", false), addon("b", false)];
+        let mut saved = Saved::default();
+        let a = installed.remove(1);
+        installed.insert(1, a.clone());
+        saved.disable(&installed, a.clone());
+        installed.remove(1);
+        assert_eq!(names(&saved, &installed), ["core1", "a0", "b1"]);
+        // Se guarda entero y se lee igual (el mismo archivo que en la TV).
+        let json = serde_json::to_string(&saved).unwrap();
+        saved = serde_json::from_str(&json).unwrap();
+        assert_eq!(saved.disabled(&url("a")), Some(&a));
+        // Al volver, el core lo pone al final: se sigue mostrando en su lugar.
+        installed.push(a);
+        assert_eq!(names(&saved, &installed), ["core1", "a1", "b1"]);
+        assert_eq!(saved.rank(&url("nuevo")), usize::MAX);
+    }
+
+    #[test]
+    fn moves_between_the_users_addons() {
+        let installed = vec![addon("a", false), addon("core", true), addon("b", false)];
+        let mut saved = Saved::default();
+        assert!(!saved.shift(&installed, &url("a"), -1));
+        assert!(saved.shift(&installed, &url("a"), 1));
+        assert_eq!(names(&saved, &installed), ["b1", "core1", "a1"]);
+        assert!(!saved.shift(&installed, &url("a"), 1));
+        assert!(!saved.shift(&installed, &url("core"), 1));
+        let rows = build_rows(&saved.list(&installed));
+        let moves: Vec<_> = rows.iter().map(|r| (r.can_up, r.can_down)).collect();
+        assert_eq!(moves, [(false, true), (false, false), (true, false)]);
     }
 }
