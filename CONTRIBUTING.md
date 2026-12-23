@@ -17,7 +17,7 @@ Both apps live on `main` and share the core and the torrent server:
 - **One short branch per change**, taken from an up-to-date `main` and named after the app: `desktop/…` or `tv-…` (not `tv/…`: git doesn't allow it while the old `tv` branch exists, and it's kept as history). Open a pull request and merge it when CI is green, then delete the branch. Small changes, merged often, are what keeps the two apps from drifting apart.
 - **Never rewrite `main`'s history** (no `git push --force`).
 - **Shared crates** must keep both apps building and working. Say in the pull request what changes for the other app, and don't change the same shared crate from two branches at once.
-- **Keep CI green.** [`ci.yml`](.github/workflows/ci.yml) runs formatting, clippy with warnings as errors, tests and a release build on macOS, Windows and Linux; [`android.yml`](.github/workflows/android.yml) builds the TV app when `android/` or the crates change. Run the same checks locally before pushing:
+- **Keep CI green.** [`ci.yml`](.github/workflows/ci.yml) runs formatting, clippy with warnings as errors, tests and a release build on Windows and Linux; [`android.yml`](.github/workflows/android.yml) builds the TV app when `android/` or the crates change. CI doesn't cover macOS, because GitHub's macOS runners can take hours to become available: the maintainer runs these checks on a Mac before each release. Run the same checks locally before pushing:
 
   ```bash
   cargo fmt --all
@@ -31,7 +31,7 @@ Both apps live on `main` and share the core and the torrent server:
 
 Both apps have the same version, `version` in the root `Cargo.toml`, and go in the same release. Only the maintainer makes them:
 
-1. Change the version on `main`, with the commit `Version X.Y.Z`.
+1. Run the checks above on a Mac, then change the version on `main`, with the commit `Version X.Y.Z`.
 2. Push the tag `vX.Y.Z`. [`release.yml`](.github/workflows/release.yml) builds the Windows and Linux packages and `RustreamTV-X.Y.Z.apk`, and creates a draft release with all of them.
 3. On a Mac with Apple Silicon, at the same commit as the tag, run `python3 packaging/macos/release.py --upload`. It builds the `.dmg` and adds it to the draft.
 4. Check that the draft has the 6 files and publish it. The desktop app looks for updates in the latest release, so don't publish a release with only the TV app.
