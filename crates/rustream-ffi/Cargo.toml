@@ -24,6 +24,7 @@ bindgen = ["uniffi/cli"]
 rustream-env.workspace = true
 futures = "0.3"
 log = "0.4"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["time"] }
 uniffi = "0.29"

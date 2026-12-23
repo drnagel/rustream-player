@@ -10,7 +10,7 @@
 //! Paso 4 (en `player`): progreso, reanudar, subtítulos de addons y próximo episodio.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -21,23 +21,29 @@ use rustream_env::model::{
 use rustream_env::stremio_core::models::common::Loadable;
 use rustream_env::stremio_core::runtime::msg::{Action, ActionCtx};
 use rustream_env::stremio_core::runtime::RuntimeAction;
-use rustream_env::stremio_core::types::addon::{
-    Descriptor, Manifest, ResourcePath, ResourceRequest,
-};
+use rustream_env::stremio_core::types::addon::{ResourcePath, ResourceRequest};
 use rustream_env::DesktopEnv;
 
+mod addons;
+mod chapters;
 mod downloads;
+mod next_source;
 mod player;
 mod state;
 mod stream_info;
+mod title_prefs;
 mod torrents;
+
+pub use addons::{AddonInstall, AddonItem};
+pub use chapters::{SkipKind, SkipRange};
+pub use title_prefs::{AudioChoice, TitlePrefs};
 
 pub use player::{NextEpisode, PlaybackStart, PlayerState, SubtitleTrack};
 pub use torrents::TorrentInfo;
 
 pub use state::{
-    AddonItem, CatalogRow, Choice, DetailsState, DiscoverPick, DiscoverState, Episode, HomeState,
-    LoadStatus, SettingsState, StreamItem, TitleCard,
+    CatalogRow, Choice, DetailsState, DiscoverPick, DiscoverState, Episode, HomeState, LoadStatus,
+    SettingsState, StreamItem, TitleCard,
 };
 
 uniffi::setup_scaffolding!();
@@ -55,6 +61,7 @@ pub trait CoreListener: Send + Sync {
     fn search_changed(&self, state: HomeState);
     fn library_changed(&self, items: Vec<TitleCard>);
     fn addons_changed(&self, addons: Vec<AddonItem>);
+    fn addon_install_changed(&self, state: AddonInstall);
     fn discover_changed(&self, state: DiscoverState);
     fn settings_changed(&self, settings: SettingsState);
     fn player_changed(&self, state: PlayerState);
@@ -133,6 +140,13 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Escribe un archivo propio de la app sin dejarlo a medias si se corta en el medio.
+fn write_json(file: &Path, value: &impl serde::Serialize) -> std::io::Result<()> {
+    let tmp = file.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_vec(value)?)?;
+    std::fs::rename(&tmp, file)
+}
+
 /// Arranca el núcleo con su carpeta de datos. Se puede llamar más de una vez: solo la primera
 /// hace algo (el proceso de Android vive más que la Activity).
 #[uniffi::export]
@@ -144,6 +158,8 @@ pub fn start_core(data_dir: String, listener: Box<dyn CoreListener>) -> Result<(
     }
     let data_path = PathBuf::from(&data_dir);
     let catalog_dir = data_path.join("catalogs");
+    addons::init(&data_path);
+    title_prefs::init(&data_path);
     DesktopEnv::init(data_path, catalog_dir).map_err(|e| CoreError::Init {
         reason: e.to_string(),
     })?;
@@ -293,31 +309,6 @@ pub fn search(query: String) -> Result<(), CoreError> {
     ))
 }
 
-/// Desinstala un addon (los protegidos no).
-#[uniffi::export]
-pub fn uninstall_addon(url: String) -> Result<(), CoreError> {
-    let core = core()?;
-    let descriptor = {
-        let model = core
-            .runtime
-            .model()
-            .map_err(|_| invalid("the core is busy"))?;
-        model
-            .ctx
-            .profile
-            .addons
-            .iter()
-            .find(|a| a.transport_url.as_str() == url && !a.flags.protected)
-            .cloned()
-    };
-    let descriptor = descriptor.ok_or_else(|| invalid("unknown or protected addon"))?;
-    log::info!("uninstall addon {url}");
-    dispatch(RuntimeAction {
-        field: None,
-        action: Action::Ctx(ActionCtx::UninstallAddon(descriptor)),
-    })
-}
-
 /// Abre Descubrir. Si todavía no se eligió nada, o el addon del catálogo elegido ya no está (se
 /// desinstaló o se deshabilitó), el núcleo elige el primer catálogo.
 #[uniffi::export]
@@ -385,52 +376,6 @@ pub fn update_settings(settings: SettingsState) -> Result<(), CoreError> {
     })
 }
 
-/// Instala (o actualiza) un addon desde la URL de su manifest. Se usa en desarrollo hasta que
-/// esté la pantalla de addons. La descarga sigue en segundo plano.
-#[uniffi::export]
-pub fn install_addon(manifest_url: String) -> Result<(), CoreError> {
-    core()?;
-    let url: url::Url = manifest_url
-        .trim()
-        .parse()
-        .map_err(|_| invalid("the URL isn't valid"))?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return Err(invalid("the URL has to start with https:// or http://"));
-    }
-    DesktopEnv::spawn(async move {
-        match fetch_manifest(&url).await {
-            Ok(manifest) => {
-                log::info!("addon installed: {url}");
-                let descriptor = Descriptor {
-                    manifest,
-                    transport_url: url,
-                    flags: Default::default(),
-                };
-                let _ = dispatch(RuntimeAction {
-                    field: None,
-                    action: Action::Ctx(ActionCtx::InstallAddon(descriptor)),
-                });
-                let _ = load_home();
-            }
-            Err(e) => log::warn!("couldn't install the addon {url}: {e}"),
-        }
-    });
-    Ok(())
-}
-
-async fn fetch_manifest(url: &url::Url) -> Result<Manifest, String> {
-    let response = DesktopEnv::http()
-        .get(url.as_str())
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    if !response.status().is_success() {
-        return Err(format!("HTTP {}", response.status()));
-    }
-    let text = response.text().await.map_err(|e| e.to_string())?;
-    serde_json::from_str::<Manifest>(&text).map_err(|e| e.to_string())
-}
-
 /// En Android los mensajes van a logcat con la etiqueta `RustreamCore`
 /// (`adb logcat -s RustreamCore`). En otros sistemas no se inicializa nada.
 fn init_logging() {
@@ -455,7 +400,10 @@ fn refresh() {
     };
     let (open, playing) = {
         let view = lock(&core.view);
-        (view.open.clone(), view.playing.is_some())
+        (
+            view.open.clone(),
+            view.playing.as_ref().map(|p| p.skips.clone()),
+        )
     };
     // Se arma todo con el modelo bloqueado y se llama a Kotlin después, sin el bloqueo.
     let (mut home, details, search, library, addon_list, discover, settings, player, errors) = {
@@ -478,10 +426,10 @@ fn refresh() {
         });
         let search = state::home_state(&model.search.catalogs, addons);
         let library = state::library_cards(&model.ctx.library);
-        let addon_list = state::addon_items(addons);
+        let addon_list = addons::items(addons);
         let discover = state::discover_state(&model.discover, addons);
         let settings = state::settings_state(&model.ctx.profile.settings);
-        let player = playing.then(|| player::player_state(&model.player, addons));
+        let player = playing.map(|skips| player::player_state(&model.player, addons, skips));
         let mut errors = state::catalog_errors(&model.board.catalogs);
         errors.extend(state::catalog_errors(&model.search.catalogs));
         errors.extend(state::details_errors(&model.meta_details));

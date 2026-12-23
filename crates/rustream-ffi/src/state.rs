@@ -67,16 +67,6 @@ pub struct Episode {
     pub thumbnail_url: Option<String>,
 }
 
-/// Un addon instalado.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct AddonItem {
-    pub url: String,
-    pub name: String,
-    pub description: Option<String>,
-    /// Los addons protegidos (Cinemeta, etc.) no se pueden desinstalar.
-    pub removable: bool,
-}
-
 /// Una fuente de la ficha, tal como la da el addon. `index` es lo que se le pasa a
 /// `stream_url`.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -195,15 +185,18 @@ pub fn home_state(catalogs: &[Catalog<MetaItemPreview>], addons: &[Descriptor]) 
                     .find(|c| c.id == id && c.r#type == kind)
             })
             .and_then(|c| c.name.clone());
-        rows.push(CatalogRow {
+        let row = CatalogRow {
             addon_url: page.request.base.to_string(),
             addon_name: addon_name(addons, &page.request.base),
             catalog_id: id.into(),
             catalog_name,
             kind: kind.into(),
             items: items.iter().take(HOME_ROW_ITEMS).map(title_card).collect(),
-        });
+        };
+        rows.push((crate::addons::rank(&page.request.base), row));
     }
+    rows.sort_by_key(|(rank, _)| *rank);
+    let rows: Vec<CatalogRow> = rows.into_iter().map(|(_, row)| row).collect();
     // Sigue en `Loading` mientras falte algún catálogo, aunque ya haya filas: así Kotlin pone
     // el foco inicial recién cuando el orden de las filas no va a cambiar.
     let status = if loading || catalogs.is_empty() {
@@ -247,18 +240,6 @@ pub fn library_cards(library: &LibraryBucket) -> Vec<TitleCard> {
         .collect();
     items.sort_by_key(|i| std::cmp::Reverse(i.mtime));
     items.into_iter().map(library_card).collect()
-}
-
-pub fn addon_items(addons: &[Descriptor]) -> Vec<AddonItem> {
-    addons
-        .iter()
-        .map(|a| AddonItem {
-            url: a.transport_url.to_string(),
-            name: a.manifest.name.clone(),
-            description: a.manifest.description.clone(),
-            removable: !a.flags.protected,
-        })
-        .collect()
 }
 
 /// Una opción de Descubrir (tipo, catálogo o género). En los tipos, `label` es el tipo tal
@@ -330,11 +311,12 @@ pub fn discover_state(
             }
         })
         .collect();
-    let catalogs: Vec<_> = selectable
+    let mut catalogs: Vec<_> = selectable
         .catalogs
         .iter()
         .filter(|c| !c.is_epg_guide)
         .collect();
+    catalogs.sort_by_key(|c| crate::addons::rank(&c.request.base));
     // Sin nombre en el manifest, el core usa el id del catálogo ("publicdomainmovies"): ahí se
     // muestra el nombre del addon, como en las filas de Inicio.
     let catalog_name = |c: &&_| -> String {
@@ -575,11 +557,12 @@ pub fn details_state(
             }
         }
     }
-    let lists: Vec<&ResourceLoadable<Vec<Stream>>> = details
+    let mut lists: Vec<&ResourceLoadable<Vec<Stream>>> = details
         .meta_streams
         .iter()
         .chain(details.streams.iter())
         .collect();
+    lists.sort_by_key(|l| crate::addons::rank(&l.request.base));
     // La fuente que se usó la última vez para este video (la guarda el core al reproducir) y
     // cuánto se vio.
     let video_key = state.video_id.clone().unwrap_or_else(|| id.to_string());

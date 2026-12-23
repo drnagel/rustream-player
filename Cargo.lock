@@ -6044,6 +6044,7 @@ dependencies = [
  "log",
  "rustream-env",
  "rustream-server",
+ "serde",
  "serde_json",
  "tokio",
  "uniffi",
