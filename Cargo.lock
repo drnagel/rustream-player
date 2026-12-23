@@ -5988,7 +5988,7 @@ dependencies = [
 
 [[package]]
 name = "rustream-app"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "arboard",
  "chrono",
@@ -6021,7 +6021,7 @@ dependencies = [
 
 [[package]]
 name = "rustream-env"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "chrono",
  "futures",
@@ -6036,7 +6036,7 @@ dependencies = [
 
 [[package]]
 name = "rustream-ffi"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "android_logger",
  "futures",
@@ -6052,7 +6052,7 @@ dependencies = [
 
 [[package]]
 name = "rustream-player"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "glow",
  "libmpv2",
@@ -6061,7 +6061,7 @@ dependencies = [
 
 [[package]]
 name = "rustream-server"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "axum",
