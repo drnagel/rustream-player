@@ -31,11 +31,35 @@ fn with<T>(f: impl FnOnce(&mut Downloads) -> T) -> Option<T> {
 }
 
 /// La clave de un archivo de un torrent: `infoHash/índice` (`-` si el addon no dijo el archivo).
-fn key(hash: &str, file: Option<usize>) -> String {
+pub(crate) fn key(hash: &str, file: Option<usize>) -> String {
     match file {
         Some(file) => format!("{}/{file}", hash.to_ascii_lowercase()),
         None => format!("{}/-", hash.to_ascii_lowercase()),
     }
+}
+
+/// El infoHash y el archivo de una clave.
+pub(crate) fn parse_key(key: &str) -> Option<(String, Option<usize>)> {
+    let (hash, file) = key.split_once('/')?;
+    Some((hash.to_string(), file.parse().ok()))
+}
+
+/// Si hay otros archivos bajados del mismo torrent.
+pub(crate) fn has_others(hash: &str, file: Option<usize>) -> bool {
+    let own = key(hash, file);
+    with(|d| {
+        let mut all = d.progress.iter();
+        all.any(|(key, part)| *key != own && key.starts_with(hash) && *part > 0.0)
+    })
+    .unwrap_or(false)
+}
+
+/// Olvida lo bajado de un archivo, que se borró.
+pub(crate) fn forget(key: &str) {
+    with(|d| {
+        d.progress.remove(key);
+        save(d);
+    });
 }
 
 /// Lee lo guardado. `torrent_dir` es la caché de torrents (una carpeta por infoHash).

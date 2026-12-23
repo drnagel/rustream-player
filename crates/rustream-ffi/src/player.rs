@@ -227,6 +227,8 @@ fn start(
     mut playing: Playing,
 ) -> Result<(), CoreError> {
     log::info!("play {}/{}", playing.kind, playing.video_id);
+    // Desde acá lo muestra el core en "Seguir viendo", con su progreso.
+    crate::preload::leave_continue_watching(&playing.meta_id, Some(&playing.video_id));
     let stream_hints = stream.behavior_hints.clone();
     dispatch(actions::load_player(Selected {
         stream,

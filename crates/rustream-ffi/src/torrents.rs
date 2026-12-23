@@ -38,10 +38,13 @@ pub fn start_torrent_server(cache_dir: String, cache_limit: u64) -> Result<(), C
         return Ok(());
     }
     let dir = PathBuf::from(cache_dir);
-    let freed = rustream_server::clear_cache_dir(&dir);
-    // El avance de lo bajado se guarda al lado de la caché, que se acaba de vaciar.
-    crate::downloads::init(dir.parent().unwrap_or(&dir).to_path_buf(), dir.clone());
+    // Lo bajado se anota al lado de la caché. Lo que se pidió bajar a mano no se borra.
+    let data_dir = dir.parent().unwrap_or(&dir).to_path_buf();
+    let keep = crate::preload::init(&data_dir, &dir);
+    let freed = rustream_server::clear_cache_dir_except(&dir, &keep);
+    crate::downloads::init(data_dir, dir.clone());
     let mut config = rustream_server::Config::new(dir);
+    config.keep = keep;
     config.cache_limit = cache_limit;
     let started = rustream_server::start(config).map_err(|e| CoreError::Init {
         reason: format!("torrent server: {e:#}"),
@@ -56,11 +59,47 @@ pub fn start_torrent_server(cache_dir: String, cache_limit: u64) -> Result<(), C
     drop(server);
     lower_server_priority();
     CACHE_LIMIT.store(cache_limit, Ordering::Relaxed);
+    crate::preload::resume();
     Ok(())
 }
 
+/// Usa el servidor, si está en marcha.
+pub(crate) fn with_server<T>(f: impl FnOnce(&rustream_server::Server) -> T) -> Option<T> {
+    lock(&SERVER).as_ref().map(f)
+}
+
+pub(crate) fn cache_limit() -> u64 {
+    CACHE_LIMIT.load(Ordering::Relaxed)
+}
+
+/// Lo que se está reproduciendo: `None` si nada, `Some(None)` si no es un torrent del servidor y,
+/// si lo es, su clave (ver `downloads::key`).
+pub(crate) fn playing() -> Option<Option<String>> {
+    lower_server_priority();
+    let url = lock(&core().ok()?.view).playing.as_ref()?.url.clone();
+    let torrent = with_server(|server| torrent_of_url(server.url(), &url)).flatten();
+    Some(torrent.map(|(hash, file)| crate::downloads::key(&hash, file)))
+}
+
+/// La clave de una fuente que se puede bajar a mano (solo torrents).
+pub(crate) fn download_key(stream: &Stream) -> Option<String> {
+    let (hash, file) = torrent_id(stream)?;
+    Some(crate::downloads::key(&hash, file))
+}
+
+fn torrent_id(stream: &Stream) -> Option<(String, Option<usize>)> {
+    match &stream.source {
+        CoreSource::Torrent {
+            info_hash,
+            file_idx,
+            ..
+        } => Some((hex(info_hash), file_idx.map(usize::from))),
+        _ => None,
+    }
+}
+
 /// Vacía la caché de torrents (por ejemplo, después de un rato en segundo plano). No toca
-/// los torrents abiertos.
+/// los torrents abiertos ni lo que se pidió bajar a mano.
 #[uniffi::export]
 pub fn clear_torrent_cache() {
     if let Some(server) = lock(&SERVER).as_ref() {
@@ -146,6 +185,9 @@ pub fn torrent_status() -> Option<TorrentInfo> {
     let status = server.status(&hash, file).unwrap_or_default();
     if status.file_length > 0 {
         crate::downloads::record(&hash, file, status.file_progress);
+        if let Some(path) = server.complete_file(&hash, file) {
+            crate::preload::finished(&hash, file, path);
+        }
     }
     Some(info(&status))
 }
@@ -162,14 +204,8 @@ fn info(status: &rustream_server::TorrentStatus) -> TorrentInfo {
 
 /// Lo bajado de un torrent de una fuente (0 a 1), si se sabe: lo anotado mientras se reproducía.
 pub(crate) fn downloaded(stream: &Stream) -> Option<f32> {
-    match &stream.source {
-        CoreSource::Torrent {
-            info_hash,
-            file_idx,
-            ..
-        } => crate::downloads::get(&hex(info_hash), file_idx.map(usize::from)),
-        _ => None,
-    }
+    let (hash, file) = torrent_id(stream)?;
+    crate::downloads::get(&hash, file)
 }
 
 /// Si el servidor está en marcha (sin él, los torrents no se pueden reproducir).
@@ -197,7 +233,10 @@ pub(crate) fn is_playable(stream: &Stream) -> bool {
 /// El tamaño de una fuente que no entra en la caché, en bytes (`None` si entra, si no se
 /// sabe o si no es un torrent).
 pub(crate) fn oversize(stream: &Stream) -> Option<u64> {
-    larger_than(stream, CACHE_LIMIT.load(Ordering::Relaxed))
+    let limit = cache_limit();
+    let (hash, file) = torrent_id(stream).filter(|_| limit > 0)?;
+    // Un límite de 0 es "sin límite": con todo reservado queda 1 byte.
+    larger_than(stream, crate::preload::room_for(&hash, file, limit).max(1))
 }
 
 fn larger_than(stream: &Stream, limit: u64) -> Option<u64> {
@@ -209,7 +248,7 @@ fn larger_than(stream: &Stream, limit: u64) -> Option<u64> {
 
 /// El tamaño del archivo: el que declara el addon o, si no, el que escribe en el texto de la
 /// fuente ("💾 2.1 GB").
-fn stream_size(stream: &Stream) -> Option<u64> {
+pub(crate) fn stream_size(stream: &Stream) -> Option<u64> {
     stream
         .behavior_hints
         .video_size
@@ -240,8 +279,13 @@ fn size_in_text(text: &str) -> Option<u64> {
 }
 
 /// La URL que se le pasa a Media3. Los torrents van por el servidor local, con la misma forma
-/// que en el escritorio: `/{infoHash}/{fileIdx}?tr=...&f=...`.
+/// que en el escritorio: `/{infoHash}/{fileIdx}?tr=...&f=...`. Uno que ya se bajó a mano se lee
+/// del disco: el servidor lo revisaría entero antes de empezar.
 pub(crate) fn stream_url(stream: &Stream) -> Result<String, CoreError> {
+    let local = torrent_id(stream).and_then(|(hash, file)| crate::preload::local_file(&hash, file));
+    if let Some(url) = local.and_then(|path| url::Url::from_file_path(path).ok()) {
+        return Ok(url.to_string());
+    }
     match &stream.source {
         CoreSource::Url { url } => Ok(url.to_string()),
         CoreSource::Torrent { .. } => {
@@ -291,7 +335,7 @@ fn torrent_of_url(server: &str, url: &str) -> Option<(String, Option<usize>)> {
     Some((hash.to_ascii_lowercase(), file))
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 

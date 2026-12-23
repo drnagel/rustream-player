@@ -101,6 +101,8 @@ pub struct StreamItem {
     pub watched: f32,
     /// Cuánto del torrent está bajado (0 a 1); -1 si no se sabe o no es un torrent.
     pub downloaded: f32,
+    /// Para bajarla antes de verla (`DownloadItem::key`); `None` si no es un torrent.
+    pub download_key: Option<String>,
 }
 
 /// La ficha de un título con sus fuentes.
@@ -576,6 +578,8 @@ pub fn details_state(
             episodes.sort_by_key(|e| (e.season == 0, e.season, e.episode));
             state.current_video_id = started
                 .map(|(id, _)| id.to_string())
+                // Sin empezar la serie, el que se bajó para ver.
+                .or_else(|| crate::preload::waiting_video(id))
                 .filter(|id| episodes.iter().any(|e| e.video_id == *id));
             state.episodes = episodes;
         }
@@ -643,6 +647,7 @@ pub fn details_state(
                     last_used: is_last_used,
                     watched: if is_last_used { watched } else { 0.0 },
                     downloaded: crate::torrents::downloaded(stream).unwrap_or(-1.0),
+                    download_key: crate::torrents::download_key(stream),
                 });
                 originals.push(PlayableStream {
                     stream: stream.clone(),

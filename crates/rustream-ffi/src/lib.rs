@@ -29,6 +29,7 @@ mod chapters;
 mod downloads;
 mod next_source;
 mod player;
+mod preload;
 mod state;
 mod stream_info;
 mod title_prefs;
@@ -39,6 +40,7 @@ pub use chapters::{SkipKind, SkipRange};
 pub use title_prefs::{AudioChoice, TitlePrefs};
 
 pub use player::{NextEpisode, PlaybackStart, PlayerState, SubtitleTrack};
+pub use preload::{DownloadItem, DownloadStatus};
 pub use torrents::TorrentInfo;
 
 pub use state::{
@@ -337,6 +339,7 @@ fn meta_details(action: ActionMetaDetails) -> Result<(), CoreError> {
 #[uniffi::export]
 pub fn remove_from_continue_watching(id: String) -> Result<(), CoreError> {
     log::info!("remove from continue watching {id}");
+    preload::leave_continue_watching(&id, None);
     for action in [
         ActionCtx::RewindLibraryItem(id.clone()),
         ActionCtx::DismissNotificationItem(id),
@@ -467,7 +470,8 @@ fn refresh() {
         };
         let addons = &model.ctx.profile.addons;
         let mut home = state::home_state(&model.board.catalogs, addons);
-        home.continue_watching = state::continue_watching(&model.continue_watching_preview.items);
+        let started = state::continue_watching(&model.continue_watching_preview.items);
+        home.continue_watching = preload::continue_watching(started);
         let details = open.as_ref().map(|(kind, id)| {
             let (mut details, streams) =
                 state::details_state(&model.meta_details, kind, id, addons, &model.ctx.streams);

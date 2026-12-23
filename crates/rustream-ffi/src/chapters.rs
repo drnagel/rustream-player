@@ -125,6 +125,14 @@ async fn read_chapters(url: &str) -> Result<Vec<Chapter>, String> {
 /// Un pedazo del archivo. Se corta al llegar a `length`, por si el servidor no entiende los
 /// pedidos por partes y manda el archivo entero.
 async fn fetch(url: &str, start: u64, length: u64) -> Result<Vec<u8>, String> {
+    // Un torrent ya bajado se reproduce del disco.
+    if let Some(path) = url::Url::parse(url)
+        .ok()
+        .filter(|u| u.scheme() == "file")
+        .and_then(|u| u.to_file_path().ok())
+    {
+        return read_part(&path, start, length).map_err(|e| e.to_string());
+    }
     let read = async {
         let mut response = DesktopEnv::http()
             .get(url)
@@ -149,6 +157,15 @@ async fn fetch(url: &str, start: u64, length: u64) -> Result<Vec<u8>, String> {
     tokio::time::timeout(TIMEOUT, read)
         .await
         .map_err(|_| "timed out".to_string())?
+}
+
+fn read_part(path: &std::path::Path, start: u64, length: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path)?;
+    file.seek(SeekFrom::Start(start))?;
+    let mut data = vec![];
+    file.take(length).read_to_end(&mut data)?;
+    Ok(data)
 }
 
 struct Element {
