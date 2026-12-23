@@ -3,11 +3,6 @@ package io.github.drnagel.rustreamtv.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.window.PopupProperties
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,8 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -38,9 +31,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -222,79 +213,16 @@ private fun Episodes(state: DetailsState, onPick: () -> Unit, modifier: Modifier
     }
 }
 
-private fun seasonLabel(number: Int, specials: String, season: (Int) -> String) =
-    if (number == 0) specials else season(number)
-
 /**
  * Las temporadas en un desplegable (como en el escritorio), para que una serie con muchas no
- * haga una fila larga: un botón con la temporada elegida y, al abrirlo, la lista vertical con
- * la elegida marcada.
+ * haga una fila larga.
  */
 @Composable
 private fun SeasonPicker(seasons: List<Int>, season: Int, episodeCount: Int, onPick: (Int) -> Unit) {
-    var open by remember { mutableStateOf(false) }
     val specials = stringResource(R.string.specials)
-    val resources = androidx.compose.ui.platform.LocalContext.current.resources
-    val name = { n: Int -> seasonLabel(n, specials) { resources.getString(R.string.season, it) } }
+    val names = seasons.map { if (it == 0) specials else stringResource(R.string.season, it) }
     Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box {
-            FocusPanel(onClick = { open = true }, corner = 18.dp, selected = open) {
-                Row(
-                    Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(name(season), fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = Palette.Text)
-                    StrokeIcon(Icons.CHEVRON_DOWN, Palette.Soft, 12.dp)
-                }
-            }
-            if (open) {
-                val chosen = remember { FocusRequester() }
-                LaunchedEffect(Unit) { runCatching { chosen.requestFocus() } }
-                Popup(
-                    alignment = Alignment.TopStart,
-                    offset = IntOffset(0, with(androidx.compose.ui.platform.LocalDensity.current) { 40.dp.roundToPx() }),
-                    onDismissRequest = { open = false },
-                    properties = PopupProperties(focusable = true),
-                ) {
-                    LazyColumn(
-                        modifier = Modifier
-                            .width(220.dp)
-                            .heightIn(max = 300.dp)
-                            .background(Palette.Card, RoundedCornerShape(12.dp))
-                            .border(1.dp, Palette.Border, RoundedCornerShape(12.dp))
-                            .padding(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        items(seasons, key = { it }) { number ->
-                            FocusPanel(
-                                onClick = {
-                                    onPick(number)
-                                    open = false
-                                },
-                                selected = number == season,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .then(if (number == season) Modifier.focusRequester(chosen) else Modifier),
-                            ) {
-                                Row(
-                                    Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        name(number),
-                                        fontSize = 14.sp,
-                                        fontWeight = if (number == season) FontWeight.Bold else FontWeight.Medium,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (number == season) StrokeIcon(Icons.CHECK, Palette.Accent, 14.dp)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        Dropdown(names, seasons.indexOf(season), onPick = { onPick(seasons[it]) }, listWidth = 220.dp)
         Text(
             pluralStringResource(R.plurals.episodes_count, episodeCount, episodeCount),
             color = Palette.Muted,

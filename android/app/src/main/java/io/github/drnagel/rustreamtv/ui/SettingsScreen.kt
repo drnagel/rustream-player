@@ -1,27 +1,33 @@
 package io.github.drnagel.rustreamtv.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.FilterChip
-import androidx.tv.material3.ListItem
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import io.github.drnagel.rustreamtv.BuildConfig
@@ -30,7 +36,18 @@ import io.github.drnagel.rustreamtv.core.CoreRepository
 import io.github.drnagel.rustreamtv.core.UpdateState
 import io.github.drnagel.rustreamtv.core.Updates
 import java.text.NumberFormat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
+/** El ancho de la columna de ajustes: más ancha, lo elegido queda lejos de su nombre. */
+private val ColumnWidth = 680.dp
+
+/**
+ * Ajustes, en secciones como los del escritorio: cada renglón dice qué es y, a la derecha, lo
+ * elegido. OK abre la lista de opciones o cambia el interruptor.
+ */
 @Composable
 fun SettingsScreen() {
     val current by CoreRepository.settings.collectAsStateWithLifecycle()
@@ -39,65 +56,83 @@ fun SettingsScreen() {
         Message(stringResource(R.string.loading))
         return
     }
+    val context = LocalContext.current
     // Al entrar desde el menú, el foco va arriba de todo (o a donde estaba).
     val first = remember { FocusRequester() }
     LazyColumn(
         modifier = Modifier.fillMaxSize().focusRestorer(first),
         contentPadding = PaddingValues(horizontal = 48.dp, vertical = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(24.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item { Text(stringResource(R.string.menu_settings), style = MaterialTheme.typography.headlineSmall) }
+
+        // Arriba de todo: si hay una versión nueva, el aviso del menú trae acá.
         item { UpdateItem(Modifier.focusRequester(first)) }
         item {
-            Languages(stringResource(R.string.audio_language), settings.audioLanguage) {
+            val automatic by Updates.automatic.collectAsStateWithLifecycle()
+            SwitchRow(stringResource(R.string.update_automatic), null, automatic) {
+                Updates.setAutomatic(context, !automatic)
+            }
+        }
+
+        item { Section(R.string.player) }
+        item {
+            SwitchRow(
+                stringResource(R.string.binge_watching),
+                stringResource(R.string.binge_watching_help),
+                settings.bingeWatching,
+            ) { CoreRepository.updateSettings(settings.copy(bingeWatching = !settings.bingeWatching)) }
+        }
+        item {
+            LanguageRow(R.string.audio_language, R.string.audio_language_help, settings.audioLanguage) {
                 CoreRepository.updateSettings(settings.copy(audioLanguage = it))
             }
         }
+
+        item { Section(R.string.subtitles) }
         item {
-            Languages(stringResource(R.string.subtitles_language), settings.subtitlesLanguage) {
+            LanguageRow(R.string.subtitles_language, R.string.subtitles_language_help, settings.subtitlesLanguage) {
                 CoreRepository.updateSettings(settings.copy(subtitlesLanguage = it))
             }
         }
         item {
-            Percentages(stringResource(R.string.subtitles_size), SUBTITLE_SIZES, settings.subtitlesSize.toInt()) {
+            PercentRow(R.string.subtitles_size, SUBTITLE_SIZES, settings.subtitlesSize.toInt()) {
                 CoreRepository.updateSettings(settings.copy(subtitlesSize = it.toUByte()))
             }
         }
         item {
-            Percentages(stringResource(R.string.subtitles_offset), SUBTITLE_OFFSETS, settings.subtitlesOffset.toInt()) {
+            PercentRow(R.string.subtitles_offset, SUBTITLE_OFFSETS, settings.subtitlesOffset.toInt()) {
                 CoreRepository.updateSettings(settings.copy(subtitlesOffset = it.toUByte()))
             }
         }
         item {
-            ListItem(
-                selected = false,
-                onClick = { CoreRepository.updateSettings(settings.copy(bingeWatching = !settings.bingeWatching)) },
-                headlineContent = { Text(stringResource(R.string.binge_watching)) },
-                trailingContent = {
-                    Text(stringResource(if (settings.bingeWatching) R.string.setting_on else R.string.setting_off))
-                },
-                modifier = Modifier.fillMaxWidth(0.8f),
-            )
+            val style by SubtitleStyle.current.collectAsStateWithLifecycle()
+            ChoiceRow(
+                stringResource(R.string.subtitles_color),
+                null,
+                SubtitleColor.entries.map { stringResource(it.label) },
+                style.color.ordinal,
+            ) { SubtitleStyle.set(context, style.copy(color = SubtitleColor.entries[it])) }
         }
+        item {
+            val style by SubtitleStyle.current.collectAsStateWithLifecycle()
+            ChoiceRow(
+                stringResource(R.string.subtitles_background),
+                null,
+                SubtitleBackground.entries.map { stringResource(it.label) },
+                style.background.ordinal,
+            ) { SubtitleStyle.set(context, style.copy(background = SubtitleBackground.entries[it])) }
+        }
+
+        item { Section(R.string.torrents) }
         item { CacheSize() }
+        item { FreeSpace() }
+
+        item { Section(R.string.about) }
         item {
-            val context = LocalContext.current
-            val automatic by Updates.automatic.collectAsStateWithLifecycle()
-            ListItem(
-                selected = false,
-                onClick = { Updates.setAutomatic(context, !automatic) },
-                headlineContent = { Text(stringResource(R.string.update_automatic)) },
-                trailingContent = {
-                    Text(stringResource(if (automatic) R.string.setting_on else R.string.setting_off))
-                },
-                modifier = Modifier.fillMaxWidth(0.8f),
-            )
-        }
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.about), style = MaterialTheme.typography.titleLarge)
-                Text(stringResource(R.string.version, BuildConfig.VERSION_NAME))
-                Text(stringResource(R.string.about_text), modifier = Modifier.fillMaxWidth(0.8f))
+            Column(Modifier.width(ColumnWidth), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(stringResource(R.string.version, BuildConfig.VERSION_NAME), fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.about_text), fontSize = 13.sp, color = Palette.Muted)
             }
         }
     }
@@ -105,6 +140,116 @@ fun SettingsScreen() {
 
 private val SUBTITLE_SIZES = listOf(75, 100, 125, 150, 200)
 private val SUBTITLE_OFFSETS = listOf(0, 5, 10, 15, 20)
+
+@Composable
+private fun Section(title: Int) {
+    Text(
+        stringResource(title),
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(top = 18.dp, bottom = 2.dp),
+    )
+}
+
+/** Un renglón: nombre y explicación a la izquierda, y a la derecha [trailing]. */
+@Composable
+private fun SettingRow(
+    title: String,
+    help: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    trailing: @Composable () -> Unit,
+) {
+    FocusPanel(onClick = onClick, modifier = modifier.width(ColumnWidth)) {
+        Row(
+            Modifier.heightIn(min = 46.dp).padding(horizontal = 16.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TitleAndHelp(title, help, Modifier.weight(1f))
+            trailing()
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, help: String?, on: Boolean, onClick: () -> Unit) =
+    SettingRow(title, help, onClick) { Switch(on) }
+
+/** Un ajuste con varias opciones: OK abre la lista, pegada al borde derecho del renglón. */
+@Composable
+private fun ChoiceRow(title: String, help: String?, options: List<String>, selected: Int, onPick: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box(Modifier.width(ColumnWidth)) {
+        SettingRow(title, help, onClick = { open = true }) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(options.getOrNull(selected).orEmpty(), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                StrokeIcon(Icons.CHEVRON_DOWN, Palette.Soft, 12.dp)
+            }
+        }
+        if (open) {
+            DropdownList(options, selected, 240.dp, Alignment.TopEnd, onPick) { open = false }
+        }
+    }
+}
+
+@Composable
+private fun PercentRow(title: Int, options: List<Int>, selected: Int, onPick: (Int) -> Unit) =
+    ChoiceRow(stringResource(title), null, options.map { "$it%" }, options.indexOf(selected)) { onPick(options[it]) }
+
+/** A setting with one language to choose, or "Automatic" (null). */
+@Composable
+private fun LanguageRow(title: Int, help: Int, selected: String?, onPick: (String?) -> Unit) {
+    val codes = listOf<String?>(null) + LANGUAGES.map { it.first }
+    val names = codes.map { it?.let(::languageName) ?: stringResource(R.string.language_default) }
+    ChoiceRow(stringResource(title), stringResource(help), names, codes.indexOf(selected)) { onPick(codes[it]) }
+}
+
+/** El tamaño máximo de la caché de torrents. */
+@Composable
+private fun CacheSize() {
+    val context = LocalContext.current
+    val selected by CoreRepository.cacheSizeMb.collectAsStateWithLifecycle()
+    val limit by CoreRepository.cacheLimit.collectAsStateWithLifecycle()
+    val sizes = CoreRepository.CACHE_SIZES_MB
+    ChoiceRow(
+        stringResource(R.string.cache_size),
+        stringResource(R.string.cache_size_note, gigabytes(limit)),
+        sizes.map { gigabytes(it * 1024L * 1024) },
+        sizes.indexOf(selected),
+    ) { CoreRepository.setCacheSize(context, sizes[it]) }
+}
+
+/** Cuánto ocupa la caché, y OK la vacía (menos lo que se esté usando). */
+@Composable
+private fun FreeSpace() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var used by remember { mutableStateOf<Long?>(null) }
+    suspend fun measure() {
+        used = withContext(Dispatchers.IO) { CoreRepository.cacheUsed(context) }
+    }
+    LaunchedEffect(Unit) { measure() }
+    SettingRow(
+        title = stringResource(R.string.cache_free),
+        help = used?.let { stringResource(R.string.cache_used, gigabytes(it)) },
+        onClick = {
+            CoreRepository.clearTorrentCache()
+            scope.launch {
+                // El servidor borra en segundo plano y no avisa.
+                delay(1_000)
+                measure()
+            }
+        },
+    ) {
+        Text(
+            stringResource(R.string.cache_free_action),
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Palette.Accent,
+        )
+    }
+}
 
 /**
  * La versión instalada y las actualizaciones: un solo renglón que hace lo que corresponda (buscar,
@@ -155,74 +300,16 @@ private fun UpdateItem(modifier: Modifier) {
             run = { s.release?.let { Updates.install(context, it) } ?: Updates.check() }
         }
     }
-    ListItem(
-        selected = false,
+    SettingRow(
+        title = stringResource(R.string.updates),
+        help = message,
         onClick = run,
-        headlineContent = { Text(stringResource(R.string.updates)) },
-        supportingContent = { Text(message) },
-        trailingContent = { action?.let { Text(stringResource(it)) } },
-        modifier = modifier.fillMaxWidth(0.8f),
-    )
-}
-
-/** El tamaño máximo de la caché de torrents. */
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun CacheSize() {
-    val context = LocalContext.current
-    val selected by CoreRepository.cacheSizeMb.collectAsStateWithLifecycle()
-    val limit by CoreRepository.cacheLimit.collectAsStateWithLifecycle()
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(stringResource(R.string.cache_size), style = MaterialTheme.typography.titleLarge)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(CoreRepository.CACHE_SIZES_MB, key = { it }) { megabytes ->
-                FilterChip(
-                    selected = megabytes == selected,
-                    onClick = { CoreRepository.setCacheSize(context, megabytes) },
-                ) {
-                    Text(gigabytes(megabytes * 1024L * 1024))
-                }
-            }
-        }
-        Text(stringResource(R.string.cache_size_note, gigabytes(limit)))
-    }
+        modifier = modifier,
+    ) { action?.let { Text(stringResource(it), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Palette.Accent) } }
 }
 
 /** "4 GB", "4,5 GB": con la coma o el punto del idioma de la TV. */
 internal fun gigabytes(bytes: Long): String {
     val value = bytes / (1024.0 * 1024 * 1024)
     return NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }.format(value) + " GB"
-}
-
-/** A setting chosen among a few percentages. */
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun Percentages(title: String, options: List<Int>, selected: Int, onChoose: (Int) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(title, style = MaterialTheme.typography.titleLarge)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(options, key = { it }) { value ->
-                FilterChip(selected = value == selected, onClick = { if (value != selected) onChoose(value) }) {
-                    Text("$value%")
-                }
-            }
-        }
-    }
-}
-
-/** A setting with one language to choose, or "Automatic" (null). */
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun Languages(title: String, selected: String?, onChoose: (String?) -> Unit) {
-    val options = listOf<String?>(null) + LANGUAGES.map { it.first }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(title, style = MaterialTheme.typography.titleLarge)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(options, key = { it ?: "" }) { code ->
-                FilterChip(selected = code == selected, onClick = { if (code != selected) onChoose(code) }) {
-                    Text(code?.let(::languageName) ?: stringResource(R.string.language_default))
-                }
-            }
-        }
-    }
 }
