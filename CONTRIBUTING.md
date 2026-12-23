@@ -14,7 +14,7 @@ Both apps live on `main` and share the core and the torrent server:
 | RustreamTV, the Android TV / Google TV app ([plan](docs/rustreamtv/PLAN.md)) | `android/`, `crates/rustream-ffi` |
 | Shared | `crates/rustream-env`, `crates/rustream-server`, `vendor/` |
 
-- **One short branch per change**, taken from an up-to-date `main` and named after the app: `desktop/…` or `tv/…`. Open a pull request and merge it when CI is green, then delete the branch. Small changes, merged often, are what keeps the two apps from drifting apart.
+- **One short branch per change**, taken from an up-to-date `main` and named after the app: `desktop/…` or `tv-…` (not `tv/…`: git doesn't allow it while the old `tv` branch exists, and it's kept as history). Open a pull request and merge it when CI is green, then delete the branch. Small changes, merged often, are what keeps the two apps from drifting apart.
 - **Never rewrite `main`'s history** (no `git push --force`).
 - **Shared crates** must keep both apps building and working. Say in the pull request what changes for the other app, and don't change the same shared crate from two branches at once.
 - **Keep CI green.** [`ci.yml`](.github/workflows/ci.yml) runs formatting, clippy with warnings as errors, tests and a release build on macOS, Windows and Linux; [`android.yml`](.github/workflows/android.yml) builds the TV app when `android/` or the crates change. Run the same checks locally before pushing:

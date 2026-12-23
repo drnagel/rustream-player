@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Actualizarse desde la app: Android igual pide confirmación cada vez. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Búsqueda por voz: para saber si hay una app que reconozca voz (Android 11+). -->
     <queries>
@@ -38,5 +40,9 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <receiver
+            android:name=".core.UpdateReceiver"
+            android:exported="false" />
     </application>
 </manifest>

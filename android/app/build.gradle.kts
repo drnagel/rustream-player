@@ -8,6 +8,11 @@ plugins {
 val devAddonUrl = providers.gradleProperty("rustreamDevAddon")
     .getOrElse("https://caching.stremio.net/publicdomainmovies.now.sh/manifest.json")
 
+// Where the app looks for new versions. To test: -PrustreamUpdateUrl=http://127.0.0.1:8099/latest.json
+// (with `adb reverse tcp:8099 tcp:8099`), a file with the format of GitHub's API.
+val updateUrl = providers.gradleProperty("rustreamUpdateUrl")
+    .getOrElse("https://api.github.com/repos/drnagel/rustream-player/releases/latest")
+
 // ABIs to build the Rust core for. Debug builds one ABI, the one the emulator on this machine
 // runs (arm64-v8a on Apple Silicon and other ARM hosts, x86_64 elsewhere); release builds all.
 // Override with -PrustreamAbis=arm64-v8a,armeabi-v7a,...
@@ -40,6 +45,7 @@ android {
         // 1.2.3 is 10203: Android only installs an update with a higher number.
         versionCode = appVersion.split(".").map { it.toInt() }.let { (a, b, c) -> a * 10_000 + b * 100 + c }
         versionName = appVersion
+        buildConfigField("String", "UPDATE_URL", "\"$updateUrl\"")
     }
 
     signingConfigs {
