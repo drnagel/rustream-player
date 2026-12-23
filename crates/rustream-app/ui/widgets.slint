@@ -283,6 +283,8 @@ export component Dropdown inherits Rectangle {
     in property <string> caption;
     /// Alto máximo de la lista.
     in property <length> max-list-height: 360px;
+    /// Ancho mínimo de la lista.
+    in property <length> min-list-width: 200px;
     callback select(int);
     height: 40px;
     min-width: 120px;
@@ -326,7 +328,7 @@ export component Dropdown inherits Rectangle {
     popup := PopupWindow {
         x: 0;
         y: root.height + 6px;
-        width: max(root.width, 200px);
+        width: max(root.width, root.min-list-width);
         height: min(list.preferred-height + 12px, root.max-list-height);
         close-policy: close-on-click-outside;
         Rectangle {
