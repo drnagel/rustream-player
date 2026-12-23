@@ -225,7 +225,15 @@ pub fn open_episode(video_id: String) -> Result<(), CoreError> {
     let core = core()?;
     let (kind, id) = {
         let mut view = lock(&core.view);
-        view.streams.clear();
+        // El mismo episodio otra vez: el core no cambia nada, así que las fuentes que hay valen (si
+        // se vaciaran, nadie las volvería a llenar y OK no haría nada).
+        let same = view
+            .details
+            .as_ref()
+            .is_some_and(|d| d.video_id.as_deref() == Some(video_id.as_str()));
+        if !same {
+            view.streams.clear();
+        }
         view.open
             .clone()
             .ok_or_else(|| invalid("no title is open"))?
@@ -310,13 +318,16 @@ pub fn uninstall_addon(url: String) -> Result<(), CoreError> {
     })
 }
 
-/// Abre Descubrir. Si todavía no se eligió nada, el núcleo elige el primer catálogo.
+/// Abre Descubrir. Si todavía no se eligió nada, o el addon del catálogo elegido ya no está (se
+/// desinstaló o se deshabilitó), el núcleo elige el primer catálogo.
 #[uniffi::export]
 pub fn open_discover() -> Result<(), CoreError> {
-    let loaded = core()?
-        .runtime
-        .model()
-        .is_ok_and(|model| model.discover.selected.is_some());
+    let loaded = core()?.runtime.model().is_ok_and(|model| {
+        model.discover.selected.as_ref().is_some_and(|s| {
+            let mut addons = model.ctx.profile.addons.iter();
+            addons.any(|a| a.transport_url == s.request.base)
+        })
+    });
     if loaded {
         return Ok(());
     }
@@ -504,9 +515,9 @@ fn refresh() {
         let mut details_changed = None;
         // Si mientras tanto se abrió otro título, este resultado ya no sirve.
         if let Some((state, streams)) = details.filter(|_| view.open == open) {
+            view.streams = streams;
             if view.details.as_ref() != Some(&state) {
                 view.details = Some(state.clone());
-                view.streams = streams;
                 details_changed = Some(state);
             }
         }
