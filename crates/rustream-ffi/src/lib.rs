@@ -12,7 +12,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use rustream_env::model::{
@@ -100,6 +100,8 @@ struct Core {
 #[derive(Default)]
 struct View {
     home: Option<HomeState>,
+    /// Mientras se recargan los catálogos se dejan los que se ven (hasta esa hora como mucho).
+    keep_home: Option<Instant>,
     open: Option<(String, String)>,
     details: Option<DetailsState>,
     streams: Vec<state::PlayableStream>,
@@ -140,7 +142,9 @@ pub fn start_core(data_dir: String, listener: Box<dyn CoreListener>) -> Result<(
     if CORE.get().is_some() {
         return Ok(());
     }
-    DesktopEnv::init(PathBuf::from(&data_dir)).map_err(|e| CoreError::Init {
+    let data_path = PathBuf::from(&data_dir);
+    let catalog_dir = data_path.join("catalogs");
+    DesktopEnv::init(data_path, catalog_dir).map_err(|e| CoreError::Init {
         reason: e.to_string(),
     })?;
     let (runtime, rx) = start_runtime().map_err(|e| CoreError::Init {
@@ -153,6 +157,7 @@ pub fn start_core(data_dir: String, listener: Box<dyn CoreListener>) -> Result<(
         listener,
         view: Mutex::new(View::default()),
     });
+    DesktopEnv::on_catalogs_changed(replace_home);
     DesktopEnv::spawn(async move {
         let mut rx = rx;
         while let Some(event) = rx.next().await {
@@ -165,6 +170,27 @@ pub fn start_core(data_dir: String, listener: Box<dyn CoreListener>) -> Result<(
         }
     });
     Ok(())
+}
+
+/// Cuánto se espera, como mucho, a los catálogos nuevos antes de reemplazar los que se ven.
+const KEEP_HOME: Duration = Duration::from_secs(5);
+
+/// Inicio se arma enseguida con la copia guardada de los catálogos; si alguno cambió, se cargan
+/// de nuevo sin vaciar la pantalla en el medio (como en el escritorio).
+fn replace_home() {
+    let Ok(core) = core() else {
+        return;
+    };
+    lock(&core.view).keep_home = Some(Instant::now() + KEEP_HOME);
+    let _ = dispatch(actions::unload(DesktopModelField::Board));
+    if let Err(e) = load_home() {
+        log::warn!("couldn't reload the catalogs: {e}");
+    }
+    // Si para entonces algo no llegó, se muestra lo que haya.
+    DesktopEnv::spawn(async {
+        tokio::time::sleep(KEEP_HOME).await;
+        refresh();
+    });
 }
 
 /// Pide los catálogos de inicio.
@@ -421,7 +447,7 @@ fn refresh() {
         (view.open.clone(), view.playing.is_some())
     };
     // Se arma todo con el modelo bloqueado y se llama a Kotlin después, sin el bloqueo.
-    let (home, details, search, library, addon_list, discover, settings, player, errors) = {
+    let (mut home, details, search, library, addon_list, discover, settings, player, errors) = {
         let Ok(model) = core.runtime.model() else {
             return;
         };
@@ -464,6 +490,13 @@ fn refresh() {
         player_changed,
     ) = {
         let mut view = lock(&core.view);
+        view.keep_home = view
+            .keep_home
+            .filter(|until| Instant::now() < *until && home.status == LoadStatus::Loading);
+        if let (Some(_), Some(shown)) = (view.keep_home, &view.home) {
+            home.status = shown.status;
+            home.rows = shown.rows.clone();
+        }
         let home_changed = view.home.as_ref() != Some(&home);
         if home_changed {
             view.home = Some(home.clone());

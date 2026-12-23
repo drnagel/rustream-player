@@ -114,6 +114,9 @@ listOf("Debug", "Release").forEach { variant ->
             listOf("cargo", "ndk") + targets +
                 listOf("-P", "24", "-o", jniLibsDir.path, "build", "-p", "rustream-ffi", "--release")
         )
+        // The workspace strips release builds, but uniffi-bindgen needs those symbols: stripRust
+        // removes them after the bindings.
+        environment("CARGO_PROFILE_RELEASE_STRIP", "false")
         if (variant == "Debug") {
             // Full LTO is slow and not needed for testing.
             environment("CARGO_PROFILE_RELEASE_LTO", "false")
