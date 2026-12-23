@@ -80,7 +80,7 @@ fn speed(bytes_per_second: f64) -> String {
 
 impl Playback {
     /// Un aviso breve en el reproductor.
-    fn notify(&mut self, text: String) {
+    pub(super) fn notify(&mut self, text: String) {
         if let Some(app) = self.app.upgrade() {
             app.global::<PlayerState>().set_toast(text.into());
         }

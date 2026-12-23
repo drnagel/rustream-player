@@ -22,6 +22,7 @@ mod lan;
 use std::{
     collections::{HashMap, HashSet},
     net::{Ipv4Addr, SocketAddr, TcpListener},
+    num::NonZeroU32,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -78,6 +79,8 @@ pub struct Config {
     pub metadata_timeout: Duration,
     /// Límite de velocidad de bajada en bytes por segundo (`None`: sin límite).
     pub download_limit: Option<u32>,
+    /// Límite de velocidad de subida en bytes por segundo (`None`: sin límite).
+    pub upload_limit: Option<u32>,
 }
 
 impl Config {
@@ -89,6 +92,7 @@ impl Config {
             idle_timeout: Duration::from_secs(180),
             metadata_timeout: Duration::from_secs(90),
             download_limit: None,
+            upload_limit: None,
         }
     }
 }
@@ -137,7 +141,7 @@ impl Server {
     pub fn lan_url(&self, ip: Ipv4Addr, local_url: &str) -> anyhow::Result<String> {
         let path = local_url
             .strip_prefix(&self.url)
-            .context("la URL no es de este servidor")?;
+            .context("the URL doesn't belong to the torrent server")?;
         Ok(format!("{}{path}", self.lan_base(ip)?))
     }
 
@@ -145,9 +149,43 @@ impl Server {
     pub fn lan_subtitle(&self, ip: Ipv4Addr, name: &str, vtt: Vec<u8>) -> anyhow::Result<String> {
         let base = self.lan_base(ip)?;
         let lan = self.lan.lock().unwrap();
-        let lan = lan.as_ref().context("la red local se cerró")?;
+        let lan = lan
+            .as_ref()
+            .context("the local network connection was closed")?;
         lan.subtitles.lock().unwrap().insert(name.to_string(), vtt);
         Ok(format!("{base}sub/{name}"))
+    }
+
+    /// Publica un archivo de esta computadora en la red local (con soporte de rangos) y devuelve
+    /// su URL. Solo se puede pedir ese archivo: la URL lleva un número, no la ruta.
+    pub fn lan_file(&self, ip: Ipv4Addr, path: &Path) -> anyhow::Result<String> {
+        let base = self.lan_base(ip)?;
+        let lan = self.lan.lock().unwrap();
+        let lan = lan
+            .as_ref()
+            .context("the local network connection was closed")?;
+        let mut files = lan.files.lock().unwrap();
+        files.push(path.to_path_buf());
+        Ok(format!("{base}file/{}", files.len() - 1))
+    }
+
+    /// Dónde está en el disco un archivo de un torrent abierto, si ya se bajó completo.
+    pub fn complete_file(&self, info_hash: &str, file: Option<usize>) -> Option<PathBuf> {
+        let handle = self.state.get(&parse_hash(info_hash)?)?;
+        http::complete_file(&handle, file)
+    }
+
+    /// Cambia los límites de velocidad en el momento, en bytes por segundo (`None`: sin límite).
+    pub fn set_limits(&self, download: Option<u32>, upload: Option<u32>) {
+        let limits = &self.state.session.ratelimits;
+        limits.set_download_bps(download.and_then(NonZeroU32::new));
+        limits.set_upload_bps(upload.and_then(NonZeroU32::new));
+    }
+
+    /// Guarda un archivo `.torrent` en la caché, así al reproducirlo no hay que pedir sus datos a
+    /// otros peers. Devuelve el infoHash y el nombre.
+    pub fn add_torrent_file(&self, bytes: &[u8]) -> anyhow::Result<(String, Option<String>)> {
+        save_torrent(&self.state.config.cache_dir, bytes)
     }
 
     /// Carpeta de la caché de torrents.
@@ -215,13 +253,20 @@ pub fn clear_cache_dir(dir: &Path) -> u64 {
     files::clear_cache(dir, &HashSet::new()).unwrap_or(0)
 }
 
+/// Pasa los torrents guardados en `from` a `to` (también entre discos distintos). Un torrent que
+/// ya está en `to` se deja como está y se borra el de `from`. Ninguna de las otras cosas que haya
+/// en esas carpetas se toca. `from` no puede ser la caché de un servidor en marcha.
+pub fn move_cache_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    files::move_cache(from, to)
+}
+
 /// Arranca el servidor en un hilo propio, con su runtime de tokio.
 pub fn start(config: Config) -> anyhow::Result<Server> {
     std::fs::create_dir_all(&config.cache_dir)
-        .with_context(|| format!("no se pudo crear {}", config.cache_dir.display()))?;
+        .with_context(|| format!("couldn't create {}", config.cache_dir.display()))?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, config.port))
         .or_else(|_| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)))
-        .context("no se pudo abrir el puerto del servidor")?;
+        .context("couldn't open the torrent server's port")?;
     listener.set_nonblocking(true)?;
     let addr = listener.local_addr()?;
     let url = format!("http://{addr}/");
@@ -262,7 +307,7 @@ pub fn start(config: Config) -> anyhow::Result<Server> {
 
     let (state, runtime) = ready_rx
         .recv()
-        .context("el servidor se cerró al arrancar")??;
+        .context("the torrent server closed while starting")??;
     Ok(Server {
         url,
         state,
@@ -399,14 +444,14 @@ impl State {
                 .filter_map(|tracker| url::Url::parse(tracker).ok())
                 .collect(),
             ratelimits: librqbit::limits::LimitsConfig {
-                download_bps: config.download_limit.and_then(std::num::NonZeroU32::new),
-                upload_bps: None,
+                download_bps: config.download_limit.and_then(NonZeroU32::new),
+                upload_bps: config.upload_limit.and_then(NonZeroU32::new),
             },
             ..Default::default()
         };
         let session = Session::new_with_opts(config.cache_dir.clone(), options)
             .await
-            .context("no se pudo iniciar librqbit")?;
+            .context("couldn't start the torrent engine")?;
         Ok(Arc::new(Self {
             session,
             config,
@@ -460,10 +505,10 @@ impl State {
             Some(file) => file,
             None => handle
                 .with_metadata(|meta| files::pick_largest(&meta.file_infos, must_include))?
-                .context("el torrent no tiene archivos")?,
+                .context("the torrent has no files")?,
         };
         let count = handle.with_metadata(|meta| meta.file_infos.len())?;
-        anyhow::ensure!(file < count, "el torrent no tiene el archivo {file}");
+        anyhow::ensure!(file < count, "the torrent doesn't have file {file}");
 
         // librqbit no deja cambiar los archivos mientras revisa lo que ya hay en disco.
         handle.wait_until_initialized().await?;
@@ -501,33 +546,57 @@ impl State {
     }
 
     async fn add(&self, hash: Id20, trackers: Vec<String>) -> anyhow::Result<Arc<ManagedTorrent>> {
+        // Si ya se abrió antes, sus datos están guardados con lo descargado: no hace falta
+        // pedírselos a otros peers (tarda, y sin conexión no se puede).
+        let folder = self.config.cache_dir.join(hash.as_string());
+        let saved = tokio::fs::read(folder.join(METADATA_FILE)).await.ok();
+        if let Some(bytes) = saved.filter(|bytes| is_torrent(bytes, hash)) {
+            match self
+                .add_from(AddTorrent::from_bytes(bytes), &folder, trackers.clone())
+                .await
+            {
+                Ok(handle) => return Ok(handle),
+                Err(e) => eprintln!("[server] no se pudieron usar los datos guardados: {e:#}"),
+            }
+        }
         let magnet = format!("magnet:?xt=urn:btih:{}", hash.as_string());
+        let handle = self
+            .add_from(AddTorrent::from_url(magnet), &folder, trackers)
+            .await?;
+        if let Ok(bytes) = handle.with_metadata(|meta| meta.torrent_bytes.clone()) {
+            let _ = tokio::fs::create_dir_all(&folder).await;
+            let _ = tokio::fs::write(folder.join(METADATA_FILE), bytes).await;
+        }
+        Ok(handle)
+    }
+
+    async fn add_from(
+        &self,
+        torrent: AddTorrent<'_>,
+        folder: &Path,
+        trackers: Vec<String>,
+    ) -> anyhow::Result<Arc<ManagedTorrent>> {
         let options = AddTorrentOptions {
             // Arranca en pausa: primero se eligen los archivos que hay que bajar.
             paused: true,
             overwrite: true,
             only_files: Some(Vec::new()),
-            output_folder: Some(
-                self.config
-                    .cache_dir
-                    .join(hash.as_string())
-                    .to_string_lossy()
-                    .into_owned(),
-            ),
+            output_folder: Some(folder.to_string_lossy().into_owned()),
             trackers: (!trackers.is_empty()).then_some(trackers),
             ..Default::default()
         };
         let added = tokio::time::timeout(
             self.config.metadata_timeout,
-            self.session
-                .add_torrent(AddTorrent::from_url(magnet), Some(options)),
+            self.session.add_torrent(torrent, Some(options)),
         )
         .await
-        .context("no se encontraron los datos del torrent a tiempo")??;
+        .context("the torrent's details weren't found in time")??;
         match added {
             AddTorrentResponse::Added(_, handle)
             | AddTorrentResponse::AlreadyManaged(_, handle) => Ok(handle),
-            AddTorrentResponse::ListOnly(_) => anyhow::bail!("respuesta inesperada de librqbit"),
+            AddTorrentResponse::ListOnly(_) => {
+                anyhow::bail!("unexpected response from the torrent engine")
+            }
         }
     }
 
@@ -611,6 +680,31 @@ impl State {
     }
 }
 
+/// Los datos del torrent (el `.torrent`), dentro de su carpeta: se borran junto con lo descargado.
+const METADATA_FILE: &str = ".rustream.torrent";
+
+/// Si los datos guardados están completos y son de ese torrent.
+fn is_torrent(bytes: &[u8], hash: Id20) -> bool {
+    librqbit::torrent_from_bytes(bytes).is_ok_and(|t| t.info_hash == hash)
+}
+
+fn save_torrent(cache_dir: &Path, bytes: &[u8]) -> anyhow::Result<(String, Option<String>)> {
+    let torrent = librqbit::torrent_from_bytes(bytes)
+        .map_err(|_| anyhow::anyhow!("this isn't a valid .torrent file"))?;
+    let hash = torrent.info_hash.as_string();
+    let name = torrent
+        .info
+        .data
+        .name
+        .as_ref()
+        .map(|name| String::from_utf8_lossy(name.as_ref()).trim().to_string())
+        .filter(|name| !name.is_empty());
+    let folder = cache_dir.join(&hash);
+    std::fs::create_dir_all(&folder)?;
+    std::fs::write(folder.join(METADATA_FILE), bytes)?;
+    Ok((hash, name))
+}
+
 /// Convierte un infoHash en hexadecimal (40 caracteres).
 pub(crate) fn parse_hash(text: &str) -> Option<Id20> {
     (text.len() == 40)
@@ -628,5 +722,24 @@ mod tests {
         assert!(parse_hash("08ADA5A7A6183AAE1E09D831DF6748D566095A10").is_some());
         assert!(parse_hash("08ada5a7").is_none());
         assert!(parse_hash("stats.json").is_none());
+    }
+
+    #[test]
+    fn saves_torrent_files() {
+        let dir = std::env::temp_dir().join(format!("rustream-torrent-{}", std::process::id()));
+        let info =
+            b"d6:lengthi5e4:name9:video.mp412:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaae";
+        let torrent = [b"d4:info".as_slice(), info, b"e"].concat();
+        let (hash, name) = save_torrent(&dir, &torrent).unwrap();
+        assert_eq!(name.as_deref(), Some("video.mp4"));
+        let saved = std::fs::read(dir.join(&hash).join(METADATA_FILE)).unwrap();
+        assert!(is_torrent(&saved, parse_hash(&hash).unwrap()));
+        // Los datos de otro torrent no sirven.
+        assert!(!is_torrent(
+            &saved,
+            parse_hash("08ada5a7a6183aae1e09d831df6748d566095a10").unwrap()
+        ));
+        assert!(save_torrent(&dir, b"<html>").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

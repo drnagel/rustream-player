@@ -42,6 +42,7 @@ jobs:
             os: ubuntu-24.04-arm
             arch: aarch64
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
 

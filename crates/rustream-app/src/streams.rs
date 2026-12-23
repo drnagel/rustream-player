@@ -71,7 +71,8 @@ pub struct Details {
     pub seeders: Option<u32>,
     /// Sitio o tracker de donde sale (Torrentio: "⚙️ ThePirateBay").
     pub origin: Option<String>,
-    pub languages: Vec<String>,
+    /// Claves en inglés ("Spanish"), que se traducen al mostrarlas.
+    pub languages: Vec<&'static str>,
     /// HDR, Dolby Vision, HEVC, REMUX…
     pub tags: Vec<String>,
     /// Ya está en la caché de un servicio debrid: arranca enseguida.
@@ -153,15 +154,24 @@ fn text_after(text: &str, marks: &[char]) -> Option<String> {
 /// "💾 2.1 GB" o cualquier "número + GB/MB/TB" del texto.
 fn size_after(text: &str) -> Option<(String, u64)> {
     let words: Vec<&str> = text.split_whitespace().collect();
-    for pair in words.windows(2) {
-        let unit = pair[1].trim_matches(|c: char| !c.is_alphanumeric());
+    // También pegado a la unidad ("2.1GB").
+    let glued = words.iter().filter_map(|word| {
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+        let at = word
+            .find(|c: char| c.is_alphabetic())
+            .filter(|at| *at > 0)?;
+        Some(word.split_at(at))
+    });
+    let spaced = words.windows(2).map(|pair| (pair[0], pair[1]));
+    for (number, unit) in spaced.chain(glued) {
+        let unit = unit.trim_matches(|c: char| !c.is_alphanumeric());
         let factor: f64 = match unit.to_ascii_uppercase().as_str() {
             "TB" | "TIB" => 1024f64.powi(4),
             "GB" | "GIB" => 1024f64.powi(3),
             "MB" | "MIB" => 1024f64.powi(2),
             _ => continue,
         };
-        let number = pair[0].trim_start_matches(|c: char| !c.is_ascii_digit());
+        let number = number.trim_start_matches(|c: char| !c.is_ascii_digit());
         if let Ok(value) = number.replace(',', ".").parse::<f64>() {
             let bytes = (value * factor) as u64;
             return Some((format_size(bytes), bytes));
@@ -194,13 +204,13 @@ fn is_emoji_modifier(c: char) -> bool {
     matches!(c as u32, 0xFE00..=0xFE0F | 0x200D)
 }
 
-/// Idiomas a partir de las banderas (🇪🇸 → Spanish) y de algunas palabras, ya traducidos al
-/// idioma de la interfaz.
-fn languages(text: &str) -> Vec<String> {
-    let mut found: Vec<String> = vec![];
-    let mut push = |name: &str| {
-        if !found.iter().any(|f| f == name) {
-            found.push(name.to_string());
+/// Idiomas a partir de las banderas (🇪🇸 → Spanish) y de algunas palabras, en inglés (claves
+/// que se traducen al mostrarlas y que dan la bandera, ver `flags.rs`).
+fn languages(text: &str) -> Vec<&'static str> {
+    let mut found: Vec<&'static str> = vec![];
+    let mut push = |name: &'static str| {
+        if !found.contains(&name) {
+            found.push(name);
         }
     };
     let chars: Vec<char> = text.chars().collect();
@@ -210,7 +220,7 @@ fn languages(text: &str) -> Vec<String> {
             let letter = |c: char| (b'A' + (c as u32 - 0x1F1E6) as u8) as char;
             let country: String = [letter(chars[i]), letter(chars[i + 1])].iter().collect();
             if let Some(name) = country_language(&country) {
-                push(tr(name));
+                push(name);
             }
             i += 2;
         } else {
@@ -218,13 +228,23 @@ fn languages(text: &str) -> Vec<String> {
         }
     }
     let lower = text.to_lowercase();
-    if lower.contains("latino") {
-        push(tr("Spanish (Latin America)"));
+    let multiple = ["dual", "multi"].iter().any(|w| lower.contains(w));
+    let word = |w: &str| {
+        lower
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|part| part == w)
+    };
+    // "LAT" solo también puede ser letón: se toma con "Dual-Lat".
+    if lower.contains("latino") || word("latam") || (multiple && word("lat")) {
+        push("Spanish (Latin America)");
+    }
+    if word("castellano") {
+        push("Spanish");
     }
     if lower.contains("multi audio") || lower.contains("multi-audio") {
-        push(tr("Multi audio"));
-    } else if lower.contains("dual audio") {
-        push(tr("Dual audio"));
+        push("Multi audio");
+    } else if lower.contains("dual audio") || lower.contains("dual-audio") {
+        push("Dual audio");
     }
     found
 }
@@ -295,7 +315,13 @@ fn tags(text: &str) -> Vec<String> {
     if has(&["atmos"]) {
         tags.push("Atmos");
     }
-    if has(&["cam", "camrip", "hdcam", "ts", "telesync"]) {
+    // "TS" (telesync) no es lo mismo que la extensión de un archivo `.ts`.
+    let ts = text
+        .split_whitespace()
+        .map(|w| w.strip_suffix(".ts").unwrap_or(w))
+        .flat_map(|w| w.split(|c: char| !c.is_alphanumeric()))
+        .any(|w| w.eq_ignore_ascii_case("ts"));
+    if ts || has(&["cam", "camrip", "hdcam", "hdts", "telesync"]) {
         tags.push("CAM");
     }
     tags.into_iter().map(str::to_string).collect()
@@ -314,6 +340,23 @@ fn is_instant(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ts_extension_is_not_a_cam() {
+        assert!(tags("Movie.2024.1080p.WEB-DL.ts\n👤 5")
+            .iter()
+            .all(|t| t != "CAM"));
+        assert!(tags("Movie.2024.HDTS.x264.mkv").contains(&"CAM".to_string()));
+        assert!(tags("Movie.2024.TS.x264.ts").contains(&"CAM".to_string()));
+    }
+
+    #[test]
+    fn size_glued_to_its_unit() {
+        let size = |text| size_after(text).map(|(_, bytes)| bytes);
+        assert_eq!(size("Movie 1080p [1.5GB]"), Some(1024 * 1024 * 1536));
+        assert_eq!(size("👤 5 💾 700MB"), size("👤 5 💾 700 MB"));
+        assert_eq!(size("Movie 1080p x264 5MB/s"), None);
+    }
 
     #[test]
     fn parses_torrentio() {
@@ -354,6 +397,14 @@ mod tests {
         let d = parse("Addon", "", None, Some(734 * 1024 * 1024));
         assert_eq!(d.size.as_deref(), Some("734 MB"));
         assert_eq!(d.title, "");
+    }
+
+    #[test]
+    fn reads_spanish_variants() {
+        let of = |text: &str| parse("Addon", text, None, None).languages;
+        assert_eq!(of("Show 1080p-Dual-Lat"), ["Spanish (Latin America)"]);
+        assert_eq!(of("Show [Castellano]"), ["Spanish"]);
+        assert!(of("Show LAT Latin Kings platinum").is_empty());
     }
 
     #[test]

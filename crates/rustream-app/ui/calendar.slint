@@ -109,7 +109,7 @@ component UpcomingRow inherits Rectangle {
     callback clicked;
     height: 76px;
     border-radius: 10px;
-    background: ta.has-hover ? #1d2230 : Theme.card;
+    background: ta.has-hover ? Theme.card-hover : Theme.card;
     HorizontalLayout {
         padding: 8px;
         padding-right: 18px;
@@ -152,6 +152,7 @@ component UpcomingRow inherits Rectangle {
 }
 
 export component CalendarPage inherits ScrollPage {
+    place: "9/" + root.month;
     in property <string> month;
     in property <[string]> weekdays;
     in property <[CalendarDay]> days;

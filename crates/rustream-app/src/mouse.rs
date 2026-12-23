@@ -1,4 +1,5 @@
-//! Botones del mouse que Slint no maneja: atrás y adelante (los de los costados) navegan por el
+//! Eventos de winit que Slint no maneja: los archivos que se sueltan sobre la ventana y los
+//! botones extra del mouse: atrás y adelante (los de los costados) navegan por el
 //! historial, y el del medio desplaza la página.
 //!
 //! Desplazamiento con el botón del medio: mientras se mantiene apretado, la página se mueve
@@ -44,9 +45,10 @@ struct State {
 const CLICK: Duration = Duration::from_millis(300);
 
 /// Activa el desplazamiento con el botón del medio en la ventana principal.
-pub fn install(app: &AppWindow) -> slint::Timer {
+pub fn install(app: &AppWindow) {
     let state = Rc::new(RefCell::new(State::default()));
-    let timer = slint::Timer::default();
+    // Solo corre con el modo prendido: si no, despertaría al procesador 60 veces por segundo.
+    let timer = Rc::new(slint::Timer::default());
 
     let weak = app.as_weak();
     let events = state.clone();
@@ -101,6 +103,7 @@ pub fn install(app: &AppWindow) -> slint::Timer {
                 if pressed && !on_player {
                     state.origin = Some(state.cursor);
                     state.pressed_at = Some(Instant::now());
+                    scroll(&timer, events.clone(), weak.clone());
                     set_cursor(window, Some(CursorIcon::AllScroll));
                     clear_hover(&weak);
                 } else if let Some(at) = state.pressed_at.take() {
@@ -114,6 +117,29 @@ pub fn install(app: &AppWindow) -> slint::Timer {
                     }
                 }
                 EventResult::PreventDefault
+            }
+            // Un archivo que se arrastra desde el Finder o el Explorador.
+            WinitEvent::HoveredFile(_) => {
+                set_dropping(&weak, true);
+                EventResult::Propagate
+            }
+            WinitEvent::HoveredFileCancelled => {
+                set_dropping(&weak, false);
+                EventResult::Propagate
+            }
+            WinitEvent::DroppedFile(path) => {
+                set_dropping(&weak, false);
+                let (weak, path) = (weak.clone(), path.to_string_lossy().into_owned());
+                slint::Timer::single_shot(Duration::ZERO, move || {
+                    if let Some(app) = weak.upgrade() {
+                        app.invoke_drop_file(path.into());
+                    }
+                });
+                EventResult::Propagate
+            }
+            WinitEvent::Resized(_) => {
+                window.with_winit_window(crate::window_size::track);
+                EventResult::Propagate
             }
             // El sistema cambió la escala (otra pantalla): Slint la aplica sin el zoom.
             WinitEvent::ScaleFactorChanged { .. } => {
@@ -131,14 +157,20 @@ pub fn install(app: &AppWindow) -> slint::Timer {
             _ => EventResult::Propagate,
         }
     });
+}
 
-    let weak = app.as_weak();
+/// Desplaza la página en cada cuadro hasta que el modo se apaga.
+fn scroll(timer: &Rc<slint::Timer>, state: Rc<RefCell<State>>, weak: slint::Weak<AppWindow>) {
+    let own = Rc::downgrade(timer);
     timer.start(
         slint::TimerMode::Repeated,
         Duration::from_millis(16),
         move || {
             let state = state.borrow();
             let Some(origin) = state.origin else {
+                if let Some(timer) = own.upgrade() {
+                    timer.stop();
+                }
                 return;
             };
             let Some(app) = weak.upgrade() else {
@@ -169,7 +201,6 @@ pub fn install(app: &AppWindow) -> slint::Timer {
             }
         },
     );
-    timer
 }
 
 /// Le dice a Slint que el mouse salió de la ventana, para apagar el `has-hover` de todo. Fuera
@@ -181,6 +212,16 @@ fn clear_hover(weak: &slint::Weak<AppWindow>) {
             let _ = app
                 .window()
                 .dispatch_event_with_result(WindowEvent::PointerExited);
+        }
+    });
+}
+
+/// Muestra u oculta "Soltá el archivo para abrirlo".
+fn set_dropping(weak: &slint::Weak<AppWindow>, dropping: bool) {
+    let weak = weak.clone();
+    slint::Timer::single_shot(Duration::ZERO, move || {
+        if let Some(app) = weak.upgrade() {
+            app.set_dropping(dropping);
         }
     });
 }

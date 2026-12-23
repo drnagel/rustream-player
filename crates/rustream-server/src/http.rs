@@ -110,12 +110,12 @@ pub(crate) async fn stream(
     headers: HeaderMap,
 ) -> Response {
     let Some(hash) = parse_hash(&hash) else {
-        return error(StatusCode::BAD_REQUEST, "infoHash inválido");
+        return error(StatusCode::BAD_REQUEST, "invalid infoHash");
     };
     let file = match file.parse::<i64>() {
         Ok(index) if index >= 0 => Some(index as usize),
         Ok(_) => None,
-        Err(_) => return error(StatusCode::BAD_REQUEST, "índice de archivo inválido"),
+        Err(_) => return error(StatusCode::BAD_REQUEST, "invalid file index"),
     };
     let (trackers, must_include) = query_params(query);
     let (handle, file, lease) = match state.open(hash, file, trackers, &must_include).await {
@@ -144,21 +144,60 @@ async fn serve_file(
                 .into_owned()
         })
         .unwrap_or_default();
-    let mut reader = handle
+    let reader = handle
         .stream(file)
         .await
         .map_err(|err| error(StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}")))?;
     let length = reader.len();
+    let (status, out, body) = ranged(reader, length, &name, headers).await?;
 
+    let slot = state.register_stream(hash, file);
+    let tracked = Tracked::new(body, lease, slot);
+    let stream = tokio_util::io::ReaderStream::with_capacity(tracked, 256 * 1024);
+    Ok((status, out, Body::from_stream(stream)).into_response())
+}
+
+/// Sirve un archivo de esta computadora, con soporte de rangos.
+pub(crate) async fn serve_local(path: &std::path::Path, headers: &HeaderMap) -> Response {
+    let opened = async {
+        let file = tokio::fs::File::open(path).await?;
+        let length = file.metadata().await?.len();
+        std::io::Result::Ok((file, length))
+    };
+    let (file, length) = match opened.await {
+        Ok(opened) => opened,
+        Err(err) => return error(StatusCode::NOT_FOUND, err),
+    };
+    match ranged(file, length, &path.to_string_lossy(), headers).await {
+        Ok((status, out, body)) => {
+            let stream = tokio_util::io::ReaderStream::with_capacity(body, 256 * 1024);
+            (status, out, Body::from_stream(stream)).into_response()
+        }
+        Err(response) => response,
+    }
+}
+
+type Reader = Box<dyn AsyncRead + Send + Unpin>;
+
+/// Estado, cabeceras y cuerpo de la respuesta para el rango pedido (o el archivo entero).
+async fn ranged<R>(
+    mut reader: R,
+    length: u64,
+    name: &str,
+    headers: &HeaderMap,
+) -> Result<(StatusCode, HeaderMap, Reader), Response>
+where
+    R: AsyncRead + tokio::io::AsyncSeek + Send + Unpin + 'static,
+{
     let mut out = HeaderMap::new();
     out.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     out.insert(
         header::CONTENT_TYPE,
-        HeaderValue::from_static(files::mime_type(&name)),
+        HeaderValue::from_static(files::mime_type(name)),
     );
 
     let range = parse_range(headers, length);
-    let (status, body): (StatusCode, Box<dyn AsyncRead + Send + Unpin>) = match range {
+    let (status, body): (StatusCode, Reader) = match range {
         Some(Ok((start, end))) => {
             reader
                 .seek(SeekFrom::Start(start))
@@ -185,11 +224,7 @@ async fn serve_file(
             (StatusCode::OK, Box::new(reader))
         }
     };
-
-    let slot = state.register_stream(hash, file);
-    let tracked = Tracked::new(body, lease, slot);
-    let stream = tokio_util::io::ReaderStream::with_capacity(tracked, 256 * 1024);
-    Ok((status, out, Body::from_stream(stream)).into_response())
+    Ok((status, out, body))
 }
 
 /// Lee la cabecera `Range: bytes=inicio-fin`. Devuelve el rango como
@@ -249,9 +284,7 @@ impl<R: AsyncRead + Unpin> AsyncRead for Tracked<R> {
         buf: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
         if self.cancelled.as_mut().poll(cx).is_ready() {
-            return Poll::Ready(Err(std::io::Error::other(
-                "reemplazada por una conexión más nueva",
-            )));
+            return Poll::Ready(Err(std::io::Error::other("replaced by a newer connection")));
         }
         Pin::new(&mut self.inner).poll_read(cx, buf)
     }
@@ -305,6 +338,24 @@ fn streaming_file(handle: &ManagedTorrent) -> Option<usize> {
         })
         .ok()
         .flatten()
+}
+
+/// La ruta de un archivo de un torrent, si ya está completo en el disco.
+pub(crate) fn complete_file(
+    handle: &ManagedTorrent,
+    file: Option<usize>,
+) -> Option<std::path::PathBuf> {
+    let file = file.or_else(|| streaming_file(handle))?;
+    let (name, length) = handle
+        .with_metadata(|meta| {
+            let info = meta.file_infos.get(file)?;
+            Some((info.relative_filename.clone(), info.len))
+        })
+        .ok()
+        .flatten()?;
+    let done = handle.stats().file_progress.get(file).copied()?;
+    let path = handle.output_folder().join(name);
+    (done >= length && path.is_file()).then_some(path)
 }
 
 /// Estado resumido de un torrent, para la interfaz.
@@ -448,6 +499,23 @@ mod tests {
             parse_range(&headers("bytes=0-1,5-9"), 100),
             Some(Ok((0, 2)))
         );
+    }
+
+    #[tokio::test]
+    async fn serves_local_files() {
+        let path = std::env::temp_dir().join(format!("rustream-local-{}.mp4", std::process::id()));
+        std::fs::write(&path, b"0123456789").unwrap();
+        let response = serve_local(&path, &headers("bytes=2-5")).await;
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "video/mp4");
+        assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes 2-5/10");
+        let body = axum::body::to_bytes(response.into_body(), 100)
+            .await
+            .unwrap();
+        assert_eq!(&body[..], b"2345");
+        std::fs::remove_file(&path).unwrap();
+        let missing = serve_local(&path, &HeaderMap::new()).await;
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
     }
 
     #[test]

@@ -6,6 +6,8 @@ export component NavItem inherits Rectangle {
     in property <string> icon;
     in property <string> label;
     in property <bool> active;
+    // Número a la derecha (0 = nada).
+    in property <int> badge;
     callback clicked;
     height: 42px;
     border-radius: 10px;
@@ -25,6 +27,19 @@ export component NavItem inherits Rectangle {
             font-weight: root.active ? 600 : 400;
             color: root.active ? Theme.text : Theme.muted;
             vertical-alignment: center;
+        }
+    }
+    if root.badge > 0: Rectangle {
+        x: parent.width - self.width - 12px;
+        width: max(22px, badge-text.preferred-width + 12px);
+        height: 22px;
+        border-radius: 11px;
+        background: Theme.toggle-on;
+        badge-text := Text {
+            text: root.badge > 99 ? "99+" : root.badge;
+            color: white;
+            font-size: 12px;
+            font-weight: 700;
         }
     }
     ta := TouchArea {
@@ -116,7 +131,7 @@ export component Chip inherits Rectangle {
     animate background { duration: 100ms; }
     txt := Text {
         text: root.label;
-        color: root.active ? Theme.text : #c3c8d4;
+        color: root.active ? Theme.text : #ccc6d9;
         font-size: 13px;
         font-weight: root.active ? 600 : 400;
     }
@@ -126,13 +141,57 @@ export component Chip inherits Rectangle {
     }
 }
 
+/// Alturas de las pantallas y de las filas de pósters (`scroll_memory.rs`), en píxeles.
+export global ScrollMemory {
+    callback load(string) -> float;
+    callback save(string, float);
+    /// Olvida un nombre y los que dependen de él.
+    callback forget(string);
+}
+
 /// Página con desplazamiento vertical y una barra a la derecha: se arrastra, o un clic en la
 /// guía salta una pantalla. Reemplaza a `Flickable` en las páginas (`inherits ScrollPage`).
 export component ScrollPage inherits Rectangle {
+    /// Nombre de lo que se muestra, para volver a la misma altura ("" = no se recuerda).
+    in property <string> place;
     flick := Flickable {
         @children
     }
     property <length> range: max(0px, flick.content-height - flick.height);
+    property <length> at: flick.content-y;
+    // De qué `place` es la altura actual, y la altura a la que hay que volver. Si el contenido
+    // todavía está cargando, se va bajando a medida que aparece (como mucho 4 segundos).
+    property <string> current;
+    property <length> target;
+    property <bool> restoring;
+    function restore() {
+        root.current = root.place;
+        root.target = ScrollMemory.load(root.place) * 1px;
+        root.restoring = root.target < -root.range;
+        flick.content-y = max(root.target, -root.range);
+    }
+    changed place => { root.restore(); }
+    changed range => {
+        if (root.restoring) {
+            flick.content-y = max(root.target, -root.range);
+            root.restoring = root.target < -root.range;
+        }
+    }
+    changed at => {
+        if (root.restoring && Math.abs((root.at - max(root.target, -root.range)) / 1px) > 1) {
+            // El usuario se movió: ya no hay que volver.
+            root.restoring = false;
+        }
+        if (!root.restoring && root.current == root.place) {
+            ScrollMemory.save(root.place, root.at / 1px);
+        }
+    }
+    init => { root.restore(); }
+    Timer {
+        interval: 4s;
+        running: root.restoring;
+        triggered => { root.restoring = false; }
+    }
     if root.range > 1px: Rectangle {
         property <length> thumb-height: max(40px, self.height * flick.height / flick.content-height);
         property <length> travel: self.height - self.thumb-height;
@@ -272,9 +331,9 @@ export component Dropdown inherits Rectangle {
         close-policy: close-on-click-outside;
         Rectangle {
             border-radius: 12px;
-            background: #1b1f29;
+            background: Theme.popup;
             border-width: 1px;
-            border-color: #ffffff1f;
+            border-color: Theme.popup-border;
             drop-shadow-blur: 18px;
             drop-shadow-color: #00000090;
             Flickable {

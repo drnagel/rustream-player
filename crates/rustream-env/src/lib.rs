@@ -4,10 +4,11 @@
 //!   Sin telemetría ni sincronización con api.strem.io (no hay inicio de sesión).
 //! - [`model`]: el modelo de la app y el arranque del runtime de stremio-core.
 
+mod catalog_cache;
 mod env;
 pub mod model;
 
-pub use env::{DesktopEnv, InitError};
+pub use env::{DesktopEnv, InitError, Recovered};
 
 /// Versión del crate.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

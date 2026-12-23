@@ -1,28 +1,41 @@
 // Colores, iconos vectoriales y el componente Icon.
 
 export global Theme {
-    // Fondos oscuros con un toque azulado, para que combinen con el ícono.
-    out property <color> bg: #0a0c11;
-    out property <color> panel: #10131a;
-    out property <color> card: #171b24;
-    out property <color> border: #262b37;
-    // Acento verde azulado apagado: solo para detalles chicos (etiquetas, "hoy", marcas).
-    out property <color> accent: #5fa89d;
-    // Fondo suave neutro (íconos de complementos, avisos).
-    out property <color> accent-soft: #ffffff12;
-    // Lo seleccionado (barra lateral, chips, listas, episodio activo): gris suave con texto
-    // blanco, sin color, para que no distraiga.
-    out property <color> selected: #ffffff1c;
-    out property <color> selected-border: #ffffff38;
+    // Desde 0.6.0: fondos oscuros con un toque violeta y acento violeta (pedido del usuario,
+    // inspirado en el violeta de Stremio). Todo son colores planos o degradados simples, sin
+    // desenfoques en las pantallas, para no gastar más GPU.
+    out property <color> bg: #0d0b13;
+    out property <color> panel: #120f1b;
+    out property <color> card: #1a1625;
+    // Una tarjeta o fila bajo el mouse.
+    out property <color> card-hover: #241e34;
+    out property <color> card-hover-border: #a58bff38;
+    out property <color> border: #2a2340;
+    // Acento violeta: detalles (etiquetas, "hoy", marcas, "PLAYER").
+    out property <color> accent: #a58bff;
+    // Fondo suave (íconos de complementos, avisos).
+    out property <color> accent-soft: #a58bff1a;
+    // Lo seleccionado (barra lateral, chips, listas, episodio activo): violeta translúcido con
+    // texto blanco, sin colores vivos.
+    out property <color> selected: #8b6cf033;
+    out property <color> selected-border: #a58bff59;
     // Borde de un campo con foco o de un póster bajo el mouse.
-    out property <color> focus: #ffffff4a;
+    out property <color> focus: #a58bff8c;
     // Interruptores prendidos.
-    out property <color> toggle-on: #2f7a72;
-    // Relleno de los botones principales: el degradado del ícono, apagado, con texto blanco.
-    out property <brush> accent-fill: @linear-gradient(90deg, #1d6863 0%, #2a4a85 100%);
-    out property <brush> accent-fill-hover: @linear-gradient(90deg, #237770 0%, #31579a 100%);
-    out property <color> text: #eef1f6;
-    out property <color> muted: #8b93a7;
+    out property <color> toggle-on: #6f50d8;
+    // Relleno de los botones principales: degradado violeta con texto blanco.
+    out property <brush> accent-fill: @linear-gradient(90deg, #7650e0 0%, #5a3ec4 100%);
+    out property <brush> accent-fill-hover: @linear-gradient(90deg, #845ff0 0%, #674bd4 100%);
+    // Resplandor violeta arriba de las pantallas (un degradado, se dibuja una vez por cuadro).
+    out property <color> glow: #6a4bd02e;
+    // Barra lateral: degradado vertical apenas más claro arriba.
+    out property <brush> panel-fill: @linear-gradient(180deg, #17122a 0%, #110e19 60%, #0f0c16 100%);
+    // Menús y carteles que flotan.
+    out property <color> popup: #1d1829f5;
+    out property <color> popup-border: #ffffff1f;
+    out property <color> text: #f2eff9;
+    out property <color> text-2: #aca5bf;
+    out property <color> muted: #948da8;
 }
 
 
@@ -42,6 +55,10 @@ export global Icons {
     out property <string> volume: "M4 9 L8 9 L13 4 L13 20 L8 15 L4 15 Z M17 8.5 A5 5 0 0 1 17 15.5 M19.5 6 A8.5 8.5 0 0 1 19.5 18";
     out property <string> audio: "M9 18 L9 5 L20 3 L20 16 M9 18 A3 3 0 1 1 3 18 A3 3 0 1 1 9 18 Z M20 16 A3 3 0 1 1 14 16 A3 3 0 1 1 20 16 Z";
     out property <string> fullscreen: "M4 9 L4 4 L9 4 M15 4 L20 4 L20 9 M20 15 L20 20 L15 20 M9 20 L4 20 L4 15";
+    // Ventana flotante, saltar capítulo y achicar.
+    out property <string> history: "M4 12 A8 8 0 1 0 7 5.8 M3.5 3.5 L3.5 8 L8 8 M12 8 L12 12 L15 14";
+    out property <string> pip: "M3 5 L21 5 L21 19 L3 19 Z M12.5 12 L18 12 L18 16 L12.5 16 Z";
+    out property <string> skip: "M5 5 L12 12 L5 19 M12 5 L19 12 L12 19";
     out property <string> arrow-left: "M19 12 L5 12 M11 6 L5 12 L11 18";
     out property <string> volume-off: "M4 9 L8 9 L13 4 L13 20 L8 15 L4 15 Z M17 9 L22 15 M22 9 L17 15";
     out property <string> next: "M5 5 L15 12 L5 19 Z M19 5 L19 19";

@@ -4,11 +4,11 @@ members = ["crates/*"]
 exclude = ["prototypes", "vendor"]
 
 [workspace.package]
-version = "0.5.3"
+version = "0.8.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/drnagel/rustream-player"
-rust-version = "1.85"
+rust-version = "1.87"
 
 [workspace.dependencies]
 rustream-env = { path = "crates/rustream-env" }
@@ -26,3 +26,4 @@ librqbit-dht = { path = "vendor/librqbit-dht" }
 [profile.release]
 lto = true
 codegen-units = 1
+strip = true

@@ -132,6 +132,8 @@ pub enum Command {
     Pause,
     Seek(f64),
     Volume(f64),
+    /// Vuelve a cargar el video, desde donde va, con este subtítulo (URL, idioma y nombre).
+    AddSubtitle((String, String, String)),
     /// Deja de transmitir (cierra la app del Chromecast).
     Stop,
 }
@@ -289,6 +291,7 @@ fn run(
     commands: &Receiver<Command>,
     events: &dyn Fn(Event),
 ) -> Result<(), String> {
+    let mut media = media.clone();
     let mut conn = Connection::open(device)?;
     conn.send(RECEIVER, NS_CONNECTION, &json!({"type": "CONNECT"}))?;
     let id = conn.next_id();
@@ -303,6 +306,8 @@ fn run(
     let mut app_session: Option<String> = None;
     let mut media_session: Option<i64> = None;
     let mut loaded = false;
+    // El último pedido de carga: si uno nuevo reemplaza a otro, el viejo se avisa como cancelado.
+    let mut last_load = 0;
     let mut last_status = Status::default();
     let mut last_ping = Instant::now();
     let mut last_poll = Instant::now();
@@ -312,8 +317,19 @@ fn run(
         // Órdenes de la interfaz.
         while let Ok(command) = commands.try_recv() {
             let (Some(transport), Some(session)) = (transport.clone(), media_session) else {
-                if matches!(command, Command::Stop) {
-                    return Ok(());
+                match command {
+                    Command::Stop => return Ok(()),
+                    // Todavía no se mandó el video, o el Chromecast no contestó: si ya se mandó,
+                    // se manda otra vez con el subtítulo.
+                    Command::AddSubtitle(track) => {
+                        media.text_track = Some(track);
+                        if let Some(transport) = &transport {
+                            last_load = conn.next_id();
+                            let request = load_request(&media, last_load, true);
+                            conn.send(transport, NS_MEDIA, &request)?;
+                        }
+                    }
+                    _ => {}
                 }
                 continue;
             };
@@ -334,6 +350,15 @@ fn run(
                     NS_MEDIA,
                     &json!({"type": "SEEK", "mediaSessionId": session, "currentTime": time, "requestId": id}),
                 )?,
+                Command::AddSubtitle(track) => {
+                    media.text_track = Some(track);
+                    if last_status.time > 0.0 {
+                        media.start = last_status.time;
+                    }
+                    last_load = id;
+                    let request = load_request(&media, id, last_status.playing);
+                    conn.send(&transport, NS_MEDIA, &request)?;
+                }
                 Command::Volume(level) => conn.send(
                     RECEIVER,
                     NS_RECEIVER,
@@ -397,7 +422,8 @@ fn run(
                             let id = app["transportId"].as_str().unwrap_or("").to_string();
                             app_session = app["sessionId"].as_str().map(str::to_string);
                             conn.send(&id, NS_CONNECTION, &json!({"type": "CONNECT"}))?;
-                            let request = load_request(media, conn.next_id());
+                            last_load = conn.next_id();
+                            let request = load_request(&media, last_load, true);
                             conn.send(&id, NS_MEDIA, &request)?;
                             transport = Some(id);
                             events(Event::Loading);
@@ -410,7 +436,7 @@ fn run(
                     }
                 }
                 (NS_RECEIVER, "LAUNCH_ERROR") => {
-                    let reason = message.payload["reason"].as_str().unwrap_or("desconocido");
+                    let reason = message.payload["reason"].as_str().unwrap_or("?");
                     return Err(trf("couldn't open the player ({})", &[&reason]));
                 }
                 (NS_MEDIA, "MEDIA_STATUS") => {
@@ -448,6 +474,8 @@ fn run(
                         events(Event::Status(status));
                     }
                 }
+                (NS_MEDIA, "LOAD_CANCELLED")
+                    if message.payload["requestId"].as_u64() != Some(last_load) => {}
                 (NS_MEDIA, "LOAD_FAILED") | (NS_MEDIA, "LOAD_CANCELLED") => {
                     events(Event::Failed(
                         tr("the Chromecast couldn't open the video: it may be a format it can't play (for example HEVC, or MKV on older models) or it can't reach this computer").into(),
@@ -463,7 +491,7 @@ fn run(
     }
 }
 
-fn load_request(media: &Media, id: u64) -> Value {
+fn load_request(media: &Media, id: u64, autoplay: bool) -> Value {
     let mut metadata = json!({
         "metadataType": 0,
         "title": media.title,
@@ -482,7 +510,7 @@ fn load_request(media: &Media, id: u64) -> Value {
         "type": "LOAD",
         "requestId": id,
         "media": info.clone(),
-        "autoplay": true,
+        "autoplay": autoplay,
         "currentTime": media.start,
     });
     if let Some((url, language, name)) = &media.text_track {
@@ -520,6 +548,53 @@ pub fn content_type(name: &str) -> &'static str {
         "ts" => "video/mp2t",
         _ => "video/mp4",
     }
+}
+
+/// Lo que tiene el archivo que ese Chromecast probablemente no pueda reproducir (vacío = nada).
+/// `video` y `audio` son los nombres de los códecs según mpv. El Chromecast no dice qué soporta,
+/// así que es un aviso, no una prohibición.
+pub fn warnings(
+    model: &str,
+    file_name: &str,
+    video: Option<&str>,
+    audio: Option<&str>,
+) -> Vec<&'static str> {
+    let model = model.to_ascii_lowercase();
+    let mut out = vec![];
+    match video {
+        None | Some("h264" | "vp8") => {}
+        Some("hevc" | "vp9") if ["ultra", "google tv"].iter().any(|m| model.contains(m)) => {}
+        Some("hevc") => out.push(tr(
+            "The video is HEVC (H.265). Only the 4K models can play it.",
+        )),
+        Some("vp9") => out.push(tr(
+            "The video is VP9. Only some Chromecast models can play it.",
+        )),
+        Some("av1") => out.push(tr("The video is AV1. Only the newest models can play it.")),
+        Some(_) => out.push(tr("The video is in a format that Chromecast can't play.")),
+    }
+    match audio {
+        Some("dts") => out.push(tr(
+            "The audio is DTS. Chromecast can't play it, so there may be no sound.",
+        )),
+        Some("truehd" | "mlp") => out.push(tr(
+            "The audio is Dolby TrueHD. Chromecast can't play it, so there may be no sound.",
+        )),
+        _ => {}
+    }
+    let lower = file_name.to_ascii_lowercase();
+    let path = lower.split(['?', '#']).next().unwrap_or("");
+    match path.rsplit_once('.').map_or("", |(_, extension)| extension) {
+        // Los modelos de las primeras generaciones se anuncian como "Chromecast" a secas.
+        "mkv" if model == "chromecast" => out.push(tr(
+            "It's an MKV file. Older Chromecast models may not open it.",
+        )),
+        "avi" | "wmv" | "flv" | "mpg" | "mpeg" | "m2ts" => {
+            out.push(tr("Chromecast can't open this type of file."))
+        }
+        _ => {}
+    }
+    out
 }
 
 /// Convierte un subtítulo SRT (o WebVTT) a WebVTT, que es lo que acepta el Chromecast.
@@ -718,6 +793,20 @@ mod tests {
     }
 
     #[test]
+    fn warns_about_formats() {
+        let count = |model, file, video, audio| warnings(model, file, Some(video), audio).len();
+        assert_eq!(count("Chromecast", "a.mp4", "h264", Some("aac")), 0);
+        assert_eq!(count("Chromecast", "a.mkv", "hevc", Some("dts")), 3);
+        assert_eq!(count("Chromecast Ultra", "a.mkv", "hevc", Some("eac3")), 0);
+        assert_eq!(
+            count("Chromecast Ultra", "a.mkv", "h264", Some("truehd")),
+            1
+        );
+        assert_eq!(count("BRAVIA", "http://x/a.avi?b=1", "mpeg4", None), 2);
+        assert!(warnings("Chromecast", "http://x/stream", None, None).is_empty());
+    }
+
+    #[test]
     fn builds_load_with_subtitles() {
         let media = Media {
             url: "http://192.168.1.5:5000/k/a/1".into(),
@@ -728,12 +817,13 @@ mod tests {
             start: 12.0,
             text_track: Some(("http://x/sub.vtt".into(), "es".into(), "Español".into())),
         };
-        let request = load_request(&media, 3);
+        let request = load_request(&media, 3, false);
         assert_eq!(
             request["media"]["tracks"][0]["trackContentType"],
             "text/vtt"
         );
         assert_eq!(request["activeTrackIds"][0], 1);
         assert_eq!(request["currentTime"], 12.0);
+        assert_eq!(request["autoplay"], false);
     }
 }

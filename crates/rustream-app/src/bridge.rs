@@ -5,10 +5,10 @@
 //! ve a partir del modelo. Las filas se actualizan en el lugar, para no perder el desplazamiento.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::Receiver;
 use futures::StreamExt;
@@ -27,9 +27,10 @@ use rustream_env::DesktopEnv;
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
 
 use crate::i18n::{tr, trf};
+use crate::image_cache::ImageCache;
 use crate::images::{self, Kind};
 use crate::streams::{self, Quality};
-use crate::{AppWindow, CatalogRow, Episode, StreamGroup, StreamSource, Title};
+use crate::{AppWindow, CatalogRow, Episode, LangFlag, StreamGroup, StreamSource, Title};
 
 /// Cuántos catálogos de inicio se piden a los addons.
 const BOARD_CATALOGS: usize = 20;
@@ -60,9 +61,11 @@ pub(crate) struct Bridge {
     app: Weak<AppWindow>,
     runtime: CoreRuntime,
     cache_dir: PathBuf,
-    images: HashMap<String, Image>,
-    requested: HashSet<String>,
+    images: ImageCache,
     refresh_scheduled: bool,
+    /// Mientras se recargan los catálogos de Inicio se dejan los que se están viendo (hasta esa
+    /// hora como mucho).
+    keep_board: Option<Instant>,
 
     rows: Rc<VecModel<CatalogRow>>,
     row_keys: Vec<String>,
@@ -91,7 +94,15 @@ pub(crate) struct Bridge {
 
     /// Filtro de la biblioteca: 0 = todo, 1 = películas, 2 = series.
     library_filter: i32,
+    /// Orden (clave de `settings::LIBRARY_SORTS`) y si se muestra solo lo no visto.
+    library_sort: String,
+    library_unwatched: bool,
     library_key: String,
+
+    /// Títulos parecidos al abierto: para cuál se pidieron y los que llegaron.
+    similar_of: String,
+    similar: Vec<MetaItemPreview>,
+    similar_key: String,
 
     /// Descubrir: los pedidos de cada chip (tipo, catálogo y género), para elegirlos.
     discover_types: Vec<ResourceRequest>,
@@ -104,6 +115,8 @@ pub(crate) struct Bridge {
 /// del modelo.
 pub fn start(app: &AppWindow, runtime: CoreRuntime, rx: Receiver<CoreEvent>, cache_dir: PathBuf) {
     let _ = std::fs::create_dir_all(&cache_dir);
+    let images_dir = cache_dir.clone();
+    std::thread::spawn(move || images::trim_cache(&images_dir));
     let rows = Rc::new(VecModel::<CatalogRow>::default());
     let search_rows = Rc::new(VecModel::<CatalogRow>::default());
     app.set_rows(ModelRc::from(rows.clone()));
@@ -114,9 +127,9 @@ pub fn start(app: &AppWindow, runtime: CoreRuntime, rx: Receiver<CoreEvent>, cac
             app: app.as_weak(),
             runtime: runtime.clone(),
             cache_dir,
-            images: HashMap::new(),
-            requested: HashSet::new(),
+            images: ImageCache::default(),
             refresh_scheduled: false,
+            keep_board: None,
             rows,
             row_keys: vec![],
             row_requests: vec![],
@@ -136,6 +149,11 @@ pub fn start(app: &AppWindow, runtime: CoreRuntime, rx: Receiver<CoreEvent>, cac
             stream_sort: 0,
             addons_key: String::new(),
             library_filter: 0,
+            library_sort: String::new(),
+            library_unwatched: false,
+            similar_of: String::new(),
+            similar: vec![],
+            similar_key: String::new(),
             library_key: String::new(),
             discover_types: vec![],
             discover_catalogs: vec![],
@@ -219,6 +237,7 @@ pub fn start(app: &AppWindow, runtime: CoreRuntime, rx: Receiver<CoreEvent>, cac
             dispatch(actions::load_discover(Some(request)));
         }
     });
+    app.on_similar_toggled(schedule_refresh);
     app.on_discover_load_more(|| dispatch(actions::discover_next_page()));
     app.on_select_library_filter(|filter| {
         with(|b| {
@@ -226,6 +245,19 @@ pub fn start(app: &AppWindow, runtime: CoreRuntime, rx: Receiver<CoreEvent>, cac
             b.library_key.clear();
         });
         schedule_refresh();
+    });
+    let weak = app.as_weak();
+    app.on_open_similar(move |title| {
+        let Some(app) = weak.upgrade() else { return };
+        crate::history::open_from_detail(&app, &title);
+        open_title(title);
+    });
+    let weak = app.as_weak();
+    app.on_search_person(move |name| {
+        let Some(app) = weak.upgrade() else { return };
+        app.set_search_query(name.clone());
+        search(name);
+        app.set_page(3);
     });
     app.on_select_sort(|index| {
         with(|b| {
@@ -268,6 +300,9 @@ pub fn start(app: &AppWindow, runtime: CoreRuntime, rx: Receiver<CoreEvent>, cac
         }
     });
 
+    DesktopEnv::on_catalogs_changed(|| {
+        let _ = slint::invoke_from_event_loop(replace_board);
+    });
     runtime.dispatch(actions::load_board());
     runtime.dispatch(actions::load_catalogs_range(
         DesktopModelField::Board,
@@ -306,6 +341,16 @@ pub(crate) fn reload_board() {
     ));
 }
 
+/// Los catálogos que se mostraron de la copia guardada tienen cambios: se cargan de nuevo, sin
+/// vaciar la pantalla en el medio.
+fn replace_board() {
+    with(|b| b.keep_board = Some(Instant::now() + KEEP_BOARD));
+    dispatch(actions::unload(DesktopModelField::Board));
+    reload_board();
+    // Si para entonces algo no llegó, se muestra lo que haya.
+    slint::Timer::single_shot(KEEP_BOARD, schedule_refresh);
+}
+
 pub(crate) fn with<R>(f: impl FnOnce(&mut Bridge) -> R) -> Option<R> {
     BRIDGE.with(|cell| cell.borrow_mut().as_mut().map(f))
 }
@@ -330,11 +375,21 @@ pub(crate) fn language_changed() {
             &mut b.addons_key,
             &mut b.library_key,
             &mut b.discover_key,
+            &mut b.similar_key,
         ] {
             key.clear();
         }
     });
     crate::calendar::language_changed();
+    schedule_refresh();
+}
+
+/// Orden y filtro de la biblioteca (de los ajustes).
+pub(crate) fn library_options(sort: &str, unwatched: bool) {
+    with(|b| {
+        b.library_sort = sort.to_string();
+        b.library_unwatched = unwatched;
+    });
     schedule_refresh();
 }
 
@@ -355,6 +410,8 @@ pub(crate) fn schedule_refresh() {
 // ---------------------------------------------------------------------------------------------
 
 fn open_title(title: Title) {
+    // Abierto de nuevo, empieza arriba (los botones atrás y adelante conservan la altura).
+    crate::scroll_memory::forget(&format!("1/{}", title.id));
     let action = with(|b| {
         b.open = Some((title.kind.to_string(), title.id.to_string()));
         b.detail_key.clear();
@@ -363,13 +420,20 @@ fn open_title(title: Title) {
         b.streams.clear();
         b.seasons.clear();
         b.selected_season = 0;
+        b.similar_of.clear();
+        b.similar.clear();
+        b.similar_key.clear();
         if let Some(app) = b.app.upgrade() {
+            app.set_directors(ModelRc::default());
+            app.set_cast_names(ModelRc::default());
+            app.set_similar(ModelRc::default());
+            app.set_show_similar(false);
             app.set_selected(title.clone());
             app.set_detail_status(SharedString::new());
             app.set_is_series(title.kind == "series");
             app.set_seasons(ModelRc::default());
             app.set_episodes(ModelRc::default());
-            app.set_selected_episode(SharedString::new());
+            show_episode(&app, SharedString::new());
             app.set_show_sources(false);
             app.set_stream_groups(ModelRc::default());
             app.set_streams_status(tr("Looking for streams…").into());
@@ -388,11 +452,13 @@ fn search(query: SharedString) {
     if query.is_empty() {
         return;
     }
+    crate::scroll_memory::forget("3");
     with(|b| {
         b.search_keys.clear();
         b.search_rows.set_vec(vec![]);
         if let Some(app) = b.app.upgrade() {
             app.set_search_status(tr("Searching…").into());
+            app.set_searched(query.as_str().into());
         }
     });
     dispatch(actions::search(&query));
@@ -475,13 +541,22 @@ fn dismiss_title(title: Title) {
     }
 }
 
+/// Marca el episodio elegido y muestra su número y su nombre arriba de las fuentes.
+fn show_episode(app: &AppWindow, id: SharedString) {
+    let episode = app.get_episodes().iter().find(|e| e.id == id);
+    app.set_selected_episode(id);
+    let (number, name) = episode.map(|e| (e.number, e.name)).unwrap_or_default();
+    app.set_episode_number(number);
+    app.set_episode_name(name);
+}
+
 fn select_episode(episode: Episode) {
     let action = with(|b| {
         let (kind, meta_id) = b.open.clone()?;
         b.streams_key.clear();
         b.streams.clear();
         if let Some(app) = b.app.upgrade() {
-            app.set_selected_episode(episode.id.clone());
+            show_episode(&app, episode.id.clone());
             app.set_show_sources(true);
             app.set_stream_groups(ModelRc::default());
             app.set_streams_status(tr("Looking for streams…").into());
@@ -570,27 +645,11 @@ impl Bridge {
         &self.runtime
     }
 
-    fn refresh(&mut self) {
-        let Some(app) = self.app.upgrade() else {
-            return;
-        };
-        let runtime = self.runtime.clone();
-        let Ok(model) = runtime.model() else { return };
-        let addons = &model.ctx.profile.addons;
-        self.watched_movies = model
-            .ctx
-            .library
-            .items
-            .values()
-            .filter(|i| i.r#type == "movie" && i.watched())
-            .map(|i| i.id.clone())
-            .collect();
-
-        // Inicio: "Seguir viendo" (de la biblioteca local) y después los catálogos.
-        let board = self.catalog_rows(&model.board, addons, false);
+    fn refresh_board(&mut self, app: &AppWindow, model: &DesktopModel) {
+        let board = self.catalog_rows(&model.board, &model.ctx.profile.addons, false);
         let mut requests: Vec<Option<ResourceRequest>> = vec![];
         let mut rows = vec![];
-        if let Some(row) = self.continue_watching_row(&model) {
+        if let Some(row) = self.continue_watching_row(model) {
             rows.push(row);
             requests.push(None);
         }
@@ -608,7 +667,35 @@ impl Bridge {
             .into(),
         );
         sync_rows(&self.rows, &mut self.row_keys, rows);
+    }
+
+    fn refresh(&mut self) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let runtime = self.runtime.clone();
+        let Ok(model) = runtime.model() else { return };
+        self.images.next_refresh();
+        let addons = &model.ctx.profile.addons;
+        self.watched_movies = model
+            .ctx
+            .library
+            .items
+            .values()
+            .filter(|i| i.r#type == "movie" && i.watched())
+            .map(|i| i.id.clone())
+            .collect();
+
+        // Inicio: "Seguir viendo" (de la biblioteca local) y después los catálogos.
+        self.keep_board = self.keep_board.filter(|until| {
+            Instant::now() < *until
+                && matches!(catalogs_state(&model.board), CatalogsState::Loading)
+        });
+        if self.keep_board.is_none() {
+            self.refresh_board(&app, &model);
+        }
         crate::calendar::refresh(self, &app, &model);
+        crate::calendar::refresh_notices(self, &app, &model);
 
         // Búsqueda
         if model.search.selected.is_some() {
@@ -770,7 +857,9 @@ impl Bridge {
         app.set_discover_catalog(index(selected_catalog));
         app.set_discover_genres(strings(genre_labels));
         app.set_discover_genre(index(selected_genre));
-        app.set_discover_items(ModelRc::new(VecModel::from(titles)));
+        if let Some(items) = sync_items(&app.get_discover_items(), titles) {
+            app.set_discover_items(items);
+        }
         self.discover_types = types.iter().map(|t| t.request.clone()).collect();
         self.discover_catalogs = catalogs.iter().map(|c| c.request.clone()).collect();
         self.discover_genres = genres.iter().map(|o| o.request.clone()).collect();
@@ -790,12 +879,26 @@ impl Bridge {
             .filter(|item| !item.removed && !item.temp)
             .filter(|item| kind.is_none_or(|k| item.r#type == k))
             .collect();
-        // Lo último que se agregó o se miró, primero.
-        items.sort_by_key(|item| std::cmp::Reverse(item.mtime));
+        let any = !items.is_empty();
+        if self.library_unwatched {
+            // Una serie está vista si no quedan episodios estrenados sin ver.
+            items.retain(|item| {
+                !crate::calendar::all_watched(item).unwrap_or_else(|| item.watched())
+            });
+        }
+        match self.library_sort.as_str() {
+            "name" => items.sort_by_cached_key(|item| item.name.to_lowercase()),
+            // Lo que nunca se miró, al final.
+            "watched" => items.sort_by_key(|item| {
+                std::cmp::Reverse((item.state.last_watched, item.ctime.unwrap_or(item.mtime)))
+            }),
+            _ => items.sort_by_key(|item| std::cmp::Reverse(item.ctime.unwrap_or(item.mtime))),
+        }
         let titles: Vec<Title> = items.iter().map(|i| self.library_title(i)).collect();
         let key = format!(
-            "{}|{}",
+            "{}|{}|{}",
             self.library_filter,
+            self.library_unwatched,
             titles
                 .iter()
                 .map(|t| format!(
@@ -814,6 +917,8 @@ impl Bridge {
         app.set_library_status(
             if !titles.is_empty() {
                 ""
+            } else if any {
+                tr("You've already watched everything here.")
             } else if kind.is_some() {
                 tr("There are no titles of this type in your library.")
             } else {
@@ -822,7 +927,9 @@ impl Bridge {
             .into(),
         );
         app.set_library_filter(self.library_filter);
-        app.set_library_items(ModelRc::new(VecModel::from(titles)));
+        if let Some(items) = sync_items(&app.get_library_items(), titles) {
+            app.set_library_items(items);
+        }
     }
 
     /// Un título de la biblioteca, con su progreso.
@@ -880,13 +987,10 @@ impl Bridge {
             // (unos 0,5 MB) y los catálogos traen hasta 100. El resto está en "Ver todo".
             let limit = if search { usize::MAX } else { HOME_ROW_ITEMS };
             let titles: Vec<Title> = items.iter().take(limit).map(|i| self.title(i)).collect();
-            let with_poster = titles.iter().filter(|t| t.has_poster).count();
-            let watched = titles.iter().filter(|t| t.watched).count();
-            let key = format!(
-                "{title}|{}|{}|{with_poster}|{watched}",
-                titles.len(),
-                titles.first().map(|t| t.id.as_str()).unwrap_or_default()
-            );
+            let mut key = title.clone();
+            for t in &titles {
+                key.push_str(&format!("|{}{}{}", t.id, t.has_poster, t.watched));
+            }
             // "Ver todo" abre Descubrir en este catálogo, sin `skip` ni otros extras.
             let mut request = page.request.clone();
             request.path.extra.clear();
@@ -942,7 +1046,16 @@ impl Bridge {
                 if key != self.detail_key {
                     self.detail_key = key;
                     app.set_selected(title);
+                    let names = |list: Vec<String>| {
+                        ModelRc::new(VecModel::from(
+                            list.into_iter().map(SharedString::from).collect::<Vec<_>>(),
+                        ))
+                    };
+                    let (directors, cast) = crate::related::people(&meta.preview);
+                    app.set_directors(names(directors));
+                    app.set_cast_names(names(cast));
                 }
+                self.refresh_similar(app, &meta.preview, addons);
                 app.set_detail_status(SharedString::new());
             }
             None => {
@@ -971,10 +1084,23 @@ impl Bridge {
         let is_series = kind == "series" || !seasons.is_empty();
         app.set_is_series(is_series);
         let stream_video = selected.stream_path.as_ref().map(|p| p.id.clone());
+        // El episodio que se está viendo (de la biblioteca) y su avance.
+        let in_progress = details.library_item.as_ref().and_then(|item| {
+            let state = &item.state;
+            let video = state.video_id.clone()?;
+            let progress = if state.duration > 0 && state.time_offset > 0 {
+                (state.time_offset as f32 / state.duration as f32).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            Some((video, progress))
+        });
         if seasons != self.seasons {
-            // Si ya hay un episodio elegido, se muestra su temporada.
+            // Si ya hay un episodio elegido, se muestra su temporada; si no, la del episodio
+            // que se está viendo.
             self.selected_season = stream_video
                 .as_ref()
+                .or(in_progress.as_ref().map(|(video, _)| video))
                 .and_then(|vid| videos.iter().find(|v| &v.id == vid))
                 .and_then(|v| v.series_info.as_ref())
                 .and_then(|info| seasons.iter().position(|s| *s == info.season))
@@ -997,6 +1123,14 @@ impl Bridge {
                 .map(|video| {
                     let mut episode = episode(video);
                     episode.watched = watched.is_some_and(|w| w.get_video(&video.id));
+                    if let Some((_, progress)) =
+                        in_progress.as_ref().filter(|(id, _)| *id == video.id)
+                    {
+                        // Uno ya visto no muestra la barra (el core deja el último en 100 %).
+                        if !episode.watched && *progress < 0.95 {
+                            episode.progress = *progress;
+                        }
+                    }
                     if let Some(image) = self.image_opt(video.thumbnail.as_ref(), Kind::Thumbnail) {
                         episode.thumbnail = image;
                         episode.has_thumbnail = true;
@@ -1008,16 +1142,25 @@ impl Bridge {
             let thumbnails = episodes.iter().filter(|e| e.has_thumbnail).count();
             let seen = episodes.iter().filter(|e| e.watched).count();
             app.set_season_watched(!episodes.is_empty() && seen == episodes.len());
-            let key = format!("{id}|{season}|{}|{thumbnails}|{seen}", episodes.len());
+            let progress = in_progress
+                .as_ref()
+                .map(|(video, p)| format!("{video}{p:.2}"))
+                .unwrap_or_default();
+            let key = format!(
+                "{id}|{season}|{}|{thumbnails}|{seen}|{progress}",
+                episodes.len()
+            );
             if key != self.episodes_key {
                 self.episodes_key = key;
                 app.set_selected_season(self.selected_season as i32);
-                app.set_episodes(ModelRc::new(VecModel::from(episodes)));
+                if let Some(items) = sync_items(&app.get_episodes(), episodes) {
+                    app.set_episodes(items);
+                }
             }
         }
         if is_series {
             if let Some(video) = &stream_video {
-                app.set_selected_episode(video.into());
+                show_episode(app, video.into());
             }
         }
 
@@ -1027,12 +1170,41 @@ impl Bridge {
             .iter()
             .chain(details.streams.iter())
             .collect();
+        // La fuente que se usó la última vez para este video (la guarda el core al reproducir)
+        // y cuánto se vio.
+        let video_key = stream_video.clone().unwrap_or_else(|| id.clone());
+        let last_used = model
+            .ctx
+            .streams
+            .items
+            .get(&StreamsItemKey {
+                meta_id: id.clone(),
+                video_id: video_key.clone(),
+            })
+            .map(|item| item.stream.clone());
+        let watched_part = details
+            .library_item
+            .as_ref()
+            .map(|item| &item.state)
+            .filter(|state| {
+                state.video_id.as_deref() == Some(video_key.as_str()) && state.duration > 0
+            })
+            .map_or(0.0, |state| {
+                (state.time_offset as f32 / state.duration as f32).clamp(0.0, 1.0)
+            });
         // Una lista por addon, en el orden de los addons instalados. `items` guarda la fuente
         // original de stremio-core de cada fila, para reproducirla.
         let mut groups: Vec<(String, Vec<StreamSource>)> = vec![];
         let mut items: Vec<PlayItem> = vec![];
         let mut register = |addon: &str, stream: &Stream, request: Option<&ResourceRequest>| {
             let mut row = stream_source(addon, stream);
+            if last_used.as_ref() == Some(stream) {
+                row.last_used = true;
+                row.watched = watched_part;
+            }
+            if let Some((hash, file)) = crate::playback::torrent_of(stream) {
+                row.downloaded = crate::playback::torrent_progress(&hash, file).unwrap_or(-1.0);
+            }
             row.index = items.len() as i32;
             items.push(PlayItem {
                 stream: stream.clone(),
@@ -1086,6 +1258,14 @@ impl Bridge {
             }
         }
 
+        // La fuente de la última vez va primera en su grupo, con cualquier orden.
+        for (_, streams) in &mut groups {
+            if let Some(i) = streams.iter().position(|s| s.last_used) {
+                let row = streams.remove(i);
+                streams.insert(0, row);
+            }
+        }
+
         // Filtro por calidad: "Any" más las calidades que aparecen.
         let mut present: Vec<Quality> = groups
             .iter()
@@ -1136,7 +1316,19 @@ impl Bridge {
             visible
                 .iter()
                 .flat_map(|(_, streams)| streams.iter())
-                .map(|s| format!("{}{}{}{}{}", s.addon, s.quality, s.title, s.info, s.url))
+                .map(|s| {
+                    format!(
+                        "{}{}{}{}{}{}{:.2}{:.2}",
+                        s.addon,
+                        s.quality,
+                        s.title,
+                        s.info,
+                        s.url,
+                        s.last_used,
+                        s.watched,
+                        s.downloaded
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join("|")
         );
@@ -1177,6 +1369,57 @@ impl Bridge {
                     _ => None,
                 }),
             });
+        }
+    }
+
+    /// Títulos parecidos: se piden una vez por título; los pósters llegan después.
+    fn refresh_similar(&mut self, app: &AppWindow, meta: &MetaItemPreview, addons: &[Descriptor]) {
+        if self.similar_of != meta.id {
+            self.similar_of = meta.id.clone();
+            self.similar.clear();
+            self.similar_key.clear();
+            let urls = crate::related::similar_urls(addons, meta);
+            if !urls.is_empty() {
+                let meta = meta.clone();
+                DesktopEnv::spawn(async move {
+                    let id = meta.id.clone();
+                    let items = crate::related::similar(meta, urls).await;
+                    let _ = slint::invoke_from_event_loop(move || {
+                        with(|b| {
+                            if b.similar_of == id {
+                                b.similar = items;
+                            }
+                        });
+                        schedule_refresh();
+                    });
+                });
+            }
+        }
+        // La cantidad alcanza para mostrar el botón; los pósters se bajan al abrir la lista.
+        let shown = app.get_show_similar();
+        let items = self.similar.clone();
+        let titles: Vec<Title> = items
+            .iter()
+            .map(|item| {
+                if shown {
+                    self.title(item)
+                } else {
+                    Title::default()
+                }
+            })
+            .collect();
+        let key = format!(
+            "{}|{}|{shown}|{}|{}",
+            meta.id,
+            titles.len(),
+            titles.iter().filter(|t| t.has_poster).count(),
+            titles.iter().filter(|t| t.watched).count()
+        );
+        if key != self.similar_key {
+            self.similar_key = key;
+            if let Some(items) = sync_items(&app.get_similar(), titles) {
+                app.set_similar(items);
+            }
         }
     }
 
@@ -1235,7 +1478,7 @@ impl Bridge {
             .unwrap_or_default();
         let poster = self.image_opt(item.poster.as_ref(), Kind::Poster);
         // El fondo solo se descarga donde se usa (destacado y detalle).
-        let background = self.images.get(&background_url).cloned();
+        let background = self.images.get(&background_url);
         Title {
             id: item.id.as_str().into(),
             kind: item.r#type.as_str().into(),
@@ -1268,17 +1511,23 @@ impl Bridge {
             return None;
         }
         if let Some(image) = self.images.get(url) {
-            return Some(image.clone());
+            return Some(image);
         }
-        if self.requested.insert(url.to_string()) {
+        if self.images.request(url) {
             let url = url.to_string();
             let dir = self.cache_dir.clone();
             DesktopEnv::spawn(async move {
                 let Some(buffer) = images::load(url.clone(), kind, dir).await else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        let wait = with(|b| b.images.failed(&url)).flatten();
+                        if let Some(wait) = wait {
+                            slint::Timer::single_shot(wait, schedule_refresh);
+                        }
+                    });
                     return;
                 };
                 let _ = slint::invoke_from_event_loop(move || {
-                    with(|b| b.images.insert(url, Image::from_rgba8(buffer)));
+                    with(|b| b.images.insert(url, buffer));
                     schedule_refresh();
                 });
             });
@@ -1286,6 +1535,9 @@ impl Bridge {
         None
     }
 }
+
+/// Cuánto se espera, como mucho, a los catálogos nuevos antes de reemplazar los que se ven.
+const KEEP_BOARD: Duration = Duration::from_secs(5);
 
 /// Títulos por fila en Inicio.
 const HOME_ROW_ITEMS: usize = 20;
@@ -1309,6 +1561,29 @@ fn catalogs_state(catalogs: &CatalogsWithExtra) -> CatalogsState {
     }
 }
 
+/// Actualiza una lista en el lugar, tocando solo lo que cambió. Devuelve una lista nueva si la que
+/// hay no se puede modificar (la primera vez).
+fn sync_items<T: Clone + PartialEq + 'static>(
+    current: &ModelRc<T>,
+    items: Vec<T>,
+) -> Option<ModelRc<T>> {
+    let Some(model) = current.as_any().downcast_ref::<VecModel<T>>() else {
+        return Some(ModelRc::new(VecModel::from(items)));
+    };
+    while model.row_count() > items.len() {
+        model.remove(model.row_count() - 1);
+    }
+    let count = model.row_count();
+    let mut items = items.into_iter();
+    for (i, item) in items.by_ref().take(count).enumerate() {
+        if model.row_data(i).as_ref() != Some(&item) {
+            model.set_row_data(i, item);
+        }
+    }
+    model.extend(items);
+    None
+}
+
 /// Actualiza las filas en el lugar: solo cambia las que tienen una clave distinta.
 fn sync_rows(
     model: &VecModel<CatalogRow>,
@@ -1319,8 +1594,21 @@ fn sync_rows(
     for (i, (key, row)) in rows.into_iter().enumerate() {
         if i < model.row_count() {
             if keys.get(i) != Some(&key) {
-                model.set_row_data(i, row);
                 keys[i] = key;
+                let Some(old) = model.row_data(i) else {
+                    continue;
+                };
+                // Los títulos se cambian de a uno, para no rearmar la fila entera por cada póster
+                // que llega.
+                let items = sync_items(&old.items, row.items.iter().collect());
+                let same = items.is_none()
+                    && old.title == row.title
+                    && old.see_all == row.see_all
+                    && old.resumable == row.resumable;
+                if !same {
+                    let items = items.unwrap_or(old.items);
+                    model.set_row_data(i, CatalogRow { items, ..row });
+                }
             }
         } else {
             model.push(row);
@@ -1394,6 +1682,7 @@ fn episode(video: &Video) -> Episode {
             .map(|d| d.format(tr("%b %-d, %Y")).to_string())
             .unwrap_or_default()
             .into(),
+        upcoming: video.released.is_some_and(|d| d > chrono::Utc::now()),
         ..Default::default()
     }
 }
@@ -1503,6 +1792,16 @@ fn stream_source(addon: &str, stream: &Stream) -> StreamSource {
             (String::new(), false)
         }
     };
+    let flags: Vec<LangFlag> = details
+        .languages
+        .iter()
+        .filter_map(|key| {
+            Some(LangFlag {
+                flag: crate::flags::of_language(key)?,
+                name: tr(key).into(),
+            })
+        })
+        .collect();
     StreamSource {
         addon: addon.into(),
         quality: if label.is_empty() {
@@ -1524,12 +1823,29 @@ fn stream_source(addon: &str, stream: &Stream) -> StreamSource {
             .into(),
         origin: origin.into(),
         has_seeders: details.seeders.is_some(),
-        languages: details.languages.join(", ").into(),
+        flags: ModelRc::new(VecModel::from(
+            flags.iter().take(MAX_FLAGS).cloned().collect::<Vec<_>>(),
+        )),
+        more_flags: flags.len().saturating_sub(MAX_FLAGS) as i32,
+        languages: flags
+            .iter()
+            .map(|f| f.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+            .into(),
+        // Los idiomas sin bandera ("Multi audio") van como etiquetas.
         tags: ModelRc::new(VecModel::from(
             details
                 .tags
                 .iter()
                 .map(SharedString::from)
+                .chain(
+                    details
+                        .languages
+                        .iter()
+                        .filter(|key| crate::flags::country_of_language(key).is_none())
+                        .map(|key| SharedString::from(tr(key))),
+                )
                 .collect::<Vec<_>>(),
         )),
         instant: details.instant,
@@ -1538,8 +1854,14 @@ fn stream_source(addon: &str, stream: &Stream) -> StreamSource {
         url: url.into(),
         playable,
         index: -1,
+        last_used: false,
+        watched: 0.0,
+        downloaded: -1.0,
     }
 }
+
+/// Banderas que se muestran en una fuente (las demás se cuentan: "+3").
+const MAX_FLAGS: usize = 10;
 
 fn join_info(prefix: &str, info: &str) -> String {
     if info.is_empty() {
@@ -1574,6 +1896,15 @@ fn fallback_colors(id: &str) -> (Color, Color) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_change_in_place() {
+        let first = sync_items(&ModelRc::default(), vec![1, 2, 3]).unwrap();
+        for next in [vec![1, 5, 3, 4], vec![9], vec![], vec![7, 8]] {
+            assert!(sync_items(&first, next.clone()).is_none());
+            assert_eq!(first.iter().collect::<Vec<_>>(), next);
+        }
+    }
 
     #[test]
     fn catalog_titles() {

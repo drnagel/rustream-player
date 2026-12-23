@@ -1,7 +1,7 @@
 // Tarjetas y filas de la interfaz.
 
 import { Theme, Icons, Icon } from "theme.slint";
-import { SectionTitle } from "widgets.slint";
+import { SectionTitle, ScrollMemory } from "widgets.slint";
 import { Title, CatalogRow, StreamSource, Episode } from "types.slint";
 
 /// El póster solo (sin título abajo), como en el encabezado del detalle.
@@ -196,7 +196,7 @@ export component PosterCard inherits Rectangle {
             width: 4px;
             height: 4px;
             border-radius: 2px;
-            background: #c8ccd6;
+            background: #cec9db;
         }
         more-ta := TouchArea {
             mouse-cursor: pointer;
@@ -228,7 +228,7 @@ export component PosterCard inherits Rectangle {
         width: parent.width - 8px - (root.resumable ? 24px : 0px);
         height: 44px;
         text: root.item.name;
-        color: title-ta.has-hover ? Theme.text : #d6dae3;
+        color: title-ta.has-hover ? Theme.text : #ddd9e7;
         font-size: 16px;
         font-weight: 500;
         horizontal-alignment: center;
@@ -265,6 +265,36 @@ component RowArrow inherits Rectangle {
 /// aparecen flechas a los costados que avanzan o vuelven una página de pósters.
 export component CatalogRowView inherits VerticalLayout {
     in property <CatalogRow> data;
+    /// Nombre de la fila, para volver a los mismos pósters ("" = no se recuerda).
+    in property <string> place;
+    // Como en `ScrollPage`: al crearse, la fila todavía no tiene su ancho.
+    property <string> current;
+    property <length> at: fl.content-x;
+    property <length> target;
+    property <bool> restoring;
+    function restore() {
+        root.current = root.place;
+        root.sliding = false;
+        root.target = ScrollMemory.load(root.place) * 1px;
+        root.restoring = root.target < -root.max-x;
+        fl.content-x = max(root.target, -root.max-x);
+    }
+    init => { root.restore(); }
+    changed place => { root.restore(); }
+    changed max-x => {
+        if (root.restoring) {
+            fl.content-x = max(root.target, -root.max-x);
+            root.restoring = root.target < -root.max-x;
+        }
+    }
+    changed at => {
+        if (root.restoring && Math.abs((root.at - max(root.target, -root.max-x)) / 1px) > 1) {
+            root.restoring = false;
+        }
+        if (!root.restoring && root.current == root.place) {
+            ScrollMemory.save(root.place, root.at / 1px);
+        }
+    }
     callback open(Title);
     callback resume(Title);
     callback dismiss(Title);
@@ -359,7 +389,7 @@ export component CatalogRowView inherits VerticalLayout {
 /// Etiqueta chica (HDR, HEVC, Instantáneo…).
 component Tag inherits Rectangle {
     in property <string> text;
-    in property <color> tint: #c9cdd8;
+    in property <color> tint: #cfcadc;
     height: 20px;
     width: label.preferred-width + 14px;
     border-radius: 5px;
@@ -383,14 +413,15 @@ global StreamColumns {
     out property <length> play: 36px;
 }
 
-/// Color de la calidad: 4K violeta, 1080p verde azulado, 720p celeste, SD gris.
+/// Color de la calidad: 4K dorado, 1080p verde azulado, 720p celeste, SD gris (distintos del
+/// violeta del acento, para que no se confundan con lo seleccionado).
 export global QualityColors {
     pure public function of(quality: string) -> color {
         if (quality == "4K") {
-            return #b197fc;
+            return #f2c46d;
         }
         if (quality == "1080p") {
-            return Theme.accent;
+            return #63c2b2;
         }
         if (quality == "720p") {
             return #74c0fc;
@@ -403,7 +434,7 @@ export global QualityColors {
 }
 
 component HeaderText inherits Text {
-    color: #7d8496;
+    color: #8a8399;
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.8px;
@@ -437,11 +468,17 @@ export component StreamRow inherits Rectangle {
         : root.source.seeders >= 50 ? #51cf66
         : root.source.seeders >= 10 ? #fcc419
         : #ff6b6b;
+    // El mouse está sobre las banderas (tienen su propia zona, para el cartel con los nombres).
+    property <bool> flags-hover;
+    // Dónde están las banderas (para poner el cartel encima).
+    property <length> tip-x;
+    property <length> tip-y;
+    property <bool> hovered: (ta.has-hover || root.flags-hover) && root.source.playable;
     height: 74px;
     border-radius: 10px;
-    background: ta.has-hover && root.source.playable ? #232836 : Theme.card;
+    background: root.hovered ? Theme.card-hover : root.source.last-used ? #8b6cf014 : Theme.card;
     border-width: 1px;
-    border-color: ta.has-hover && root.source.playable ? #ffffff1f : transparent;
+    border-color: root.hovered ? Theme.card-hover-border : root.source.last-used ? Theme.selected-border : transparent;
     opacity: root.source.playable ? 1 : 0.55;
     animate background { duration: 100ms; }
     ta := TouchArea {
@@ -491,15 +528,47 @@ export component StreamRow inherits Rectangle {
                 spacing: 6px;
                 alignment: start;
                 height: 20px;
+                if root.source.last-used: Tag { text: @tr("Last used"); tint: Theme.accent; }
+                if root.source.downloaded >= 0.995: Tag { text: @tr("Downloaded"); tint: #51cf66; }
+                if root.source.downloaded >= 0.01 && root.source.downloaded < 0.995: Tag {
+                    text: @tr("{}% downloaded", Math.floor(root.source.downloaded * 100));
+                    tint: #74c0fc;
+                }
                 if root.source.instant: Tag { text: @tr("Instant"); tint: #51cf66; }
                 for t in root.source.tags: Tag { text: t; }
-                if root.source.languages != "": Text {
-                    text: root.source.languages;
-                    color: #a3a9b8;
-                    font-size: 12px;
-                    vertical-alignment: center;
-                    overflow: elide;
-                    horizontal-stretch: 1;
+                // Banderas de los idiomas; con el mouse encima, sus nombres.
+                if root.source.flags.length > 0: Rectangle {
+                    width: flag-row.preferred-width;
+                    flag-row := HorizontalLayout {
+                        spacing: 5px;
+                        for f in root.source.flags: Image {
+                            source: f.flag;
+                            width: 21px;
+                            height: 14px;
+                            y: 3px;
+                            image-fit: fill;
+                        }
+                        if root.source.more-flags > 0: Text {
+                            text: "+" + root.source.more-flags;
+                            color: Theme.muted;
+                            font-size: 12px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                    flags-ta := TouchArea {
+                        mouse-cursor: root.source.playable ? pointer : default;
+                        changed has-hover => {
+                            root.flags-hover = self.has-hover;
+                            root.tip-x = parent.absolute-position.x - root.absolute-position.x;
+                            root.tip-y = parent.absolute-position.y - root.absolute-position.y;
+                        }
+                        clicked => {
+                            if (root.source.playable) {
+                                root.clicked();
+                            }
+                        }
+                    }
                 }
                 if root.source.info != "": Text {
                     text: root.source.info;
@@ -544,7 +613,7 @@ export component StreamRow inherits Rectangle {
         Text {
             width: StreamColumns.origin;
             text: root.source.origin;
-            color: #a3a9b8;
+            color: Theme.text-2;
             font-size: 12px;
             vertical-alignment: center;
             overflow: elide;
@@ -555,7 +624,7 @@ export component StreamRow inherits Rectangle {
             height: 36px;
             y: (parent.height - self.height) / 2;
             border-radius: 18px;
-            background: ta.has-hover && root.source.playable ? Theme.accent-fill : #ffffff12;
+            background: root.hovered ? Theme.accent-fill : #ffffff12;
             Icon {
                 d: Icons.play;
                 size: 14px;
@@ -564,36 +633,74 @@ export component StreamRow inherits Rectangle {
             }
         }
     }
+    // Cuánto se vio con esta fuente (la de la última vez), abajo de la fila.
+    if root.source.watched > 0.005: Rectangle {
+        x: 14px;
+        y: parent.height - 7px;
+        width: parent.width - 28px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: #ffffff1a;
+        Rectangle {
+            x: 0;
+            width: parent.width * root.source.watched;
+            border-radius: 1.5px;
+            background: Theme.accent;
+        }
+    }
+    // Cartel con los nombres de los idiomas, encima de todo lo de la fila.
+    if root.flags-hover: Rectangle {
+        x: root.tip-x;
+        y: root.tip-y - self.height - 6px;
+        width: min(tip.preferred-width + 20px, 520px);
+        height: tip.preferred-height + 12px;
+        border-radius: 8px;
+        background: Theme.popup;
+        border-width: 1px;
+        border-color: Theme.popup-border;
+        drop-shadow-blur: 10px;
+        drop-shadow-color: #00000080;
+        tip := Text {
+            width: parent.width - 20px;
+            text: root.source.languages;
+            color: Theme.text;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+    }
 }
 
-/// Un episodio: miniatura, número y nombre, resumen en dos líneas y fecha.
+/// Un episodio: miniatura (con número, avance y marca de visto), nombre, fecha, resumen en dos
+/// líneas y el botón de visto.
 export component EpisodeRow inherits Rectangle {
     in property <Episode> episode;
     in property <bool> active;
     callback clicked;
     callback toggle-watched();
-    height: 96px;
-    border-radius: 10px;
-    background: root.active ? Theme.selected : ta.has-hover ? #ffffff0d : transparent;
-    animate background { duration: 100ms; }
+    height: 104px;
+    border-radius: 12px;
+    background: root.active ? Theme.selected : ta.has-hover ? Theme.card-hover : Theme.card;
+    border-width: 1px;
+    border-color: root.active ? Theme.selected-border : ta.has-hover ? Theme.card-hover-border : #ffffff08;
+    animate background, border-color { duration: 100ms; }
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
     HorizontalLayout {
         padding: 10px;
-        padding-right: 16px;
-        spacing: 16px;
-        // Miniatura (o el número, si no hay)
+        padding-right: 14px;
+        spacing: 18px;
+        // Miniatura 16:9 (o un fondo con el número, si no hay)
         Rectangle {
-            width: 136px;
+            width: 150px;
             border-radius: 8px;
             clip: true;
-            background: Theme.card;
+            background: @linear-gradient(135deg, #2a2142 0%, #1a1626 100%);
             if !root.episode.has-thumbnail: Text {
                 text: root.episode.number;
-                color: Theme.muted;
-                font-size: 26px;
+                color: #ffffff40;
+                font-size: 30px;
                 font-weight: 800;
             }
             if root.episode.has-thumbnail: Image {
@@ -602,12 +709,54 @@ export component EpisodeRow inherits Rectangle {
                 source: root.episode.thumbnail;
                 image-fit: cover;
             }
+            // Visto o todavía no salió: la miniatura más apagada.
+            if (root.episode.watched || root.episode.upcoming) && !ta.has-hover: Rectangle { background: #00000080; }
             if ta.has-hover: Rectangle {
-                background: #00000070;
-                Icon { d: Icons.play; size: 22px; tint: white; }
+                background: #00000066;
+                Rectangle {
+                    width: 38px;
+                    height: 38px;
+                    border-radius: 19px;
+                    background: Theme.accent-fill;
+                    Icon { d: Icons.play; size: 16px; tint: white; x: (parent.width - self.width) / 2 + 1px; }
+                }
             }
-            // Visto: la miniatura más apagada.
-            if root.episode.watched && !ta.has-hover: Rectangle { background: #0000008c; }
+            // Número del episodio, abajo a la izquierda (si hay miniatura).
+            if root.episode.has-thumbnail: Rectangle {
+                x: 6px;
+                y: parent.height - self.height - 6px - (root.episode.progress > 0 ? 4px : 0px);
+                width: num.preferred-width + 12px;
+                height: 20px;
+                border-radius: 5px;
+                background: #000000a8;
+                num := Text {
+                    text: "E" + root.episode.number;
+                    color: white;
+                    font-size: 11px;
+                    font-weight: 700;
+                }
+            }
+            // Visto: marca arriba a la derecha.
+            if root.episode.watched: Rectangle {
+                x: parent.width - self.width - 6px;
+                y: 6px;
+                width: 22px;
+                height: 22px;
+                border-radius: 11px;
+                background: Theme.toggle-on;
+                Icon { d: Icons.check; size: 13px; tint: white; }
+            }
+            // Avance del episodio que se está viendo.
+            if root.episode.progress > 0: Rectangle {
+                y: parent.height - 4px;
+                height: 4px;
+                background: #ffffff33;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * root.episode.progress;
+                    background: Theme.accent;
+                }
+            }
         }
         VerticalLayout {
             alignment: center;
@@ -617,26 +766,47 @@ export component EpisodeRow inherits Rectangle {
                 spacing: 10px;
                 Text {
                     text: root.episode.number + ".  " + root.episode.name;
-                    color: root.episode.watched ? #9aa1b0 : Theme.text;
+                    color: root.episode.watched || root.episode.upcoming ? #a49db5 : Theme.text;
                     font-size: 16px;
-                    font-weight: 600;
+                    font-weight: 700;
                     overflow: elide;
                     horizontal-stretch: 1;
                 }
+                if root.episode.upcoming: Rectangle {
+                    width: soon.preferred-width + 14px;
+                    height: 20px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 5px;
+                    background: Theme.accent-soft;
+                    border-width: 1px;
+                    border-color: Theme.selected-border;
+                    soon := Text {
+                        text: @tr("Upcoming");
+                        color: Theme.accent;
+                        font-size: 11px;
+                        font-weight: 700;
+                    }
+                }
                 Text {
                     text: root.episode.released;
-                    color: #8b93a7;
+                    color: Theme.muted;
                     font-size: 12px;
                     vertical-alignment: center;
                 }
             }
-            Text {
+            if root.episode.overview != "": Text {
                 text: root.episode.overview;
-                color: #a3a9b8;
+                color: Theme.text-2;
                 font-size: 13px;
                 wrap: word-wrap;
                 overflow: elide;
                 height: min(self.preferred-height, 36px);
+            }
+            if root.episode.progress > 0: Text {
+                text: @tr("{}% watched", Math.round(root.episode.progress * 100));
+                color: Theme.accent;
+                font-size: 12px;
+                font-weight: 600;
             }
         }
         // Visto / no visto
@@ -652,7 +822,7 @@ export component EpisodeRow inherits Rectangle {
                     Icon {
                         d: Icons.eye;
                         size: 18px;
-                        tint: root.episode.watched || eye-ta.has-hover ? Theme.text : #5b6273;
+                        tint: root.episode.watched || eye-ta.has-hover ? Theme.text : #655c7a;
                     }
                     eye-ta := TouchArea {
                         mouse-cursor: pointer;

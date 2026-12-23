@@ -589,9 +589,6 @@ msgstr "Guardado. La carpeta nueva se usa la próxima vez que abras Rustream."
 msgid "Search again"
 msgstr "Buscar de nuevo"
 
-msgid "Search movies and series…"
-msgstr "Buscar películas y series…"
-
 msgid "Searching the network…"
 msgstr "Buscando en la red…"
 
@@ -999,8 +996,8 @@ msgstr "Estadísticas"
 msgid "Audio language"
 msgstr "Idioma del audio"
 
-msgid "If the file has several audio tracks, this one is chosen."
-msgstr "Si el archivo tiene varias pistas de audio, se elige esta."
+msgid "If the file has several audio tracks, this one is chosen. Each title remembers the one you pick in the player."
+msgstr "Si el archivo tiene varias pistas de audio, se elige esta. Cada título recuerda la que elegís en el reproductor."
 
 msgid "Interface"
 msgstr "Interfaz"
@@ -1026,8 +1023,8 @@ msgstr "Idioma de los subtítulos"
 msgid "Subtitle size"
 msgstr "Tamaño de los subtítulos"
 
-msgid "Subtitles in this language are turned on when a video starts. Choosing another one in the player also changes it."
-msgstr "Los subtítulos en este idioma se activan al empezar un video. Elegir otro en el reproductor también lo cambia."
+msgid "Subtitles in this language are turned on when a video starts. Choosing another one in the player also changes it. Each title remembers its own."
+msgstr "Los subtítulos en este idioma se activan al empezar un video. Elegir otro en el reproductor también lo cambia. Cada título recuerda el suyo."
 
 msgid "January"
 msgstr "enero"
@@ -1106,3 +1103,353 @@ msgstr "Marcar temporada como vista"
 
 msgid "Mark season as unwatched"
 msgstr "Marcar temporada como no vista"
+
+msgid "{n} episode"
+msgid_plural "{n} episodes"
+msgstr[0] "{n} episodio"
+msgstr[1] "{n} episodios"
+
+msgid "Upcoming"
+msgstr "Próximamente"
+
+msgid "{}% watched"
+msgstr "{} % visto"
+
+msgid "Search or paste a magnet link…"
+msgstr "Buscar o pegar un enlace magnet…"
+
+msgid "Open a link"
+msgstr "Abrir un enlace"
+
+msgid "Paste a magnet link, an infoHash or a video URL, or open a video or a .torrent file from this computer."
+msgstr "Pegá un enlace magnet, un infoHash o la URL de un video, o abrí un video o un archivo .torrent de esta computadora."
+
+msgid "That isn't a magnet link, an infoHash or a URL."
+msgstr "Eso no es un enlace magnet, un infoHash ni una URL."
+
+msgid "Last used"
+msgstr "Usada la última vez"
+
+msgid "Downloaded"
+msgstr "Descargada"
+
+msgid "{}% downloaded"
+msgstr "{} % descargado"
+
+msgid "the URL doesn't belong to the torrent server"
+msgstr "la URL no es del servidor de torrents"
+
+msgid "the local network connection was closed"
+msgstr "se cerró la conexión con la red local"
+
+msgid "couldn't open the torrent server's port"
+msgstr "no se pudo abrir el puerto del servidor de torrents"
+
+msgid "the torrent server closed while starting"
+msgstr "el servidor de torrents se cerró al arrancar"
+
+msgid "couldn't start the torrent engine"
+msgstr "no se pudo iniciar el motor de torrents"
+
+msgid "the torrent has no files"
+msgstr "el torrent no tiene archivos"
+
+msgid "the torrent's details weren't found in time"
+msgstr "no se encontraron los datos del torrent a tiempo"
+
+msgid "the player ran out of memory"
+msgstr "el reproductor se quedó sin memoria"
+
+msgid "the player isn't ready"
+msgstr "el reproductor no está listo"
+
+msgid "the player didn't accept this address"
+msgstr "el reproductor no aceptó esta dirección"
+
+msgid "the player couldn't run the command"
+msgstr "el reproductor no pudo ejecutar la orden"
+
+msgid "the player couldn't open the video"
+msgstr "el reproductor no pudo abrir el video"
+
+msgid "the player couldn't start the audio"
+msgstr "el reproductor no pudo iniciar el audio"
+
+msgid "the player couldn't start the video output"
+msgstr "el reproductor no pudo iniciar la salida de video"
+
+msgid "the file has no video or audio"
+msgstr "el archivo no tiene video ni audio"
+
+msgid "the player doesn't know this file format"
+msgstr "el reproductor no conoce el formato de este archivo"
+
+msgid "this system can't play the video"
+msgstr "este sistema no puede reproducir el video"
+
+msgid "the player failed"
+msgstr "falló el reproductor"
+
+msgid "The video is HEVC (H.265). Only the 4K models can play it."
+msgstr "El video es HEVC (H.265). Solo lo reproducen los modelos 4K."
+
+msgid "The video is VP9. Only some Chromecast models can play it."
+msgstr "El video es VP9. Solo lo reproducen algunos modelos de Chromecast."
+
+msgid "The video is AV1. Only the newest models can play it."
+msgstr "El video es AV1. Solo lo reproducen los modelos más nuevos."
+
+msgid "The video is in a format that Chromecast can't play."
+msgstr "El video está en un formato que Chromecast no reproduce."
+
+msgid "The audio is DTS. Chromecast can't play it, so there may be no sound."
+msgstr "El audio es DTS. Chromecast no lo reproduce, así que puede no haber sonido."
+
+msgid "The audio is Dolby TrueHD. Chromecast can't play it, so there may be no sound."
+msgstr "El audio es Dolby TrueHD. Chromecast no lo reproduce, así que puede no haber sonido."
+
+msgid "It's an MKV file. Older Chromecast models may not open it."
+msgstr "Es un archivo MKV. Los Chromecast más viejos pueden no abrirlo."
+
+msgid "Chromecast can't open this type of file."
+msgstr "Chromecast no abre este tipo de archivo."
+
+msgid "This may not play on {}"
+msgstr "Puede que no se reproduzca en {}"
+
+msgid "Cast anyway"
+msgstr "Transmitir igual"
+
+msgid "This subtitle is made of images and can't be sent to the Chromecast"
+msgstr "Este subtítulo está hecho de imágenes y no se puede enviar al Chromecast"
+
+msgid "Couldn't send the file's subtitle to the Chromecast"
+msgstr "No se pudo enviar el subtítulo del archivo al Chromecast"
+
+msgid "The subtitles will be added when the torrent finishes downloading"
+msgstr "Los subtítulos se agregan cuando el torrent termine de descargarse"
+
+msgid "Saved. They'll be moved the next time you open Rustream."
+msgstr "Guardado. Se mueven la próxima vez que abras Rustream."
+
+msgid "Saved. They'll be deleted the next time you open Rustream."
+msgstr "Guardado. Se borran la próxima vez que abras Rustream."
+
+msgid "Saved. They'll stay in the previous folder."
+msgstr "Guardado. Quedan en la carpeta anterior."
+
+msgid "The previous folder has {} of torrents. What should happen to them?"
+msgstr "La carpeta anterior tiene {} de torrents. ¿Qué hacemos con ellos?"
+
+msgid "Leave them there"
+msgstr "Dejarlos ahí"
+
+msgid "Move them"
+msgstr "Moverlos"
+
+msgid "Delete them"
+msgstr "Borrarlos"
+
+msgid "Open a file…"
+msgstr "Abrir un archivo…"
+
+msgid "Open a video or a torrent"
+msgstr "Abrir un video o un torrent"
+
+msgid "Videos and torrents"
+msgstr "Videos y torrents"
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "That file isn't a Rustream backup."
+msgstr "Ese archivo no es una copia de seguridad de Rustream."
+
+msgid "This backup is from a newer version of Rustream. Update the app first."
+msgstr "Esta copia es de una versión más nueva de Rustream. Primero actualizá la app."
+
+msgid "Save the backup"
+msgstr "Guardar la copia de seguridad"
+
+msgid "Backup saved: {}"
+msgstr "Copia guardada: {}"
+
+msgid "Couldn't save the backup: {}"
+msgstr "No se pudo guardar la copia: {}"
+
+msgid "Choose a backup"
+msgstr "Elegir una copia de seguridad"
+
+msgid "Couldn't restore the backup: {}"
+msgstr "No se pudo restaurar la copia: {}"
+
+msgid "You've already watched everything here."
+msgstr "Ya viste todo lo que hay acá."
+
+msgid "Filling the screen"
+msgstr "Llenando la pantalla"
+
+msgid "Showing the whole picture"
+msgstr "Imagen completa"
+
+msgid "Audio delay: {}"
+msgstr "Retraso del audio: {}"
+
+msgid "Skip recap"
+msgstr "Saltar resumen"
+
+msgid "Skip intro"
+msgstr "Saltar intro"
+
+msgid "Skip credits"
+msgstr "Saltar créditos"
+
+msgid "Subtitles: {}"
+msgstr "Subtítulos: {}"
+
+msgid "Show"
+msgstr "Serie"
+
+msgid "Movie"
+msgstr "Película"
+
+msgid "Clear search history"
+msgstr "Borrar el historial de búsqueda"
+
+msgid "Drop the file to open it"
+msgstr "Soltá el archivo para abrirlo"
+
+msgid "New episodes"
+msgstr "Episodios nuevos"
+
+msgid "See all {}"
+msgstr "Ver los {}"
+
+msgid "Dismiss"
+msgstr "Descartar"
+
+msgid "Unwatched"
+msgstr "Sin ver"
+
+msgid "Director"
+msgstr "Dirección"
+
+msgid "Cast"
+msgstr "Reparto"
+
+msgid "Streams"
+msgstr "Fuentes"
+
+msgid "Similar titles"
+msgstr "Títulos parecidos"
+
+msgid "Next episode in {} s"
+msgstr "Siguiente episodio en {} s"
+
+msgid "Play now"
+msgstr "Ver ahora"
+
+msgid "Reset delay"
+msgstr "Quitar el retraso"
+
+msgid "PICTURE"
+msgstr "IMAGEN"
+
+msgid "Whole picture"
+msgstr "Imagen completa"
+
+msgid "Fill the screen"
+msgstr "Llenar la pantalla"
+
+msgid "No black bars; the edges are cropped"
+msgstr "Sin barras negras; se recortan los bordes"
+
+msgid "New episode notices"
+msgstr "Aviso de episodios nuevos"
+
+msgid "When a series in your library has a new episode, it's shown on Home and next to Calendar."
+msgstr "Cuando sale un episodio nuevo de una serie de tu biblioteca, se muestra en Inicio y al lado de Calendario."
+
+msgid "Play the next episode automatically"
+msgstr "Pasar solo al siguiente episodio"
+
+msgid "When an episode ends, the next one starts after 10 seconds. You can cancel it."
+msgstr "Al terminar un episodio, el siguiente empieza a los 10 segundos. Se puede cancelar."
+
+msgid "Enlarges the picture to remove the black bars. The edges are cropped."
+msgstr "Agranda la imagen para sacar las barras negras. Se recortan los bordes."
+
+msgid "Backup"
+msgstr "Copia de seguridad"
+
+msgid "Library, progress, addons and settings"
+msgstr "Biblioteca, progreso, complementos y ajustes"
+
+msgid "They're only stored on this computer. Save them to a file to keep a copy or move them to another one. The file includes your addon links, which may contain personal keys: don't share it."
+msgstr "Se guardan solo en esta computadora. Guardalos en un archivo para tener una copia o pasarlos a otra. El archivo incluye los enlaces de tus complementos, que pueden tener claves personales: no lo compartas."
+
+msgid "Export…"
+msgstr "Exportar…"
+
+msgid "Import…"
+msgstr "Importar…"
+
+msgid "Backup from {}: {} titles in the library and {} addons."
+msgstr "Copia del {}: {} títulos en la biblioteca y {} complementos."
+
+msgid "Restoring it replaces what you have now, and Rustream will close and open again. What you have now is kept in the \"before-restore\" folder."
+msgstr "Al restaurarla se reemplaza lo que tenés ahora, y Rustream se cierra y se vuelve a abrir. Lo de ahora queda guardado en la carpeta \"before-restore\"."
+
+msgid "Replace and restart"
+msgstr "Reemplazar y reiniciar"
+
+msgid "Date added"
+msgstr "Agregado"
+
+msgid "Last watched"
+msgstr "Último visto"
+
+msgid "Name"
+msgstr "Nombre"
+
+msgid "Some saved data was damaged and couldn't be recovered, so part of it starts empty. If you have a backup, you can restore it in Settings."
+msgstr "Había datos guardados dañados que no se pudieron recuperar, así que una parte empieza vacía. Si tenés una copia de seguridad, podés restaurarla en Ajustes."
+
+msgid "Some saved data was damaged. It was recovered from an automatic copy, so your latest changes may be missing."
+msgstr "Había datos guardados dañados. Se recuperaron de una copia automática, así que pueden faltar los últimos cambios."
+
+msgid "Night mode"
+msgstr "Modo noche"
+
+msgid "Night mode on"
+msgstr "Modo noche activado"
+
+msgid "Night mode off"
+msgstr "Modo noche desactivado"
+
+msgid "Louder voices, softer bangs"
+msgstr "Voces más claras, sin golpes de volumen"
+
+msgid "Makes quiet voices louder and softens loud sounds, to watch at a low volume."
+msgstr "Sube las voces bajas y suaviza los sonidos fuertes, para mirar a volumen bajo."
+
+msgid "Volume: {} %"
+msgstr "Volumen: {} %"
+
+msgid "No limit"
+msgstr "Sin límite"
+
+msgid "Download speed limit"
+msgstr "Límite de velocidad de bajada"
+
+msgid "If it's lower than what the video needs, playback stops to load."
+msgstr "Si es menor de lo que necesita el video, la reproducción se corta para cargar."
+
+msgid "Upload speed limit"
+msgstr "Límite de velocidad de subida"
+
+msgid "What you share with other people while a torrent is open."
+msgstr "Lo que compartís con otras personas mientras un torrent está abierto."
+
+msgid "this isn't a valid .torrent file"
+msgstr "este no es un archivo .torrent válido"

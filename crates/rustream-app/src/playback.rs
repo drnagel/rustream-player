@@ -25,16 +25,21 @@ use rustream_server::Server;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
 
 use crate::bridge::{self, PlayContext, PlayItem};
-use crate::i18n::{tr, trf};
+use crate::i18n::{tr, tr_error, trf};
 
 #[path = "playback_cast.rs"]
 mod cast_ui;
+#[path = "playback_extras.rs"]
+mod extras;
 #[path = "playback_tools.rs"]
 mod tools;
-use crate::settings::{Settings, SUBTITLES_OFF, SUB_BACKGROUNDS, SUB_COLORS};
+use crate::settings::{limit_bytes, Settings, SUBTITLES_OFF, SUB_BACKGROUNDS, SUB_COLORS};
+use crate::title_prefs::{self, AudioChoice};
 use crate::{AppWindow, Episode, PlayerState, SubLanguage, SubOption, TrackItem};
 
 const DEVICE: &str = "rustream";
+/// Un `.torrent` más grande que esto no lo es (los de temporadas enteras no llegan a 5 MB).
+const MAX_TORRENT_FILE: u64 = 20 * 1024 * 1024;
 /// Idiomas de subtítulos que se prefieren si nunca se eligió uno (claves de `LANGUAGES`): el de
 /// la interfaz primero.
 fn default_sub_languages() -> [&'static str; 2] {
@@ -67,6 +72,12 @@ struct Playback {
     /// Chromecast encontrados en la red y si se está buscando.
     cast_devices: Vec<crate::cast::Device>,
     cast_searching: bool,
+    /// El volumen cambió y todavía no se guardó.
+    volume_changed: bool,
+    /// Lo que se movió la rueda sin llegar a un 1 % de volumen.
+    wheel: f64,
+    /// Pantalla encendida, teclas multimedia, miniaturas y ventana flotante.
+    extras: extras::Extras,
 }
 
 /// Un subtítulo que ofrece un addon (por ejemplo, OpenSubtitles).
@@ -104,6 +115,8 @@ struct Session {
     subtitles_chosen: bool,
     /// Si ya se intentó cargar solo el subtítulo del idioma preferido.
     auto_sub_done: bool,
+    /// Si ya se eligió la pista de audio que se había elegido para este título.
+    audio_done: bool,
     /// Retraso de los subtítulos en segundos (vale solo para este video).
     sub_delay: f64,
     /// Opciones de subtítulos en el orden del menú (idioma preferido primero).
@@ -127,6 +140,8 @@ struct Session {
     magnet: Option<String>,
     /// Si ya se marcó como visto al pasar el porcentaje de Ajustes.
     marked_watched: bool,
+    /// Capítulos, retraso del audio y cuenta para el siguiente episodio.
+    extras: extras::VideoExtras,
 }
 
 impl Session {
@@ -150,6 +165,7 @@ impl Session {
             addon_subs: vec![],
             subtitles_chosen: false,
             auto_sub_done: false,
+            audio_done: false,
             sub_delay: 0.0,
             sub_options: vec![],
             sub_languages: vec![],
@@ -162,6 +178,7 @@ impl Session {
             failed: false,
             magnet: None,
             marked_watched: false,
+            extras: Default::default(),
         }
     }
 }
@@ -183,6 +200,9 @@ pub fn init(
         let _ = player.set_subtitle_scale(settings.subtitle_scale);
         state.set_sub_scale(settings.subtitle_scale as f32);
         state.set_sub_pos(settings.subtitle_position as i32);
+        let _ = player.set_volume(settings.volume);
+        let _ = player.set_night_mode(settings.night_mode);
+        state.set_night_mode(settings.night_mode);
     }
     PLAYBACK.with(|cell| {
         *cell.borrow_mut() = Some(Playback {
@@ -198,6 +218,9 @@ pub fn init(
             cast: None,
             cast_devices: Vec::new(),
             cast_searching: false,
+            volume_changed: false,
+            wheel: 0.0,
+            extras: Default::default(),
         })
     });
     with(|p| {
@@ -223,6 +246,10 @@ pub fn init(
             if status.duration > 0.0 {
                 let time = f64::from(fraction) * status.duration;
                 let _ = p.player.seek_to(time);
+                // La barra queda donde se soltó hasta que mpv informe la posición nueva.
+                if let Some(app) = p.app.upgrade() {
+                    app.global::<PlayerState>().set_position(fraction);
+                }
                 p.report_seek(time, status.duration);
             }
         });
@@ -241,13 +268,37 @@ pub fn init(
         });
     });
     state.on_set_volume(|volume| {
+        with(|p| p.set_volume(f64::from(volume)));
+    });
+    state.on_change_volume(|step| {
+        with(|p| p.change_volume(f64::from(step)));
+    });
+    state.on_wheel_volume(|pixels| {
+        #[cfg(target_os = "macos")]
+        let pixels = if crate::macos::natural_scrolling() {
+            -pixels
+        } else {
+            pixels
+        };
+        with(|p| p.wheel_volume(f64::from(pixels)));
+    });
+    state.on_toggle_night_mode(|| {
         with(|p| {
-            if let Some(cast) = &p.cast {
-                cast.session
-                    .send(crate::cast::Command::Volume(f64::from(volume)));
-                return;
-            }
-            let _ = p.player.set_volume(f64::from(volume) * 100.0);
+            let on = {
+                let mut settings = p.settings.borrow_mut();
+                settings.night_mode = !settings.night_mode;
+                let _ = settings.save();
+                settings.night_mode
+            };
+            p.apply_night_mode();
+            p.notify(
+                if on {
+                    tr("Night mode on")
+                } else {
+                    tr("Night mode off")
+                }
+                .to_string(),
+            );
         });
     });
     state.on_toggle_mute(|| {
@@ -258,11 +309,18 @@ pub fn init(
     state.on_set_speed(|speed| {
         with(|p| {
             let _ = p.player.set_speed(f64::from(speed));
+            if let Some(session) = &p.session {
+                let speed = (f64::from(speed) * 100.0).round() / 100.0;
+                title_prefs::edit(&session.context.meta_id, |prefs| {
+                    prefs.speed = (speed != 1.0).then_some(speed);
+                });
+            }
         });
     });
     state.on_select_audio(|id| {
         with(|p| {
             let _ = p.player.select_audio(i64::from(id));
+            p.remember_audio(i64::from(id));
             p.force_tracks_refresh();
         });
     });
@@ -362,6 +420,7 @@ pub fn init(
     state.on_next(next);
     cast_ui::connect(&state);
     tools::connect(&state);
+    extras::connect(&state);
 
     let timer = slint::Timer::default();
     timer.start(
@@ -391,6 +450,19 @@ pub fn settings_changed() {
         p.apply_sub_pos();
         p.apply_sub_style();
         p.apply_subtitle_language(false);
+        p.apply_fill();
+        p.apply_night_mode();
+        p.apply_limits();
+    });
+}
+
+/// Un archivo que se soltó sobre la ventana y no es un video: si hay algo reproduciéndose, se
+/// carga como subtítulos.
+pub fn add_subtitle_file(path: &std::path::Path) {
+    with(|p| {
+        if p.session.is_some() {
+            p.add_subtitle_file(path);
+        }
     });
 }
 
@@ -453,8 +525,38 @@ pub fn play_url(url: &str) {
         p.player.set_active(true);
         p.apply_subtitle_language(true);
         let _ = p.player.set_subtitle_delay(0.0);
-        let error = p.player.load(url).err().map(|e| e.to_string());
+        p.apply_speed();
+        let error = p.player.load(url).err().map(|e| tr_error(&e));
         p.show(error);
+    });
+}
+
+/// Lee un archivo `.torrent` y lo deja listo para reproducir por el servidor local.
+pub fn read_torrent_file(path: &std::path::Path) -> Result<crate::open_link::Link, String> {
+    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    if size > MAX_TORRENT_FILE {
+        return Err(tr("this isn't a valid .torrent file").into());
+    }
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let added = with(|p| p.server.as_ref().map(|s| s.add_torrent_file(&bytes))).flatten();
+    let (hash, name) = added
+        .ok_or(tr("the torrent server isn't running"))?
+        .map_err(|e| tr_error(&e))?;
+    Ok(crate::open_link::Link::Torrent {
+        hash,
+        trackers: vec![],
+        name,
+    })
+}
+
+/// Muestra el reproductor con un error, sin nada para reproducir.
+pub fn show_error(error: String) {
+    with(|p| {
+        p.stop_cast();
+        p.session = None;
+        let _ = p.player.stop();
+        p.player.set_active(true);
+        p.show(Some(error));
     });
 }
 
@@ -523,6 +625,35 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Cuánto se bajó de un archivo de un torrent: lo que dice el servidor si el torrent sigue
+/// abierto (y se anota) o, si no, lo último que se anotó.
+pub fn torrent_progress(hash: &str, file: Option<usize>) -> Option<f32> {
+    // `try_borrow`: el detalle se puede rearmar mientras playback está en uso.
+    let live = PLAYBACK.with(|cell| {
+        let p = cell.try_borrow().ok()?;
+        p.as_ref()?.server.as_ref()?.status(hash, file)
+    });
+    match live {
+        Some(status) if status.file_length > 0 => {
+            crate::downloads::record(hash, file, status.file_progress);
+            crate::downloads::get(hash, file).or(Some(status.file_progress as f32))
+        }
+        _ => crate::downloads::get(hash, file),
+    }
+}
+
+/// La clave de un torrent de una fuente (infoHash en hexadecimal y archivo).
+pub fn torrent_of(stream: &Stream) -> Option<(String, Option<usize>)> {
+    match &stream.source {
+        CoreSource::Torrent {
+            info_hash,
+            file_idx,
+            ..
+        } => Some((hex(info_hash), file_idx.map(usize::from))),
+        _ => None,
+    }
+}
+
 /// Reproduce una fuente guardada (por ejemplo, la última de un título de Seguir viendo).
 pub(crate) fn play_saved(item: PlayItem, context: PlayContext) {
     start(item, context);
@@ -531,14 +662,7 @@ pub(crate) fn play_saved(item: PlayItem, context: PlayContext) {
 fn start(item: PlayItem, context: PlayContext) {
     let server = with(|p| p.server.as_ref().map(|s| s.url().to_string())).flatten();
     let url = stream_url(&item.stream, server.as_deref());
-    let torrent = match &item.stream.source {
-        CoreSource::Torrent {
-            info_hash,
-            file_idx,
-            ..
-        } => Some((hex(info_hash), file_idx.map(usize::from))),
-        _ => None,
-    };
+    let torrent = torrent_of(&item.stream);
     let hints = FileHints {
         filename: item.stream.behavior_hints.filename.clone(),
         size: item.stream.behavior_hints.video_size,
@@ -583,7 +707,8 @@ fn start(item: PlayItem, context: PlayContext) {
         p.player.set_active(true);
         p.apply_subtitle_language(true);
         let _ = p.player.set_subtitle_delay(0.0);
-        let error = p.player.load(&url).err().map(|e| e.to_string());
+        p.apply_speed();
+        let error = p.player.load(&url).err().map(|e| tr_error(&e));
         p.show(error);
     });
 }
@@ -674,6 +799,15 @@ pub fn torrent_cache_dir() -> Option<std::path::PathBuf> {
     with(|p| p.server.as_ref().map(|s| s.cache_dir().to_path_buf())).flatten()
 }
 
+/// Terminó de mover o borrar lo que quedó en la carpeta anterior de la caché: no hay que repetirlo.
+pub fn old_cache_done() {
+    with(|p| {
+        let mut settings = p.settings.borrow_mut();
+        settings.old_cache = None;
+        let _ = settings.save();
+    });
+}
+
 /// Libera la caché de torrents (menos lo que se está reproduciendo). `done` recibe los bytes
 /// liberados, en otro hilo. Devuelve `false` si el servidor no está andando.
 pub fn clear_torrent_cache(done: impl FnOnce(u64) + Send + 'static) -> bool {
@@ -701,8 +835,14 @@ fn set_cursor_visible(window: &slint::Window, visible: bool) {
 }
 
 fn stop() {
+    crate::downloads::flush();
+    if let Some(app) = with(|p| p.app.upgrade()).flatten() {
+        extras::leave_mini(&app);
+    }
     let had_session = with(|p| {
         p.stop_cast();
+        p.stop_extras();
+        p.save_volume();
         p.current_url = None;
         let _ = p.player.stop();
         p.player.set_active(false);
@@ -718,15 +858,36 @@ fn stop() {
     }
 }
 
-/// Pasa al siguiente episodio: si el core ya eligió una fuente del mismo addon, la reproduce;
-/// si no, abre el episodio en el detalle para elegir una.
+/// La fuente del mismo addon con la que sigue el próximo episodio (ver `next_source.rs`).
+/// `playing` es el idioma del audio que suena.
+fn next_stream(
+    model: &rustream_env::model::DesktopModel,
+    playing: Option<&'static str>,
+) -> Option<Stream> {
+    let current = &model.player.selected.as_ref()?.stream;
+    let episode = model.player.next_video.as_ref()?.series_info.as_ref();
+    let Some(Loadable::Ready(streams)) = &model.player.next_streams.as_ref()?.content else {
+        return None;
+    };
+    let playable: Vec<Stream> = streams
+        .iter()
+        .filter(|s| is_playable(&s.source))
+        .cloned()
+        .collect();
+    let episode = episode.map(|i| (i.season, i.episode));
+    crate::next_source::pick(current, &playable, playing, episode).cloned()
+}
+
+/// Pasa al siguiente episodio: si hay una fuente como la que se está viendo, la reproduce; si no,
+/// abre el episodio en el detalle para elegir una.
 fn next() {
     let Some(context) = with(|p| p.session.as_ref().map(|s| s.context.clone())).flatten() else {
         return;
     };
+    let playing = with(|p| p.playing_language()).flatten();
     let next = with_model(|model| {
         let video = model.player.next_video.clone()?;
-        let stream = model.player.next_stream.clone();
+        let stream = next_stream(model, playing);
         let request = model
             .player
             .next_streams
@@ -738,9 +899,8 @@ fn next() {
     let Some((video, stream, request)) = next else {
         return;
     };
-    let playable = stream.as_ref().is_some_and(|s| is_playable(&s.source));
     match stream {
-        Some(stream) if playable => {
+        Some(stream) => {
             bridge::dispatch(actions::unload_player());
             let context = PlayContext {
                 video_id: video.id.clone(),
@@ -748,7 +908,7 @@ fn next() {
             };
             start(PlayItem { stream, request }, context);
         }
-        _ => {
+        None => {
             stop();
             with(|p| {
                 if let Some(app) = p.app.upgrade() {
@@ -765,7 +925,7 @@ fn next() {
 
 impl Playback {
     /// Muestra la pantalla del reproductor con los datos de la sesión.
-    fn show(&self, error: Option<String>) {
+    fn show(&mut self, error: Option<String>) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
@@ -782,6 +942,7 @@ impl Playback {
         state.set_has_next(false);
         state.set_next_label("".into());
         state.set_toast("".into());
+        state.set_cast_warning("".into());
         state.set_audio_tracks(ModelRc::default());
         state.set_sub_languages(ModelRc::default());
         state.set_sub_variant("".into());
@@ -797,6 +958,7 @@ impl Playback {
             .and_then(|s| episode_label(&s.context))
             .unwrap_or_default();
         state.set_episode(episode.into());
+        self.reset_extras(&state);
         app.set_page(2);
     }
 
@@ -808,15 +970,17 @@ impl Playback {
             return;
         }
         self.ticks += 1;
-        if self.ticks % 4 == 0 {
+        if self.ticks.is_multiple_of(4) {
             // Por si cambió el tamaño de la ventana con los controles a la vista.
             self.update_sub_lift();
+            self.save_volume();
         }
         let state = app.global::<PlayerState>();
         // También cambia con el botón verde de la ventana, así que se lee de la ventana.
         state.set_fullscreen(app.window().is_fullscreen());
         if self.cast.is_some() {
             self.cast_tick(&app);
+            self.tick_extras(&app, None);
             return;
         }
         let status = self.player.status();
@@ -842,7 +1006,7 @@ impl Playback {
             .into(),
         );
 
-        let every_second = self.ticks % 4 == 0;
+        let every_second = self.ticks.is_multiple_of(4);
         let Some(session) = self.session.as_mut() else {
             state.set_torrent_info("".into());
             return;
@@ -853,6 +1017,11 @@ impl Playback {
             .torrent
             .as_ref()
             .and_then(|(hash, file)| self.server.as_ref()?.status(hash, *file));
+        if let (Some((hash, file)), Some(status)) = (&session.torrent, &torrent_status) {
+            if every_second {
+                crate::downloads::record(hash, *file, status.file_progress);
+            }
+        }
         if every_second || self.ticks == 1 {
             let info = match (&session.torrent, &torrent_status) {
                 (Some(_), Some(status)) => torrent_info(status),
@@ -866,11 +1035,18 @@ impl Playback {
 
         // mpv vuelve a quedar inactivo si no pudo abrir la fuente: mostrar el error en lugar de
         // "Cargando…" para siempre.
-        if !status.idle {
+        // Si falla enseguida (un archivo dañado), nunca se lo ve abierto: lo dice el evento de mpv.
+        let load_error = self.player.take_load_error();
+        if load_error.is_none() && !status.idle {
             session.opened = true;
-        } else if session.opened && !session.failed && !status.eof {
+        } else if (load_error.is_some() || session.opened) && !session.failed && !status.eof {
             session.failed = true;
             let message = match (&session.torrent, &torrent_status) {
+                (None, _) if load_error.is_some() => {
+                    let reason = load_error.map_or(String::new(), |e| tr_error(&e));
+                    state.set_error(trf("Couldn't play: {}", &[&reason]).into());
+                    return;
+                }
                 (Some(_), None) => {
                     tr("Couldn't play: no peers were found for this torrent. Try another stream (with more seeders).")
                 }
@@ -941,6 +1117,10 @@ impl Playback {
             session.ended = false;
             state.set_ended(false);
         }
+        self.tick_extras(&app, Some(&status));
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
 
         let core = session.core;
         if every_second {
@@ -993,11 +1173,20 @@ impl Playback {
 
     /// Pistas de audio y subtítulos: los del archivo más los de los addons.
     fn refresh_tracks(&mut self, app: &AppWindow) {
-        let tracks = self.player.tracks();
+        let mut tracks = self.player.tracks();
         let preferred = self.preferred_language();
         let Some(session) = self.session.as_mut() else {
             return;
         };
+        // La pista de audio elegida antes para este título (mpv solo sabe elegir por idioma).
+        if !session.audio_done && tracks.iter().any(|t| t.kind == TrackKind::Audio) {
+            session.audio_done = true;
+            let choice = title_prefs::get(&session.context.meta_id).audio;
+            if let Some(id) = choice.and_then(|choice| pick_audio(&tracks, &choice)) {
+                let _ = self.player.select_audio(id);
+                tracks = self.player.tracks();
+            }
+        }
         // El subtítulo que se estaba descargando ya está (o no llegó en 20 s).
         if let Some((url, since)) = &session.sub_loading {
             let arrived = tracks
@@ -1030,10 +1219,15 @@ impl Playback {
             .iter()
             .filter(|t| t.kind == TrackKind::Audio)
             .enumerate()
-            .map(|(n, t)| TrackItem {
-                id: t.id as i32,
-                label: track_label(t, n + 1).into(),
-                selected: t.selected,
+            .map(|(n, t)| {
+                let flag = track_flag(t);
+                TrackItem {
+                    id: t.id as i32,
+                    label: track_label(t, n + 1).into(),
+                    selected: t.selected,
+                    has_flag: flag.is_some(),
+                    flag: flag.unwrap_or_default(),
+                }
             })
             .collect();
 
@@ -1046,6 +1240,8 @@ impl Playback {
                     language.selected |= option.selected;
                 }
                 None => languages.push(SubLanguage {
+                    has_flag: language_flag(&option.language).is_some(),
+                    flag: language_flag(&option.language).unwrap_or_default(),
                     name: option.language.clone(),
                     count: 1,
                     selected: option.selected,
@@ -1160,9 +1356,113 @@ impl Playback {
         }
     }
 
-    /// El idioma de subtítulos preferido, como se muestra (o [`SUBTITLES_OFF`]).
+    /// Volumen de 0 a 1 (hasta 1,3): el del Chromecast, si se está transmitiendo.
+    fn set_volume(&mut self, volume: f64) {
+        if let Some(cast) = &self.cast {
+            cast.session
+                .send(crate::cast::Command::Volume(volume.min(1.0)));
+        } else {
+            let volume = (volume * 100.0).round().clamp(0.0, 130.0);
+            let _ = self.player.set_volume(volume);
+            self.settings.borrow_mut().volume = volume;
+            self.volume_changed = true;
+        }
+        if let Some(app) = self.app.upgrade() {
+            let state = app.global::<PlayerState>();
+            state.set_volume(volume as f32);
+            state.set_muted(false);
+        }
+    }
+
+    /// Sube o baja el volumen (teclas y rueda del mouse), con aviso en pantalla.
+    fn change_volume(&mut self, step: f64) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let max = if self.cast.is_some() { 1.0 } else { 1.3 };
+        let current = f64::from(app.global::<PlayerState>().get_volume());
+        let volume = (((current + step) * 100.0).round() / 100.0).clamp(0.0, max);
+        self.set_volume(volume);
+        self.notify(trf("Volume: {} %", &[&(volume * 100.0).round()]));
+    }
+
+    /// Volumen con la rueda: un paso de la rueda (60 px) es un 5 %. Un trackpad manda muchos
+    /// movimientos chicos, así que se juntan hasta llegar a un 1 %.
+    fn wheel_volume(&mut self, pixels: f64) {
+        if self.wheel * pixels < 0.0 {
+            self.wheel = 0.0;
+        }
+        self.wheel += pixels / 12.0;
+        let percent = self.wheel.trunc();
+        if percent != 0.0 {
+            self.wheel -= percent;
+            self.change_volume(percent / 100.0);
+        }
+    }
+
+    /// Guarda el volumen si cambió (no en cada paso de la rueda).
+    fn save_volume(&mut self) {
+        if std::mem::take(&mut self.volume_changed) {
+            let _ = self.settings.borrow().save();
+        }
+    }
+
+    fn apply_night_mode(&self) {
+        let on = self.settings.borrow().night_mode;
+        let _ = self.player.set_night_mode(on);
+        if let Some(app) = self.app.upgrade() {
+            app.global::<PlayerState>().set_night_mode(on);
+            app.set_night_mode(on);
+        }
+    }
+
+    /// Límites de velocidad de los torrents: se aplican en el momento.
+    fn apply_limits(&self) {
+        if let Some(server) = &self.server {
+            let settings = self.settings.borrow();
+            server.set_limits(
+                limit_bytes(settings.download_limit),
+                limit_bytes(settings.upload_limit),
+            );
+        }
+    }
+
+    /// Velocidad con la que se venía viendo este título (un enlace pegado, siempre normal).
+    fn apply_speed(&self) {
+        let id = self.session.as_ref().map(|s| s.context.meta_id.as_str());
+        let speed = id.and_then(|id| title_prefs::get(id).speed);
+        let _ = self.player.set_speed(speed.unwrap_or(1.0));
+    }
+
+    /// Guarda la pista de audio elegida, para los demás episodios.
+    fn remember_audio(&mut self, id: i64) {
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        session.audio_done = true;
+        let tracks = self.player.tracks();
+        let track = tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Audio && t.id == id);
+        let choice = track
+            .map(|t| AudioChoice {
+                language: track_language(t).map(str::to_string),
+                title: t.title.clone(),
+            })
+            .filter(|c| c.language.is_some() || c.title.is_some());
+        if choice.is_some() {
+            title_prefs::edit(&session.context.meta_id, |prefs| prefs.audio = choice);
+        }
+    }
+
+    /// El idioma de subtítulos preferido, como se muestra (o [`SUBTITLES_OFF`]): el elegido para
+    /// este título o, si no, el de Ajustes.
     fn preferred_language(&self) -> Option<String> {
-        let saved = self.settings.borrow().subtitle_language.clone()?;
+        let title = self
+            .session
+            .as_ref()
+            .and_then(|s| title_prefs::get(&s.context.meta_id).subtitles);
+        let saved = title.or_else(|| self.settings.borrow().subtitle_language.clone())?;
         Some(if saved == SUBTITLES_OFF {
             saved
         } else {
@@ -1179,9 +1479,14 @@ impl Playback {
         if language.is_empty() {
             return;
         }
+        let language = language_key(language).unwrap_or(language);
+        if let Some(session) = &self.session {
+            title_prefs::edit(&session.context.meta_id, |prefs| {
+                prefs.subtitles = Some(language.to_string());
+            });
+        }
         {
             let mut settings = self.settings.borrow_mut();
-            let language = language_key(language).unwrap_or(language);
             if settings.subtitle_language.as_deref() == Some(language) {
                 return;
             }
@@ -1202,14 +1507,22 @@ impl Playback {
             _ => default_sub_languages().to_vec(),
         };
         let codes: Vec<&str> = names.iter().flat_map(|n| language_codes(n)).collect();
-        // Audio: el idioma elegido en Ajustes o, si no hay, el que el archivo marca por defecto.
-        let audio = self
-            .settings
-            .borrow()
-            .audio_language
-            .as_deref()
-            .map(language_codes)
-            .unwrap_or_default();
+        // Audio: el idioma elegido para este título, el de Ajustes o, si no hay, el que el archivo
+        // marca por defecto.
+        let title = self
+            .session
+            .as_ref()
+            .and_then(|s| title_prefs::get(&s.context.meta_id).audio?.language)
+            .map(|language| language_codes(base_language(&language)))
+            .filter(|codes| !codes.is_empty());
+        let audio = title.unwrap_or_else(|| {
+            self.settings
+                .borrow()
+                .audio_language
+                .as_deref()
+                .map(language_codes)
+                .unwrap_or_default()
+        });
         let _ = self
             .player
             .set_preferred_languages(&audio.join(","), &codes.join(","));
@@ -1500,8 +1813,65 @@ fn track_label(track: &rustream_player::Track, n: usize) -> String {
     parts.join(" · ")
 }
 
-/// Las opciones de subtítulos: pistas del archivo y subtítulos de los addons (uno cargado en
-/// mpv aparece una sola vez, con su pista).
+/// "Spanish (Latin America)" → "Spanish".
+fn base_language(language: &str) -> &str {
+    language.split(" (").next().unwrap_or(language)
+}
+
+/// La pista que más se parece a la elegida antes para el mismo título: mismo idioma y nombre;
+/// si no, el mismo idioma; si no, otra variante de ese idioma.
+fn pick_audio(tracks: &[rustream_player::Track], choice: &AudioChoice) -> Option<i64> {
+    let audio = || tracks.iter().filter(|t| t.kind == TrackKind::Audio);
+    let same_title = |t: &&rustream_player::Track| t.title == choice.title;
+    let Some(wanted) = choice.language.as_deref() else {
+        return audio()
+            .find(|t| choice.title.is_some() && same_title(t))
+            .map(|t| t.id);
+    };
+    let exact = |t: &&rustream_player::Track| track_language(t) == Some(wanted);
+    audio()
+        .find(|t| exact(t) && same_title(t))
+        .or_else(|| audio().find(exact))
+        .or_else(|| {
+            audio().find(|t| {
+                track_language(t).is_some_and(|l| base_language(l) == base_language(wanted))
+            })
+        })
+        .map(|t| t.id)
+}
+
+/// La bandera de una pista de audio, por su idioma.
+fn track_flag(track: &rustream_player::Track) -> Option<slint::Image> {
+    track_language(track).and_then(crate::flags::of_language)
+}
+
+/// El idioma de una pista de audio (una clave de [`LANGUAGES`]). En español y portugués el título
+/// dice si es latino o de Brasil ("Latin American", "Brazilian").
+fn track_language(track: &rustream_player::Track) -> Option<&'static str> {
+    let code = track.lang.as_deref()?.to_ascii_lowercase();
+    let key = LANGUAGES
+        .iter()
+        .find(|(_, codes)| codes.contains(&code.as_str()))?
+        .0;
+    let title = track.title.as_deref().unwrap_or_default().to_lowercase();
+    Some(match key {
+        "Spanish"
+            if title.contains("latin") || matches!(code.as_str(), "es-419" | "es-mx" | "ea") =>
+        {
+            "Spanish (Latin America)"
+        }
+        "Portuguese" if title.contains("brazil") || title.contains("brasil") => {
+            "Portuguese (Brazil)"
+        }
+        key => key,
+    })
+}
+
+/// La bandera de un idioma tal como se muestra ("Español").
+fn language_flag(name: &str) -> Option<slint::Image> {
+    language_key(name).and_then(crate::flags::of_language)
+}
+
 /// Cuánto se espera a que se descargue un subtítulo de un addon.
 const SUB_LOADING_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -1565,6 +1935,8 @@ fn show_subtitle_choice(state: &PlayerState, session: &Session, preferred: Optio
     }
 }
 
+/// Las opciones de subtítulos: pistas del archivo y subtítulos de los addons (uno cargado en
+/// mpv aparece una sola vez, con su pista).
 fn subtitle_options(tracks: &[rustream_player::Track], addon_subs: &[AddonSub]) -> Vec<SubOption> {
     let mut options = vec![];
     let subs = tracks.iter().filter(|t| t.kind == TrackKind::Subtitle);
@@ -1740,6 +2112,41 @@ fn language_codes(name: &str) -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picks_the_same_audio_track() {
+        let track = |id, lang: &str, title: &str| rustream_player::Track {
+            id,
+            kind: TrackKind::Audio,
+            title: (!title.is_empty()).then(|| title.to_string()),
+            lang: (!lang.is_empty()).then(|| lang.to_string()),
+            codec: None,
+            selected: false,
+            external: None,
+        };
+        let choice = |language: &str, title: &str| AudioChoice {
+            language: (!language.is_empty()).then(|| language.to_string()),
+            title: (!title.is_empty()).then(|| title.to_string()),
+        };
+        let tracks = [
+            track(1, "eng", ""),
+            track(2, "spa", "Castellano"),
+            track(3, "spa", "Latin American"),
+            track(4, "eng", "Commentary"),
+        ];
+        let pick = |language, title| pick_audio(&tracks, &choice(language, title));
+        assert_eq!(pick("Spanish (Latin America)", "Latino 5.1"), Some(3));
+        assert_eq!(pick("Spanish", "Castellano"), Some(2));
+        assert_eq!(pick("English", "Commentary"), Some(4));
+        assert_eq!(pick("English", "Stereo"), Some(1));
+        assert_eq!(pick("Japanese", ""), None);
+        assert_eq!(pick("", "Commentary"), Some(4));
+        // Si el episodio solo trae otra variante del idioma, sirve.
+        assert_eq!(
+            pick_audio(&tracks[..2], &choice("Spanish (Latin America)", "")),
+            Some(2)
+        );
+    }
 
     #[test]
     fn languages() {

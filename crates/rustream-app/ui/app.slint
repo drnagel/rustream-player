@@ -1,7 +1,8 @@
 // Rustream Player — ventana principal. Los datos los llena el código Rust desde stremio-core.
 
 import { Theme, Icons, Icon } from "theme.slint";
-import { Title, CatalogRow, StreamSource, StreamGroup, Episode, AddonInfo, TrackItem, SubLanguage, SubOption, CalendarDay, CalendarEpisode } from "types.slint";
+import { PillButton, ScrollMemory } from "widgets.slint";
+import { Title, CatalogRow, LangFlag, StreamSource, StreamGroup, Episode, AddonInfo, TrackItem, SubLanguage, SubOption, CalendarDay, CalendarEpisode, Suggestion } from "types.slint";
 import { AddonsPage } from "addons.slint";
 import { SettingsPage } from "settings.slint";
 import { AboutPage } from "about.slint";
@@ -17,11 +18,16 @@ import "fonts/PlusJakartaSans-SemiBold.ttf";
 import "fonts/PlusJakartaSans-Bold.ttf";
 import "fonts/PlusJakartaSans-ExtraBold.ttf";
 
-export { Title, CatalogRow, StreamSource, StreamGroup, Episode, AddonInfo, TrackItem, SubLanguage, SubOption, CalendarDay, CalendarEpisode, PlayerState }
+export { Title, CatalogRow, LangFlag, StreamSource, StreamGroup, Episode, AddonInfo, TrackItem, SubLanguage, SubOption, CalendarDay, CalendarEpisode, Suggestion, PlayerState, ScrollMemory }
 
 component SearchBox inherits Rectangle {
     in-out property <string> text <=> input.text;
     callback accepted(string);
+    /// Cambió el texto o entró el cursor (para las sugerencias).
+    callback edited(string);
+    /// Flechas (-1 / 1) y Escape (0) con las sugerencias abiertas.
+    callback step(int);
+    public function leave() { input.clear-focus(); }
     height: 40px;
     width: 380px;
     border-radius: 20px;
@@ -45,14 +51,217 @@ component SearchBox inherits Rectangle {
                 vertical-alignment: center;
                 single-line: true;
                 accepted => { root.accepted(self.text); }
+                edited => { root.edited(self.text); }
+                changed has-focus => {
+                    if (self.has-focus) {
+                        root.edited(self.text);
+                    }
+                }
+                key-pressed(event) => {
+                    if (event.text == Key.DownArrow) {
+                        root.step(1);
+                        return accept;
+                    }
+                    if (event.text == Key.UpArrow) {
+                        root.step(-1);
+                        return accept;
+                    }
+                    if (event.text == Key.Escape) {
+                        root.step(0);
+                        return accept;
+                    }
+                    reject
+                }
             }
             Text {
                 visible: input.text == "";
                 x: 0;
-                text: @tr("Search movies and series…");
+                text: @tr("Search or paste a magnet link…");
                 color: Theme.muted;
                 font-size: 14px;
                 vertical-alignment: center;
+            }
+        }
+    }
+}
+
+/// Botón "Abrir enlace" (al lado de la búsqueda): un panel para pegar un magnet, un infoHash o
+/// la URL de un video y reproducirlo.
+component OpenLinkButton inherits Rectangle {
+    callback open(string) -> bool;
+    callback open-file();
+    property <bool> invalid;
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    background: ta.has-hover || popup.is-open ? #ffffff1f : Theme.card;
+    Icon {
+        d: Icons.link;
+        size: 18px;
+        tint: ta.has-hover || popup.is-open ? Theme.text : Theme.muted;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.invalid = false;
+            popup.show();
+        }
+    }
+    popup := PopupWindow {
+        x: 0;
+        y: root.height + 8px;
+        width: 460px;
+        height: panel.preferred-height;
+        close-policy: close-on-click-outside;
+        panel := Rectangle {
+            border-radius: 14px;
+            background: Theme.popup;
+            border-width: 1px;
+            border-color: Theme.popup-border;
+            drop-shadow-blur: 18px;
+            drop-shadow-color: #00000090;
+            VerticalLayout {
+                padding: 18px;
+                spacing: 12px;
+                Text {
+                    text: @tr("Open a link");
+                    color: Theme.text;
+                    font-size: 15px;
+                    font-weight: 700;
+                }
+                Text {
+                    text: @tr("Paste a magnet link, an infoHash or a video URL, or open a video or a .torrent file from this computer.");
+                    color: Theme.text-2;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+                Rectangle {
+                    height: 40px;
+                    border-radius: 10px;
+                    background: #ffffff0d;
+                    border-width: 1px;
+                    border-color: root.invalid ? #ff6b6b : link-input.has-focus ? Theme.focus : #ffffff1a;
+                    link-input := TextInput {
+                        x: 12px;
+                        width: parent.width - 24px;
+                        color: Theme.text;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                        single-line: true;
+                        init => { self.focus(); }
+                        edited => { root.invalid = false; }
+                        accepted => { play-btn.clicked(); }
+                    }
+                    if link-input.text == "": Text {
+                        x: 12px;
+                        text: "magnet:?xt=urn:btih:…";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    if root.invalid: Text {
+                        text: @tr("That isn't a magnet link, an infoHash or a URL.");
+                        color: #ff8a80;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                    }
+                    if !root.invalid: Rectangle { horizontal-stretch: 1; }
+                    PillButton {
+                        label: @tr("Open a file…");
+                        icon: Icons.folder;
+                        primary: false;
+                        clicked => {
+                            root.open-file();
+                            popup.close();
+                        }
+                    }
+                    play-btn := PillButton {
+                        label: @tr("Play");
+                        icon: Icons.play;
+                        clicked => {
+                            if (root.open(link-input.text)) {
+                                link-input.text = "";
+                                popup.close();
+                            } else {
+                                root.invalid = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Las sugerencias de la búsqueda, debajo del campo.
+component SuggestionList inherits Rectangle {
+    in property <[Suggestion]> items;
+    // La elegida con las flechas (-1 = ninguna).
+    in property <int> current;
+    in property <bool> can-clear;
+    callback choose(Suggestion);
+    callback clear();
+    height: list.preferred-height;
+    border-radius: 14px;
+    background: #1d1829;
+    border-width: 1px;
+    border-color: Theme.popup-border;
+    drop-shadow-blur: 18px;
+    drop-shadow-color: #00000090;
+    // Los clics entre filas no llegan a lo de atrás.
+    TouchArea { }
+    list := VerticalLayout {
+        padding: 6px;
+        for item[i] in root.items: Rectangle {
+            height: 38px;
+            border-radius: 8px;
+            background: i == root.current ? Theme.selected : item-ta.has-hover ? #ffffff14 : transparent;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 10px;
+                Icon {
+                    d: item.id == "" ? Icons.history : Icons.search;
+                    size: 15px;
+                    tint: Theme.muted;
+                    y: (parent.height - self.height) / 2;
+                }
+                Text {
+                    text: item.text;
+                    color: Theme.text;
+                    font-size: 14px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                if item.detail != "": Text {
+                    text: item.detail;
+                    color: Theme.muted;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+            }
+            item-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.choose(item); }
+            }
+        }
+        if root.can-clear: Rectangle {
+            height: 34px;
+            Text {
+                text: @tr("Clear search history");
+                color: clear-ta.has-hover ? Theme.text : Theme.muted;
+                font-size: 12px;
+                font-weight: 600;
+            }
+            clear-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.clear(); }
             }
         }
     }
@@ -65,8 +274,11 @@ export component AppWindow inherits Window {
     preferred-height: 820px;
     // Con zoom, el mínimo queda igual en la pantalla (si no, la ventana crecería al hacer zoom).
     in property <float> zoom-factor: 1;
-    min-width: 960px / max(1, root.zoom-factor);
-    min-height: 600px / max(1, root.zoom-factor);
+    // La ventana flotante del reproductor es más chica y queda siempre visible.
+    in property <bool> mini;
+    always-on-top: root.mini;
+    min-width: (root.mini ? 320px : 960px) / max(1, root.zoom-factor);
+    min-height: (root.mini ? 180px : 600px) / max(1, root.zoom-factor);
     background: Theme.bg;
 
     in-out property <int> nav: 0;
@@ -75,7 +287,6 @@ export component AppWindow inherits Window {
     in-out property <int> page: 0;
     /// Avisa cada cambio de pantalla (para el historial de atrás / adelante).
     callback page-changed(int);
-    changed page => { root.page-changed(root.page); }
     // A qué pantalla vuelve el detalle.
     in-out property <int> return-page: 0;
 
@@ -87,6 +298,23 @@ export component AppWindow inherits Window {
     in-out property <string> search-query;
     in property <[CatalogRow]> search-rows;
     in property <string> search-status;
+    // Lo que se buscó (el campo puede cambiar después).
+    in property <string> searched;
+    in property <[Suggestion]> suggestions;
+    callback search-edited(string);
+    callback choose-suggestion(Suggestion);
+    callback clear-search-history();
+    property <bool> suggesting;
+    property <int> suggestion: -1;
+    changed page => {
+        root.suggesting = false;
+        root.page-changed(root.page);
+    }
+    // Episodios nuevos de la biblioteca: los primeros y cuántos son.
+    in property <[CalendarEpisode]> new-episodes;
+    in property <int> new-episodes-count;
+    callback dismiss-notices();
+    in-out property <string> data-notice;
 
     // Detalle
     in property <Title> selected;
@@ -96,6 +324,8 @@ export component AppWindow inherits Window {
     in property <int> selected-season;
     in property <[Episode]> episodes;
     in property <string> selected-episode;
+    in property <string> episode-number;
+    in property <string> episode-name;
     in-out property <bool> show-sources;
     in property <[StreamGroup]> stream-groups;
     in property <[string]> qualities;
@@ -111,6 +341,15 @@ export component AppWindow inherits Window {
     callback toggle-watched();
     callback toggle-episode-watched(Episode);
     callback toggle-season-watched();
+    // Reparto, dirección y títulos parecidos.
+    in property <[string]> directors;
+    in property <[string]> cast-names;
+    callback search-person(string);
+    in property <[Title]> similar;
+    in-out property <bool> show-similar;
+    callback similar-toggled();
+    callback open-similar(Title);
+    callback detail-back();
 
     // Descubrir
     in property <[string]> discover-types;
@@ -147,12 +386,29 @@ export component AppWindow inherits Window {
     in property <int> library-filter;
     in property <string> library-status;
     callback select-library-filter(int);
+    in property <[string]> library-sorts;
+    in property <int> library-sort;
+    in property <bool> library-unwatched;
+    callback select-library-sort(int);
+    callback toggle-library-unwatched();
 
     callback open-title(Title);
     /// "Seguir viendo": retomar con la última fuente, o quitarlo de la fila.
     callback resume-title(Title);
     callback dismiss-title(Title);
     callback search(string);
+    /// Reproduce un enlace pegado (magnet, infoHash o URL de video). `false` si no es un enlace.
+    callback open-link(string) -> bool;
+    /// Elegir un video de esta computadora.
+    callback open-file();
+    /// Se soltó un archivo sobre la ventana / hay uno encima.
+    callback drop-file(string);
+    in property <bool> dropping;
+    // A qué pantalla vuelve el reproductor (el detalle, o la de antes si se abrió un enlace).
+    in-out property <int> player-return-page: 1;
+    // Lo que muestra el reproductor cuando se abrió un enlace (no pisa el título del detalle).
+    in property <Title> link-item;
+    in-out property <bool> playing-link;
     callback select-season(int);
     callback select-episode(Episode);
     callback play-stream(StreamSource);
@@ -176,6 +432,29 @@ export component AppWindow inherits Window {
     in property <bool> links-supported;
     in property <string> settings-status;
     in property <bool> settings-status-error;
+    in property <string> settings-status-at;
+    in property <string> old-cache-usage;
+    in property <int> old-cache-choice;
+    callback choose-old-cache(int);
+    in property <bool> auto-next;
+    in property <bool> fill-screen;
+    in property <bool> night-mode;
+    in property <[string]> download-limit-options;
+    in property <int> download-limit-index;
+    callback select-download-limit(int);
+    in property <[string]> upload-limit-options;
+    in property <int> upload-limit-index;
+    callback select-upload-limit(int);
+    in property <bool> episode-notices;
+    callback set-option(string, bool);
+    in property <bool> backup-chosen;
+    in property <string> backup-date;
+    in property <int> backup-titles;
+    in property <int> backup-addons;
+    callback export-backup();
+    callback choose-backup();
+    callback restore-backup();
+    callback cancel-backup();
     in property <int> cache-size;
     in property <int> idle-time;
     callback set-stremio-links(bool);
@@ -228,13 +507,24 @@ export component AppWindow inherits Window {
     callback set-check-updates(bool);
     callback open-url(string);
 
+    // Resplandor violeta arriba a la derecha (un solo degradado; no se dibuja en el reproductor).
+    if root.page != 2: Rectangle {
+        x: root.width - self.width * 0.62;
+        y: -self.height * 0.55;
+        width: 1100px;
+        height: 900px;
+        background: @radial-gradient(circle, Theme.glow 0%, Theme.glow.transparentize(0.6) 35%, transparent 70%);
+    }
     // Mientras se reproduce se oculta el resto de la interfaz: el video ocupa toda la ventana.
     Rectangle {
         visible: root.page != 2;
         HorizontalLayout {
             Sidebar {
                 nav <=> root.nav;
+                new-episodes: root.new-episodes-count;
                 navigate(i) => {
+                    // Desde la barra lateral, cada pantalla empieza arriba.
+                    ScrollMemory.forget(i == 0 ? "0" : i == 1 ? "7" : i == 2 ? "6" : i == 3 ? "4" : i == 4 ? "5" : "9");
                     if (i == 0) {
                         root.page = 0;
                     } else if (i == 1) {
@@ -258,16 +548,48 @@ export component AppWindow inherits Window {
                     padding-left: 28px;
                     padding-right: 28px;
                     spacing: 16px;
-                    SearchBox {
+                    Rectangle { horizontal-stretch: 1; }
+                    search-box := SearchBox {
                         text <=> root.search-query;
+                        edited(q) => {
+                            root.suggestion = -1;
+                            root.suggesting = true;
+                            root.search-edited(q);
+                        }
+                        step(n) => {
+                            if (n == 0) {
+                                root.suggesting = false;
+                            } else if (root.suggesting && root.suggestions.length > 0) {
+                                root.suggestion = clamp(root.suggestion + n, -1, root.suggestions.length - 1);
+                            }
+                        }
                         accepted(q) => {
+                            let chosen = root.suggesting && root.suggestion >= 0 && root.suggestion < root.suggestions.length;
+                            root.suggesting = false;
+                            if (chosen) {
+                                root.choose-suggestion(root.suggestions[root.suggestion]);
+                                return;
+                            }
                             if (q != "") {
-                                root.search(q);
-                                root.page = 3;
+                                if (root.open-link(q)) {
+                                    root.search-query = "";
+                                } else {
+                                    root.search(q);
+                                    root.page = 3;
+                                }
                             }
                         }
                     }
-                    Rectangle { horizontal-stretch: 1; }
+                    OpenLinkButton {
+                        open(text) => { return root.open-link(text); }
+                        open-file => { root.open-file(); }
+                    }
+                    // Lado derecho, con el mismo estiramiento que el izquierdo: la búsqueda queda
+                    // centrada (si aparece el aviso de versión nueva, se corre un poco, sin
+                    // taparlo).
+                    HorizontalLayout {
+                    horizontal-stretch: 1;
+                    alignment: end;
                     // Aviso de versión nueva
                     if root.update-banner: Rectangle {
                         height: 40px;
@@ -323,12 +645,61 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
+                    }
+                }
+                // Aviso de que había datos dañados al abrir.
+                if root.data-notice != "": HorizontalLayout {
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    padding-bottom: 12px;
+                    Rectangle {
+                        border-radius: 12px;
+                        background: Theme.card;
+                        border-width: 1px;
+                        border-color: #e0a94a;
+                        HorizontalLayout {
+                            padding: 10px;
+                            padding-left: 16px;
+                            spacing: 12px;
+                            Text {
+                                horizontal-stretch: 1;
+                                text: root.data-notice;
+                                color: Theme.text;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                                vertical-alignment: center;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 28px;
+                                    height: 28px;
+                                    border-radius: 14px;
+                                    background: notice-ta.has-hover ? #ffffff1f : transparent;
+                                    Icon { d: Icons.close; size: 14px; tint: Theme.muted; }
+                                    notice-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.data-notice = ""; }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 Rectangle {
                     vertical-stretch: 1;
                     if root.page == 0: HomePage {
                         rows: root.rows;
                         status: root.home-status;
+                        new-episodes: root.new-episodes;
+                        new-episodes-count: root.new-episodes-count;
+                        open-episode(ep) => { root.open-calendar-episode(ep); }
+                        open-calendar => {
+                            root.nav = 5;
+                            root.page = 9;
+                            root.open-calendar();
+                        }
+                        dismiss-notices => { root.dismiss-notices(); }
                         open(t) => {
                             root.return-page = 0;
                             root.page = 1;
@@ -337,13 +708,14 @@ export component AppWindow inherits Window {
                         resume(t) => { root.resume-title(t); }
                         dismiss(t) => { root.dismiss-title(t); }
                         see-all(i) => {
+                            ScrollMemory.forget("7");
                             root.see-all(i);
                             root.nav = 1;
                             root.page = 7;
                         }
                     }
                     if root.page == 3: SearchPage {
-                        query: root.search-query;
+                        query: root.searched;
                         rows: root.search-rows;
                         status: root.search-status;
                         open(t) => {
@@ -363,9 +735,19 @@ export component AppWindow inherits Window {
                         status: root.discover-status;
                         can-load-more: root.discover-can-load-more;
                         loading-more: root.discover-loading-more;
-                        select-type(i) => { root.select-discover-type(i); }
-                        select-catalog(i) => { root.select-discover-catalog(i); }
-                        select-genre(i) => { root.select-discover-genre(i); }
+                        select-type(i) => {
+                            // Con otro filtro, la lista empieza arriba.
+                            ScrollMemory.forget("7");
+                            root.select-discover-type(i);
+                        }
+                        select-catalog(i) => {
+                            ScrollMemory.forget("7");
+                            root.select-discover-catalog(i);
+                        }
+                        select-genre(i) => {
+                            ScrollMemory.forget("7");
+                            root.select-discover-genre(i);
+                        }
                         load-more => { root.discover-load-more(); }
                         open(t) => {
                             root.return-page = 7;
@@ -387,7 +769,21 @@ export component AppWindow inherits Window {
                         items: root.library-items;
                         filter: root.library-filter;
                         status: root.library-status;
-                        select-filter(i) => { root.select-library-filter(i); }
+                        select-filter(i) => {
+                            ScrollMemory.forget("6");
+                            root.select-library-filter(i);
+                        }
+                        sorts: root.library-sorts;
+                        sort: root.library-sort;
+                        unwatched: root.library-unwatched;
+                        select-sort(i) => {
+                            ScrollMemory.forget("6");
+                            root.select-library-sort(i);
+                        }
+                        toggle-unwatched => {
+                            ScrollMemory.forget("6");
+                            root.toggle-library-unwatched();
+                        }
                         open(t) => {
                             root.return-page = 6;
                             root.page = 1;
@@ -411,6 +807,29 @@ export component AppWindow inherits Window {
                         links-supported: root.links-supported;
                         status: root.settings-status;
                         status-error: root.settings-status-error;
+                        status-at: root.settings-status-at;
+                        old-cache-usage: root.old-cache-usage;
+                        old-cache-choice: root.old-cache-choice;
+                        choose-old-cache(i) => { root.choose-old-cache(i); }
+                        auto-next: root.auto-next;
+                        fill-screen: root.fill-screen;
+                        night-mode: root.night-mode;
+                        download-limit-options: root.download-limit-options;
+                        download-limit-index: root.download-limit-index;
+                        select-download-limit(i) => { root.select-download-limit(i); }
+                        upload-limit-options: root.upload-limit-options;
+                        upload-limit-index: root.upload-limit-index;
+                        select-upload-limit(i) => { root.select-upload-limit(i); }
+                        episode-notices: root.episode-notices;
+                        set-option(name, on) => { root.set-option(name, on); }
+                        backup-chosen: root.backup-chosen;
+                        backup-date: root.backup-date;
+                        backup-titles: root.backup-titles;
+                        backup-addons: root.backup-addons;
+                        export-backup => { root.export-backup(); }
+                        choose-backup => { root.choose-backup(); }
+                        restore-backup => { root.restore-backup(); }
+                        cancel-backup => { root.cancel-backup(); }
                         set-stremio-links(on) => { root.set-stremio-links(on); }
                         cache-size: root.cache-size;
                         idle-time: root.idle-time;
@@ -472,6 +891,8 @@ export component AppWindow inherits Window {
                         selected-season: root.selected-season;
                         episodes: root.episodes;
                         selected-episode: root.selected-episode;
+                        episode-number: root.episode-number;
+                        episode-name: root.episode-name;
                         show-sources <=> root.show-sources;
                         stream-groups: root.stream-groups;
                         qualities: root.qualities;
@@ -488,7 +909,14 @@ export component AppWindow inherits Window {
                         toggle-watched => { root.toggle-watched(); }
                         toggle-episode-watched(ep) => { root.toggle-episode-watched(ep); }
                         toggle-season-watched => { root.toggle-season-watched(); }
-                        back => { root.page = root.return-page; }
+                        back => { root.detail-back(); }
+                        directors: root.directors;
+                        cast-names: root.cast-names;
+                        search-person(name) => { root.search-person(name); }
+                        similar: root.similar;
+                        show-similar <=> root.show-similar;
+                        similar-toggled => { root.similar-toggled(); }
+                        open-similar(t) => { root.open-similar(t); }
                         play(s) => { root.play-stream(s); }
                         play-first => { root.play-first(); }
                         select-season(i) => { root.select-season(i); }
@@ -499,11 +927,70 @@ export component AppWindow inherits Window {
         }
     }
 
+    // Sugerencias de la búsqueda. Un clic afuera las cierra.
+    if root.suggesting && root.suggestions.length > 0 && root.page != 2: Rectangle {
+        TouchArea {
+            clicked => {
+                root.suggesting = false;
+                search-box.leave();
+            }
+        }
+        SuggestionList {
+            x: search-box.absolute-position.x;
+            y: search-box.absolute-position.y + search-box.height + 6px;
+            width: search-box.width;
+            items: root.suggestions;
+            current: root.suggestion;
+            can-clear: root.search-query == "";
+            choose(item) => {
+                root.suggesting = false;
+                search-box.leave();
+                root.choose-suggestion(item);
+            }
+            clear => {
+                root.clear-search-history();
+                root.suggesting = false;
+            }
+        }
+    }
+
     if root.page == 2: PlayerPage {
-        item: root.selected;
+        item: root.playing-link ? root.link-item : root.selected;
+        mini: root.mini;
         back => {
             PlayerState.stop();
-            root.page = 1;
+            root.page = root.player-return-page;
+            root.player-return-page = 1;
+            root.playing-link = false;
+        }
+    }
+
+    // Un archivo arrastrado encima de la ventana.
+    if root.dropping: Rectangle {
+        background: #0b0912d0;
+        Rectangle {
+            x: 24px;
+            y: 24px;
+            width: parent.width - 48px;
+            height: parent.height - 48px;
+            border-radius: 20px;
+            border-width: 2px;
+            border-color: Theme.selected-border;
+            VerticalLayout {
+                alignment: center;
+                spacing: 14px;
+                HorizontalLayout {
+                    alignment: center;
+                    Icon { d: Icons.download; size: 48px; tint: Theme.text; }
+                }
+                Text {
+                    text: @tr("Drop the file to open it");
+                    color: Theme.text;
+                    font-size: 20px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+            }
         }
     }
 }

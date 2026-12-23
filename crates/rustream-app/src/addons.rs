@@ -266,26 +266,55 @@ fn move_addon(url: &str, delta: i32) {
     for addon in reordered {
         bridge::dispatch(ctx(ActionCtx::InstallAddon(addon)));
     }
+    // Al quitarlos y volver a ponerlos, Inicio pierde sus catálogos: hay que pedirlos.
+    bridge::reload_board();
     set_status("", false);
 }
 
+/// Abre una página en el navegador. Solo `http` y `https`: la dirección puede venir de un addon.
 pub(crate) fn open_in_browser(url: &str) -> std::io::Result<()> {
+    let url = web_url(url).ok_or(std::io::ErrorKind::InvalidInput)?;
     #[cfg(target_os = "macos")]
     let mut command = std::process::Command::new("open");
     #[cfg(target_os = "windows")]
     let mut command = {
-        let mut c = std::process::Command::new("cmd");
-        c.args(["/C", "start", ""]);
+        // No `cmd /C start`: con un `&` en la dirección, cmd ejecuta lo que sigue como comando.
+        let mut c = std::process::Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler");
         c
     };
     #[cfg(all(unix, not(target_os = "macos")))]
     let mut command = std::process::Command::new("xdg-open");
-    command.arg(url).spawn().map(|_| ())
+    command.arg(url.as_str()).spawn().map(|_| ())
+}
+
+/// La dirección ya normalizada (sin espacios ni comillas sueltas), si es de una página web.
+fn web_url(url: &str) -> Option<reqwest::Url> {
+    reqwest::Url::parse(url)
+        .ok()
+        .filter(|u| matches!(u.scheme(), "http" | "https"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_opens_web_pages() {
+        let url = web_url("https://addon.example/a b/configure?x=1&calc").unwrap();
+        assert_eq!(
+            url.as_str(),
+            "https://addon.example/a%20b/configure?x=1&calc"
+        );
+        for bad in [
+            "file:///etc/passwd",
+            "-a Calculator",
+            "ms-settings:",
+            "calc.exe",
+        ] {
+            assert!(web_url(bad).is_none(), "{bad}");
+        }
+    }
 
     #[test]
     fn normalizes_urls() {

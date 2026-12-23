@@ -174,6 +174,14 @@ pub mod actions {
         }
     }
 
+    /// Vacía una parte del modelo (por ejemplo, para volver a cargarla de cero).
+    pub fn unload(field: DesktopModelField) -> RuntimeAction<DesktopEnv, DesktopModel> {
+        RuntimeAction {
+            field: Some(field),
+            action: Action::Unload,
+        }
+    }
+
     /// Carga los catálogos de la pantalla de inicio (todos los addons, todos los tipos).
     pub fn load_board() -> RuntimeAction<DesktopEnv, DesktopModel> {
         load(

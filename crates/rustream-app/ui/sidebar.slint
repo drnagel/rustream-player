@@ -5,9 +5,17 @@ import { NavItem } from "widgets.slint";
 
 export component Sidebar inherits Rectangle {
     in-out property <int> nav;
+    // Episodios nuevos de la biblioteca.
+    in property <int> new-episodes;
     callback navigate(int);
-    background: Theme.panel;
+    background: Theme.panel-fill;
     width: 220px;
+    // Línea suave del lado derecho.
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: #ffffff0a;
+    }
     VerticalLayout {
         padding: 18px;
         padding-top: 28px;
@@ -45,7 +53,7 @@ export component Sidebar inherits Rectangle {
         NavItem { icon: Icons.home; label: @tr("Home"); active: root.nav == 0; clicked => { root.nav = 0; root.navigate(0); } }
         NavItem { icon: Icons.discover; label: @tr("Discover"); active: root.nav == 1; clicked => { root.nav = 1; root.navigate(1); } }
         NavItem { icon: Icons.library; label: @tr("Library"); active: root.nav == 2; clicked => { root.nav = 2; root.navigate(2); } }
-        NavItem { icon: Icons.calendar; label: @tr("Calendar"); active: root.nav == 5; clicked => { root.nav = 5; root.navigate(5); } }
+        NavItem { icon: Icons.calendar; label: @tr("Calendar"); badge: root.new-episodes; active: root.nav == 5; clicked => { root.nav = 5; root.navigate(5); } }
         NavItem { icon: Icons.addons; label: @tr("Addons"); active: root.nav == 3; clicked => { root.nav = 3; root.navigate(3); } }
         Rectangle { }
         NavItem { icon: Icons.settings; label: @tr("Settings"); active: root.nav == 4; clicked => { root.nav = 4; root.navigate(4); } }

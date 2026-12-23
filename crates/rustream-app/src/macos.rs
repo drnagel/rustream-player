@@ -169,3 +169,12 @@ pub fn extend_path() {
         std::env::set_var("PATH", path);
     }
 }
+
+/// Si el desplazamiento "natural" está activado (el contenido sigue a los dedos): la rueda llega
+/// al revés, y para el volumen hay que darla vuelta. macOS lo trae activado.
+pub fn natural_scrolling() -> bool {
+    use objc2_foundation::{NSString, NSUserDefaults};
+    let defaults = NSUserDefaults::standardUserDefaults();
+    let key = NSString::from_str("com.apple.swipescrolldirection");
+    defaults.objectForKey(&key).is_none() || defaults.boolForKey(&key)
+}

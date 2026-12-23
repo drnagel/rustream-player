@@ -34,6 +34,12 @@ thread_local! {
 
 /// Empieza a registrar la navegación de la ventana.
 pub fn install(app: &AppWindow) {
+    let weak = app.as_weak();
+    app.on_detail_back(move || {
+        if let Some(app) = weak.upgrade() {
+            detail_back(&app);
+        }
+    });
     HISTORY.with(|h| {
         h.borrow_mut().current = Some(entry(app, app.get_page()));
     });
@@ -59,11 +65,53 @@ pub fn install(app: &AppWindow) {
     });
 }
 
+/// Se va a abrir otro título sin salir del detalle (títulos parecidos, sugerencias): el actual
+/// queda para volver.
+pub fn open_from_detail(app: &AppWindow, next: &Title) {
+    if app.get_page() != DETAIL_PAGE || app.get_selected().id == next.id {
+        return;
+    }
+    HISTORY.with(|h| {
+        let mut h = h.borrow_mut();
+        if let Some(current) = h.current.take() {
+            h.back.push(filled(app, current));
+        }
+        h.forward.clear();
+        h.current = Some(Entry {
+            page: DETAIL_PAGE,
+            title: Some(next.clone()),
+        });
+    });
+}
+
+/// El botón "atrás" del detalle: al título anterior, si se llegó desde otro, o a la pantalla
+/// desde la que se abrió.
+pub fn detail_back(app: &AppWindow) {
+    let from_title = HISTORY.with(|h| {
+        h.borrow()
+            .back
+            .last()
+            .is_some_and(|e| e.page == DETAIL_PAGE)
+    });
+    if from_title {
+        back(app);
+    } else {
+        app.set_page(app.get_return_page());
+    }
+}
+
 /// Vuelve a la pantalla anterior (o cierra el reproductor).
 pub fn back(app: &AppWindow) {
     if app.get_page() == PLAYER_PAGE {
         app.global::<PlayerState>().invoke_stop();
-        app.set_page(DETAIL_PAGE);
+        // Un enlace pegado vuelve a la pantalla desde donde se abrió.
+        app.set_page(if app.get_playing_link() {
+            app.get_player_return_page()
+        } else {
+            DETAIL_PAGE
+        });
+        app.set_player_return_page(DETAIL_PAGE);
+        app.set_playing_link(false);
         return;
     }
     let target = HISTORY.with(|h| {
@@ -117,7 +165,8 @@ fn filled(app: &AppWindow, mut entry: Entry) -> Entry {
 
 fn show(app: &AppWindow, entry: Entry) {
     if let Some(title) = entry.title.filter(|t| t.id != app.get_selected().id) {
-        app.invoke_open_title(title);
+        let place = format!("{DETAIL_PAGE}/{}", title.id);
+        crate::scroll_memory::keeping(&place, || app.invoke_open_title(title));
     }
     // El ítem marcado en la barra lateral.
     let nav = match entry.page {

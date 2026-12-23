@@ -24,6 +24,16 @@ export struct Title {
     watched: bool,
 }
 
+/// Una sugerencia de la búsqueda: un título (con `id`) o una búsqueda anterior.
+export struct Suggestion {
+    id: string,
+    kind: string,
+    text: string,
+    // "Película · 1968"
+    detail: string,
+    year: string,
+}
+
 /// Una fila de catálogo ("Películas populares", resultados de búsqueda, etc.).
 export struct CatalogRow {
     title: string,
@@ -32,6 +42,12 @@ export struct CatalogRow {
     resumable: bool,
     // Tiene "Ver todo" (abre el catálogo en Descubrir).
     see-all: bool,
+}
+
+/// Un idioma con su bandera (fuentes, pistas de audio).
+export struct LangFlag {
+    flag: image,
+    name: string,
 }
 
 /// Una fuente para reproducir, devuelta por un addon.
@@ -48,6 +64,10 @@ export struct StreamSource {
     // Sitio de donde viene el torrent ("ThePirateBay").
     origin: string,
     has-seeders: bool,
+    // Idiomas con bandera (hasta 10) y cuántos más hay.
+    flags: [LangFlag],
+    more-flags: int,
+    // Los nombres de todos los idiomas, para el cartel que aparece al pasar el mouse.
     languages: string,
     // HDR, HEVC, REMUX…
     tags: [string],
@@ -59,6 +79,12 @@ export struct StreamSource {
     playable: bool,
     // Posición en la lista interna de fuentes (para reproducirla con stremio-core).
     index: int,
+    // La que se usó la última vez para este video.
+    last-used: bool,
+    // Cuánto se vio con esta fuente (0 a 1; 0 si nada o no es la última usada).
+    watched: float,
+    // Cuánto se bajó del torrent (0 a 1; -1 si no se sabe).
+    downloaded: float,
 }
 
 /// Un episodio de una serie.
@@ -71,6 +97,10 @@ export struct Episode {
     thumbnail: image,
     has-thumbnail: bool,
     watched: bool,
+    // Avance del episodio que se está viendo (0 si no se empezó).
+    progress: float,
+    // Todavía no salió.
+    upcoming: bool,
 }
 
 /// Las fuentes de un addon, ya ordenadas por calidad.
@@ -97,11 +127,16 @@ export struct TrackItem {
     id: int,
     label: string,
     selected: bool,
+    // Bandera del idioma de la pista (si se conoce).
+    flag: image,
+    has-flag: bool,
 }
 
 /// Un idioma con subtítulos disponibles (del archivo o de los addons).
 export struct SubLanguage {
     name: string,
+    flag: image,
+    has-flag: bool,
     count: int,
     // Si el subtítulo activo es de este idioma.
     selected: bool,
