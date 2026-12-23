@@ -117,7 +117,7 @@
     <string name="update_install">Update</string>
     <string name="update_retry">Try again</string>
     <string name="update_downloading">Downloading %1$s… %2$d%%</string>
-    <string name="update_confirm">Confirm the installation on the TV\'s screen. Open RustreamTV again when it finishes.</string>
+    <string name="update_confirm">Confirm the installation on the TV\'s screen. RustreamTV closes: wait half a minute and open it again.</string>
     <string name="update_failed_check">Couldn\'t check for updates: %1$s</string>
     <string name="update_failed_download">Couldn\'t download the update: %1$s</string>
     <string name="update_failed_corrupt">The downloaded file is damaged. Nothing was installed.</string>
