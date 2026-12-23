@@ -85,6 +85,12 @@ export struct StreamSource {
     watched: float,
     // Cuánto se bajó del torrent (0 a 1; -1 si no se sabe).
     downloaded: float,
+    // Para descargarlo antes de verlo: su clave (vacía si no es un torrent), cómo va ("active",
+    // "stopped", "no-space", "done"; vacío si no se pidió), el texto de la fila y una aclaración.
+    download-key: string,
+    download-state: string,
+    download-label: string,
+    download-note: string,
 }
 
 /// Un episodio de una serie.

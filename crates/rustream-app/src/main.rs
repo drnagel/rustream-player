@@ -21,6 +21,7 @@ mod mouse;
 mod next_source;
 mod open_link;
 mod playback;
+mod preload;
 mod related;
 mod scroll_memory;
 mod settings;
@@ -115,20 +116,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .clone()
         .filter(|dir| dir.is_dir())
         .unwrap_or_else(|| default_torrent_dir.clone());
-    // "Vaciar la caché al cerrar" también vacía al abrir, por si la app se cerró de golpe.
-    if settings.borrow().clear_cache_on_exit {
-        rustream_server::clear_cache_dir(&torrent_dir);
-    }
     // Lo que se eligió hacer con la carpeta anterior, si la nueva es la que se va a usar (y no un
     // disco que hoy no está conectado).
     let old_cache = settings.borrow().old_cache.clone().filter(|(old, _)| {
         let chosen = settings.borrow().torrent_dir.clone();
         *old != torrent_dir && chosen.unwrap_or_else(|| default_torrent_dir.clone()) == torrent_dir
     });
-    let moving_from = old_cache
-        .as_ref()
-        .filter(|(_, action)| *action == settings::OldCache::Move)
-        .map(|(old, _)| old.clone());
+    let moving_from = old_cache.as_ref().map(|(old, _)| old.clone());
+    let away = settings.borrow().torrent_dir.is_some()
+        && settings.borrow().torrent_dir.as_ref() != Some(&torrent_dir);
+    preload::init(
+        &data_dir,
+        &torrent_dir,
+        moving_from.clone(),
+        away,
+        settings.clone(),
+    );
+    // "Vaciar la caché al cerrar" también vacía al abrir, por si la app se cerró de golpe. Lo que
+    // se pidió descargar se conserva.
+    if settings.borrow().clear_cache_on_exit {
+        rustream_server::clear_cache_dir_except(&torrent_dir, &preload::hashes());
+    }
     title_prefs::init(&data_dir);
     addons::init(&data_dir);
     downloads::init(data_dir.clone(), torrent_dir.clone(), moving_from);
@@ -186,6 +194,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut server_config = rustream_server::Config::new(torrent_dir.clone());
     {
         let settings = settings.borrow();
+        server_config.keep = preload::hashes();
         server_config.cache_limit = settings.cache_limit_gb * 1024 * 1024 * 1024;
         server_config.download_limit = settings::limit_bytes(settings.download_limit);
         server_config.upload_limit = settings::limit_bytes(settings.upload_limit);
@@ -208,11 +217,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     scroll_memory::connect(&app);
     mouse::install(&app);
     let _playback_timer = playback::init(&app, player.clone(), server, settings.clone());
+    preload::resume();
     // Busca una versión nueva un rato después de abrir (no retrasa el inicio).
     let _update_timer = updates::install(&app, settings.clone());
     app.on_open_url(|url| {
         let _ = addons::open_in_browser(&url);
     });
+    app.on_download_stream(|source| preload::download(source.index));
+    app.on_stop_download(|source| preload::stop(&source.download_key));
+    app.on_delete_download(|source| preload::delete(&source.download_key));
+    app.on_delete_all_downloads(preload::delete_all);
     app.on_play_stream(|source| {
         if source.playable {
             playback::play(source.index);
@@ -407,7 +421,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Guarda el progreso si se cerró la ventana durante la reproducción.
     playback::shutdown();
     if settings.borrow().clear_cache_on_exit {
-        rustream_server::clear_cache_dir(&torrent_dir);
+        rustream_server::clear_cache_dir_except(&torrent_dir, &preload::hashes());
     }
     std::thread::sleep(std::time::Duration::from_millis(500));
     Ok(())
@@ -577,6 +591,9 @@ fn connect_cache_settings(
     let refresh_usage = {
         let weak = app.as_weak();
         move || {
+            if let Some(app) = weak.upgrade() {
+                preload::show_usage(&app);
+            }
             let Some(dir) = playback::torrent_cache_dir() else {
                 if let Some(app) = weak.upgrade() {
                     app.set_cache_usage(tr("The torrent server isn't running.").into());
@@ -618,13 +635,29 @@ fn connect_cache_settings(
                 }
                 app.set_old_cache_usage("".into());
                 app.set_old_cache_choice(0);
+                app.set_old_cache_downloads(0);
                 return;
             }
+            // Aunque no se elija nada, lo que se pidió descargar pasa a la carpeta nueva.
+            if settings
+                .old_cache
+                .as_ref()
+                .is_none_or(|(old, _)| *old != in_use)
+            {
+                settings.old_cache = Some((in_use.clone(), settings::OldCache::Leave));
+                let _ = settings.save();
+                app.set_old_cache_choice(0);
+            }
+            let (count, _) = preload::usage();
+            // Las descargas pasan siempre a la carpeta nueva: acá se cuenta solo lo demás.
+            let kept = preload::hashes();
+            app.set_old_cache_downloads(count as i32);
             let weak = weak.clone();
             std::thread::spawn(move || {
-                let used = rustream_server::cache_usage(&in_use);
+                let used = rustream_server::cache_usage_except(&in_use, &kept);
                 let _ = weak.upgrade_in_event_loop(move |app| {
-                    let text = if used == 0 {
+                    // Menos de 1 MB es lo que ocupan las carpetas: no hay nada que preguntar.
+                    let text = if used < 1 << 20 {
                         String::new()
                     } else {
                         streams::format_size(used)
@@ -652,6 +685,8 @@ fn connect_cache_settings(
                         trf("Freed {}.", &[&streams::format_size(freed)])
                     };
                     settings_page::status(&app, "cache-usage", &message, false);
+                    downloads::forget_missing();
+                    bridge::schedule_refresh();
                     refresh_usage();
                 });
             });
@@ -742,18 +777,21 @@ fn connect_cache_settings(
             };
             let (action, message) = match choice {
                 1 => (
-                    Some(settings::OldCache::Move),
+                    settings::OldCache::Move,
                     tr("Saved. They'll be moved the next time you open Rustream."),
                 ),
                 2 => (
-                    Some(settings::OldCache::Delete),
+                    settings::OldCache::Delete,
                     tr("Saved. They'll be deleted the next time you open Rustream."),
                 ),
-                _ => (None, tr("Saved. They'll stay in the previous folder.")),
+                _ => (
+                    settings::OldCache::Leave,
+                    tr("Saved. They'll stay in the previous folder."),
+                ),
             };
             save(
                 "cache-dir",
-                &|s| s.old_cache = action.map(|action| (old.clone(), action)),
+                &|s| s.old_cache = Some((old.clone(), action)),
                 message,
             );
             app.set_old_cache_choice(choice);
@@ -761,20 +799,22 @@ fn connect_cache_settings(
     });
 }
 
-/// Mueve o borra los torrents de la carpeta anterior de la caché, si se eligió en Ajustes.
+/// Mueve o borra los torrents de la carpeta anterior de la caché, según lo que se eligió en
+/// Ajustes. Lo que se pidió descargar pasa siempre a la nueva: solo se borra si se pide.
 /// Corre en otro hilo: entre discos puede tardar. Si se corta, sigue la próxima vez.
 fn finish_cache_change(
     old: std::path::PathBuf,
     action: settings::OldCache,
     new: std::path::PathBuf,
 ) {
+    let keep = preload::hashes();
     std::thread::spawn(move || {
         let result = match action {
+            settings::OldCache::Leave => rustream_server::move_cached_torrents(&old, &new, &keep),
             settings::OldCache::Move => rustream_server::move_cache_dir(&old, &new),
-            settings::OldCache::Delete => {
-                rustream_server::clear_cache_dir(&old);
-                Ok(())
-            }
+            settings::OldCache::Delete => rustream_server::move_cached_torrents(&old, &new, &keep)
+                .map(|()| rustream_server::clear_cache_dir(&old))
+                .map(|_| ()),
         };
         match result {
             Ok(()) => {

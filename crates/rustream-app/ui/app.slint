@@ -412,6 +412,10 @@ export component AppWindow inherits Window {
     callback select-season(int);
     callback select-episode(Episode);
     callback play-stream(StreamSource);
+    // Descargar un torrent antes de verlo.
+    callback download-stream(StreamSource);
+    callback stop-download(StreamSource);
+    callback delete-download(StreamSource);
     callback play-first();
     callback select-quality(int);
 
@@ -436,6 +440,7 @@ export component AppWindow inherits Window {
     in property <string> settings-status-at;
     in property <string> old-cache-usage;
     in property <int> old-cache-choice;
+    in property <int> old-cache-downloads;
     callback choose-old-cache(int);
     in property <bool> auto-next;
     in property <bool> fill-screen;
@@ -464,6 +469,9 @@ export component AppWindow inherits Window {
     in property <string> cache-dir;
     in property <bool> cache-dir-custom;
     in property <string> cache-usage;
+    in property <int> downloads-count;
+    in property <string> downloads-size;
+    callback delete-all-downloads();
     in property <bool> cache-clearing;
     in property <bool> clear-on-exit;
     in property <int> language;
@@ -812,6 +820,7 @@ export component AppWindow inherits Window {
                         status-at: root.settings-status-at;
                         old-cache-usage: root.old-cache-usage;
                         old-cache-choice: root.old-cache-choice;
+                        old-cache-downloads: root.old-cache-downloads;
                         choose-old-cache(i) => { root.choose-old-cache(i); }
                         auto-next: root.auto-next;
                         fill-screen: root.fill-screen;
@@ -840,6 +849,9 @@ export component AppWindow inherits Window {
                         cache-dir: root.cache-dir;
                         cache-dir-custom: root.cache-dir-custom;
                         cache-usage: root.cache-usage;
+                        downloads-count: root.downloads-count;
+                        downloads-size: root.downloads-size;
+                        delete-all-downloads => { root.delete-all-downloads(); }
                         cache-clearing: root.cache-clearing;
                         clear-on-exit: root.clear-on-exit;
                         language: root.language;
@@ -920,6 +932,9 @@ export component AppWindow inherits Window {
                         similar-toggled => { root.similar-toggled(); }
                         open-similar(t) => { root.open-similar(t); }
                         play(s) => { root.play-stream(s); }
+                        download(s) => { root.download-stream(s); }
+                        stop-download(s) => { root.stop-download(s); }
+                        delete-download(s) => { root.delete-download(s); }
                         play-first => { root.play-first(); }
                         select-season(i) => { root.select-season(i); }
                         select-episode(ep) => { root.select-episode(ep); }

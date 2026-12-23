@@ -399,6 +399,26 @@ pub(crate) fn library_options(sort: &str, unwatched: bool) {
     schedule_refresh();
 }
 
+/// Avanzaron las descargas: se actualizan las filas de las fuentes a la vista, sin rearmarlas.
+pub(crate) fn downloads_changed() {
+    if let Some(app) = with(|b| b.app.upgrade()).flatten() {
+        show_downloads(&app);
+        crate::preload::show_usage(&app);
+    }
+}
+
+fn show_downloads(app: &AppWindow) {
+    for group in app.get_stream_groups().iter() {
+        for (i, row) in group.streams.iter().enumerate() {
+            let mut new = row.clone();
+            crate::preload::describe(&mut new);
+            if new != row {
+                group.streams.set_row_data(i, new);
+            }
+        }
+    }
+}
+
 pub(crate) fn schedule_refresh() {
     let first = with(|b| !std::mem::replace(&mut b.refresh_scheduled, true)).unwrap_or(false);
     if first {
@@ -449,8 +469,26 @@ fn open_title(title: Title) {
     });
     if let Some(action) = action {
         dispatch(action);
+        // Una serie sin empezar se abre en el episodio que se descargó.
+        if let Some(video) = unstarted_download(&title) {
+            select_episode(Episode {
+                id: video.into(),
+                ..Default::default()
+            });
+        }
         schedule_refresh();
     }
+}
+
+/// El episodio descargado de una serie que todavía no se empezó.
+fn unstarted_download(title: &Title) -> Option<String> {
+    let video = crate::preload::waiting_video(&title.id)?;
+    let started = with(|b| {
+        let model = b.runtime.model().ok()?;
+        let item = model.ctx.library.items.get(title.id.as_str())?;
+        item.state.video_id.clone()
+    });
+    (title.kind == "series" && started.flatten().is_none()).then_some(video)
 }
 
 fn search(query: SharedString) {
@@ -477,6 +515,23 @@ fn search(query: SharedString) {
 /// "Reproducir" en Seguir viendo: retoma el último video con la última fuente que se usó. Si
 /// no hay una fuente guardada, abre el detalle en ese episodio para elegir una.
 fn resume_title(title: Title) {
+    // Lo que está en la fila solo por haberse descargado.
+    let started = with(|b| {
+        let model = b.runtime.model().ok()?;
+        let mut items = model.continue_watching_preview.items.iter();
+        Some(items.any(|item| item.library_item.id == title.id.as_str()))
+    });
+    if started.flatten() != Some(true) {
+        if let Some((item, context)) = crate::preload::waiting_play(&title.id) {
+            if let Some(app) = with(|b| b.app.upgrade()).flatten() {
+                app.set_return_page(app.get_page());
+                app.set_page(1);
+            }
+            open_title(title.clone());
+            crate::playback::play_saved(item, context);
+            return;
+        }
+    }
     let found = with(|b| {
         let model = b.runtime.model().ok()?;
         let item = model.ctx.library.items.get(title.id.as_str())?;
@@ -536,6 +591,8 @@ fn resume_title(title: Title) {
 /// biblioteca si estaba.
 fn dismiss_title(title: Title) {
     let id = title.id.to_string();
+    // La descarga queda: solo deja de mostrarse en esa fila.
+    crate::preload::leave_continue_watching(&id, None);
     for action in [
         ActionCtx::RewindLibraryItem(id.clone()),
         ActionCtx::DismissNotificationItem(id),
@@ -965,6 +1022,23 @@ impl Bridge {
         }
     }
 
+    /// Un título descargado que todavía no se empezó.
+    fn waiting_title(&mut self, waiting: crate::preload::WaitingTitle) -> Title {
+        let (c1, c2) = fallback_colors(&waiting.meta_id);
+        let poster = self.image_opt(waiting.poster.as_ref(), Kind::Poster);
+        Title {
+            id: waiting.meta_id.into(),
+            kind: waiting.kind.into(),
+            name: waiting.name.into(),
+            c1,
+            c2,
+            has_poster: poster.is_some(),
+            poster: poster.unwrap_or_default(),
+            poster_url: waiting.poster.unwrap_or_default().into(),
+            ..Default::default()
+        }
+    }
+
     /// Convierte los catálogos ya cargados en filas, con una clave para saber si cambiaron.
     fn catalog_rows(
         &mut self,
@@ -1209,8 +1283,9 @@ impl Bridge {
                 row.watched = watched_part;
             }
             if let Some((hash, file)) = crate::playback::torrent_of(stream) {
-                row.downloaded = crate::playback::torrent_progress(&hash, file).unwrap_or(-1.0);
+                row.download_key = crate::downloads::key(&hash, file).into();
             }
+            crate::preload::describe(&mut row);
             row.index = items.len() as i32;
             items.push(PlayItem {
                 stream: stream.clone(),
@@ -1324,21 +1399,17 @@ impl Bridge {
                 .flat_map(|(_, streams)| streams.iter())
                 .map(|s| {
                     format!(
-                        "{}{}{}{}{}{}{:.2}{:.2}",
-                        s.addon,
-                        s.quality,
-                        s.title,
-                        s.info,
-                        s.url,
-                        s.last_used,
-                        s.watched,
-                        s.downloaded
+                        "{}{}{}{}{}{}{:.2}",
+                        s.addon, s.quality, s.title, s.info, s.url, s.last_used, s.watched
                     )
                 })
                 .collect::<Vec<_>>()
                 .join("|")
         );
-        if key != self.streams_key {
+        if key == self.streams_key {
+            // Lo descargado cambia seguido: se actualiza en cada fila.
+            show_downloads(app);
+        } else {
             self.streams_key = key;
             let flat: Vec<StreamSource> = visible
                 .iter()
@@ -1431,13 +1502,17 @@ impl Bridge {
 
     fn continue_watching_row(&mut self, model: &DesktopModel) -> Option<(String, CatalogRow)> {
         let items = &model.continue_watching_preview.items;
-        if items.is_empty() {
+        // Primero lo que se descargó y todavía no se empezó, sin progreso.
+        let mut titles: Vec<Title> = vec![];
+        for waiting in crate::preload::waiting_titles() {
+            if !items.iter().any(|i| i.library_item.id == waiting.meta_id) {
+                titles.push(self.waiting_title(waiting));
+            }
+        }
+        titles.extend(items.iter().map(|i| self.library_title(&i.library_item)));
+        if titles.is_empty() {
             return None;
         }
-        let titles: Vec<Title> = items
-            .iter()
-            .map(|item| self.library_title(&item.library_item))
-            .collect();
         let key = format!(
             "cw|{}",
             titles
@@ -1863,6 +1938,7 @@ fn stream_source(addon: &str, stream: &Stream) -> StreamSource {
         last_used: false,
         watched: 0.0,
         downloaded: -1.0,
+        ..Default::default()
     }
 }
 

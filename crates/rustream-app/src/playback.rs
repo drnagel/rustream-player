@@ -131,6 +131,8 @@ struct Session {
     toast_ticks: u32,
     /// Si es un torrent: infoHash y archivo.
     torrent: Option<(String, Option<usize>)>,
+    /// Si es un torrent ya descargado, que se lee del disco sin pasar por el servidor.
+    on_disk: bool,
     hints: FileHints,
     /// Si mpv ya empezó a abrir la fuente (dejó de estar inactivo).
     opened: bool,
@@ -173,6 +175,7 @@ impl Session {
             last_sub_language: None,
             toast_ticks: 0,
             torrent,
+            on_disk: false,
             hints,
             opened: false,
             failed: false,
@@ -569,8 +572,13 @@ pub(crate) fn is_playable(source: &CoreSource) -> bool {
 }
 
 /// La URL que se le pasa a mpv. Los torrents van por el servidor local, con la misma forma de
-/// URL que arma stremio-core: `/{infoHash}/{fileIdx}?tr=...&f=...`.
+/// URL que arma stremio-core: `/{infoHash}/{fileIdx}?tr=...&f=...`. Uno que ya se descargó a mano
+/// se lee del disco: el servidor lo revisaría entero antes de empezar y lo volvería a compartir.
 fn stream_url(stream: &Stream, server: Option<&str>) -> Result<String, String> {
+    let local = torrent_of(stream).and_then(|(hash, file)| crate::preload::local_file(&hash, file));
+    if let Some(path) = local {
+        return Ok(path.to_string_lossy().into_owned());
+    }
     match &stream.source {
         CoreSource::Url { url } => Ok(url.to_string()),
         CoreSource::YouTube { yt_id } => Ok(format!("https://www.youtube.com/watch?v={yt_id}")),
@@ -621,7 +629,7 @@ fn torrent_info(status: &rustream_server::TorrentStatus) -> String {
     )
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -640,6 +648,25 @@ pub fn torrent_progress(hash: &str, file: Option<usize>) -> Option<f32> {
         }
         _ => crate::downloads::get(hash, file),
     }
+}
+
+/// Usa el servidor de torrents, si está andando.
+pub fn with_server<T>(f: impl FnOnce(&Server) -> T) -> Option<T> {
+    PLAYBACK.with(|cell| {
+        let p = cell.try_borrow().ok()?;
+        p.as_ref()?.server.as_ref().map(f)
+    })
+}
+
+/// Lo que se está reproduciendo: `None` si nada, `Some(None)` si no es un torrent y, si lo es, su
+/// clave (ver `downloads::key`).
+pub fn playing() -> Option<Option<String>> {
+    PLAYBACK.with(|cell| {
+        let p = cell.try_borrow().ok()?;
+        let session = p.as_ref()?.session.as_ref().filter(|s| !s.failed)?;
+        let torrent = session.torrent.as_ref();
+        Some(torrent.map(|(hash, file)| crate::downloads::key(hash, *file)))
+    })
 }
 
 /// La clave de un torrent de una fuente (infoHash en hexadecimal y archivo).
@@ -687,6 +714,8 @@ fn start(item: PlayItem, context: PlayContext) {
         None
     };
     if core {
+        // Desde acá lo muestra el core en "Seguir viendo", con su progreso.
+        crate::preload::leave_continue_watching(&context.meta_id, Some(&context.video_id));
         bridge::dispatch(actions::load_player(Selected {
             stream: item.stream,
             stream_request: item.request,
@@ -701,6 +730,7 @@ fn start(item: PlayItem, context: PlayContext) {
     with(|p| {
         let mut session = Session::new(context, core, pending_seek, torrent, hints);
         session.magnet = magnet;
+        session.on_disk = session.torrent.is_some() && cast_ui::local_file(&url).is_some();
         p.session = Some(session);
         p.stop_cast();
         p.current_url = Some(url.clone());
@@ -806,6 +836,9 @@ pub fn old_cache_done() {
         settings.old_cache = None;
         let _ = settings.save();
     });
+    crate::preload::moved();
+    crate::downloads::moved();
+    bridge::schedule_refresh();
 }
 
 /// Libera la caché de torrents (menos lo que se está reproduciendo). `done` recibe los bytes
@@ -1013,17 +1046,26 @@ impl Playback {
         };
 
         // Estado del torrent, para mostrarlo mientras carga.
-        let torrent_status = session
-            .torrent
-            .as_ref()
-            .and_then(|(hash, file)| self.server.as_ref()?.status(hash, *file));
-        if let (Some((hash, file)), Some(status)) = (&session.torrent, &torrent_status) {
+        let torrent = session.torrent.as_ref().filter(|_| !session.on_disk);
+        let torrent_status =
+            torrent.and_then(|(hash, file)| self.server.as_ref()?.status(hash, *file));
+        if let (Some((hash, file)), Some(status)) = (torrent, &torrent_status) {
             if every_second {
                 crate::downloads::record(hash, *file, status.file_progress);
+                // Una descarga detenida que se terminó de bajar al mirarla.
+                if status.file_progress >= 1.0 && crate::preload::is_stopped(hash, *file) {
+                    let path = self
+                        .server
+                        .as_ref()
+                        .and_then(|s| s.complete_file(hash, *file));
+                    if let Some(path) = path {
+                        crate::preload::finished(hash, *file, &path);
+                    }
+                }
             }
         }
         if every_second || self.ticks == 1 {
-            let info = match (&session.torrent, &torrent_status) {
+            let info = match (torrent, &torrent_status) {
                 (Some(_), Some(status)) => torrent_info(status),
                 // Todavía buscando los datos del torrent (DHT y trackers).
                 (Some(_), None) => tr("Looking for peers…").to_string(),
@@ -1041,7 +1083,8 @@ impl Playback {
             session.opened = true;
         } else if (load_error.is_some() || session.opened) && !session.failed && !status.eof {
             session.failed = true;
-            let message = match (&session.torrent, &torrent_status) {
+            let torrent = session.torrent.as_ref().filter(|_| !session.on_disk);
+            let message = match (torrent, &torrent_status) {
                 (None, _) if load_error.is_some() => {
                     let reason = load_error.map_or(String::new(), |e| tr_error(&e));
                     state.set_error(trf("Couldn't play: {}", &[&reason]).into());

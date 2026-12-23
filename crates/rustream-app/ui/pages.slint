@@ -189,6 +189,9 @@ component StreamList inherits Rectangle {
     in property <[StreamSource]> streams;
     in property <length> view-height;
     callback play(StreamSource);
+    callback download(StreamSource);
+    callback stop-download(StreamSource);
+    callback delete-download(StreamSource);
     property <length> step: 74px + 8px;
     property <int> first: clamp(floor(-self.absolute-position.y / root.step) - 2, 0, max(0, root.streams.length - 1));
     height: max(0px, root.streams.length * root.step - 8px);
@@ -198,6 +201,9 @@ component StreamList inherits Rectangle {
         width: root.width;
         source: root.streams[root.first + i];
         clicked => { root.play(root.streams[root.first + i]); }
+        download => { root.download(root.streams[root.first + i]); }
+        stop-download => { root.stop-download(root.streams[root.first + i]); }
+        delete-download => { root.delete-download(root.streams[root.first + i]); }
     }
 }
 
@@ -420,6 +426,9 @@ export component DetailPage inherits ScrollPage {
     callback toggle-season-watched();
     callback back();
     callback play(StreamSource);
+    callback download(StreamSource);
+    callback stop-download(StreamSource);
+    callback delete-download(StreamSource);
     callback play-first();
     callback select-season(int);
     callback select-episode(Episode);
@@ -710,6 +719,9 @@ export component DetailPage inherits ScrollPage {
                 streams: g.streams;
                 view-height: root.height;
                 play(s) => { root.play(s); }
+                download(s) => { root.download(s); }
+                stop-download(s) => { root.stop-download(s); }
+                delete-download(s) => { root.delete-download(s); }
             }
         }
         }

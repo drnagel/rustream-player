@@ -382,10 +382,11 @@ impl Playback {
 
     /// El archivo completo en el disco de lo que se está viendo, si lo hay.
     fn file_on_disk(&self) -> Option<PathBuf> {
-        if let Some((hash, file)) = self.session.as_ref()?.torrent.as_ref() {
-            return self.server.as_ref()?.complete_file(hash, *file);
+        if let Some(path) = cast_ui::local_file(self.current_url.as_deref()?) {
+            return Some(path);
         }
-        cast_ui::local_file(self.current_url.as_deref()?)
+        let (hash, file) = self.session.as_ref()?.torrent.as_ref()?;
+        self.server.as_ref()?.complete_file(hash, *file)
     }
 
     /// El mouse está sobre la barra de tiempo, en `fraction` (de 0 a 1).

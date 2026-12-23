@@ -778,8 +778,8 @@ msgstr "Series mejor valoradas"
 msgid "Torrent engine of the local server (includes a modified copy of librqbit-dht)."
 msgstr "Motor de torrents del servidor local (incluye una copia modificada de librqbit-dht)."
 
-msgid "Torrents are deleted when you quit (and when you open the app, in case it closed unexpectedly). If you watch something again, it's downloaded again."
-msgstr "Los torrents se borran al salir (y al abrir, por si la app se cerró de golpe). Si volvés a ver algo, se baja de nuevo."
+msgid "Torrents are deleted when you quit (and when you open the app, in case it closed unexpectedly). If you watch something again, it's downloaded again. Your downloads are kept."
+msgstr "Los torrents se borran al salir (y al abrir, por si la app se cerró de golpe). Si volvés a ver algo, se baja de nuevo. Tus descargas se conservan."
 
 msgid "Track {}"
 msgstr "Pista {}"
@@ -1457,5 +1457,69 @@ msgstr "este no es un archivo .torrent válido"
 msgid "Couldn't save the change: {}"
 msgstr "No se pudo guardar el cambio: {}"
 
+msgid "Downloaded · kept"
+msgstr "Descargada · se conserva"
+
+msgid "Downloading {}% · {}"
+msgstr "Descargando {} % · {}"
+
+msgid "No room to download it"
+msgstr "No hay lugar para descargarla"
+
+msgid "It doesn't fit: the cache is limited to {}, counting your other downloads. Raise the limit in Settings or delete something."
+msgstr "No entra: el límite de la caché es de {}, contando tus otras descargas. Subí el límite en Ajustes o borrá algo."
+
+msgid "Stopped · {}%"
+msgstr "Detenida · {} %"
+
+msgid "Waiting · {}%"
+msgstr "En espera · {} %"
+
+msgid "The folder chosen for the torrent cache isn't available, so nothing can be downloaded. Connect its disk and open Rustream again, or choose another folder in Settings."
+msgstr "La carpeta elegida para la caché de torrents no está disponible, así que no se puede descargar nada. Conectá su disco y volvé a abrir Rustream, o elegí otra carpeta en Ajustes."
+
 msgid "· off"
 msgstr "· apagado"
+
+msgid "Continue the download"
+msgstr "Seguir descargando"
+
+msgid "Delete what was downloaded"
+msgstr "Borrar lo descargado"
+
+msgid "Download it all"
+msgstr "Descargarla entera"
+
+msgid "Keep it until I delete it"
+msgstr "Conservarla hasta que la borre"
+
+msgid "Only torrents can be downloaded: a direct link can't."
+msgstr "Solo se pueden descargar torrents: un enlace directo, no."
+
+msgid "Stop the download"
+msgstr "Detener la descarga"
+
+msgid "Try again"
+msgstr "Probar de nuevo"
+
+msgid "Delete all"
+msgstr "Borrar todo"
+
+msgid "Downloads"
+msgstr "Descargas"
+
+msgid "Nothing downloaded. To download a torrent before watching it, use the arrow next to its play button."
+msgstr "No hay nada descargado. Para descargar un torrent antes de verlo, usá la flecha que está al lado de su botón de reproducir."
+
+msgid "What you downloaded to watch later: {}. Emptying the cache doesn't delete it."
+msgstr "Lo que descargaste para ver después: {}. Vaciar la caché no lo borra."
+
+msgid "Delete {n} download? It can't be undone."
+msgid_plural "Delete {n} downloads? It can't be undone."
+msgstr[0] "¿Borrar {n} descarga? No se puede deshacer."
+msgstr[1] "¿Borrar {n} descargas? No se puede deshacer."
+
+msgid "Your {n} download is moved to the new folder the next time you open Rustream, whatever you choose."
+msgid_plural "Your {n} downloads are moved to the new folder the next time you open Rustream, whatever you choose."
+msgstr[0] "Elijas lo que elijas, tu descarga ({n}) pasa a la carpeta nueva la próxima vez que abras Rustream."
+msgstr[1] "Elijas lo que elijas, tus {n} descargas pasan a la carpeta nueva la próxima vez que abras Rustream."

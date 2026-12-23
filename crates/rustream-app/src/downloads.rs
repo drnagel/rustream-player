@@ -30,11 +30,48 @@ thread_local! {
 }
 
 /// La clave de un archivo de un torrent: `infoHash/índice` (`-` si el addon no dijo el archivo).
-fn key(hash: &str, file: Option<usize>) -> String {
+pub fn key(hash: &str, file: Option<usize>) -> String {
     match file {
         Some(file) => format!("{}/{file}", hash.to_ascii_lowercase()),
         None => format!("{}/-", hash.to_ascii_lowercase()),
     }
+}
+
+/// El infoHash y el archivo de una clave.
+pub fn parse_key(key: &str) -> Option<(String, Option<usize>)> {
+    let (hash, file) = key.split_once('/')?;
+    Some((hash.to_string(), file.parse().ok()))
+}
+
+/// Si hay otros archivos bajados del mismo torrent.
+pub fn has_others(hash: &str, file: Option<usize>) -> bool {
+    let own = key(hash, file);
+    DOWNLOADS.with(|d| {
+        let d = d.borrow();
+        let mut all = d.progress.iter();
+        all.any(|(key, part)| *key != own && key.starts_with(hash) && *part > 0.0)
+    })
+}
+
+/// Olvida lo bajado de un archivo, que se borró.
+pub fn forget(key: &str) {
+    DOWNLOADS.with(|d| {
+        let mut d = d.borrow_mut();
+        d.progress.remove(key);
+        save(&mut d);
+    });
+}
+
+/// Olvida los torrents que ya no están en la caché. Hay que llamarla cada vez que se vacía: si
+/// el torrent se abre de nuevo su carpeta vuelve a existir, y se mostraría lo bajado antes.
+pub fn forget_missing() {
+    DOWNLOADS.with(|d| save(&mut d.borrow_mut()));
+}
+
+/// Terminó de pasarse lo de la carpeta anterior de la caché: lo que no pasó se olvida.
+pub fn moved() {
+    DOWNLOADS.with(|d| d.borrow_mut().moving_from = None);
+    forget_missing();
 }
 
 /// Lee lo guardado. `torrent_dir` es la caché de torrents (una carpeta por infoHash).
@@ -53,6 +90,7 @@ pub fn init(data_dir: PathBuf, torrent_dir: PathBuf, moving_from: Option<PathBuf
             ..Default::default()
         }
     });
+    forget_missing();
 }
 
 /// Anota el avance (0 a 1) del archivo que se está bajando.
@@ -98,15 +136,17 @@ fn save(d: &mut Downloads) {
     d.saved_at = Some(Instant::now());
 }
 
-/// Lo bajado de un archivo, si se anotó y su carpeta sigue en la caché.
+/// Lo bajado de un archivo, si se anotó y su carpeta sigue en la caché (o en la anterior,
+/// mientras se pasa).
 pub fn get(hash: &str, file: Option<usize>) -> Option<f32> {
     DOWNLOADS.with(|d| {
         let d = d.borrow();
         let progress = *d.progress.get(&key(hash, file))?;
-        d.torrent_dir
-            .join(hash.to_ascii_lowercase())
-            .is_dir()
-            .then_some(progress)
+        let hash = hash.to_ascii_lowercase();
+        let mut dirs = [Some(&d.torrent_dir), d.moving_from.as_ref()]
+            .into_iter()
+            .flatten();
+        dirs.any(|dir| dir.join(&hash).is_dir()).then_some(progress)
     })
 }
 
@@ -127,8 +167,19 @@ mod tests {
         // "bb" no tiene carpeta en la caché.
         assert_eq!(get("bb", None), None);
         flush();
-        init(dir.clone(), torrents, None);
+        init(dir.clone(), torrents.clone(), None);
         assert_eq!(get("aa", Some(3)), Some(0.5));
+        // Se vació la caché y el torrent se abrió de nuevo: lo bajado antes ya no vale.
+        std::fs::remove_dir_all(torrents.join("aa")).unwrap();
+        forget_missing();
+        std::fs::create_dir_all(torrents.join("aa")).unwrap();
+        assert_eq!(get("aa", Some(3)), None);
+        // Otros archivos del mismo torrent, y olvidar uno solo.
+        record("aa", Some(1), 0.3);
+        assert!(!has_others("aa", Some(1)) && has_others("aa", Some(2)));
+        forget(&key("aa", Some(1)));
+        assert_eq!(get("aa", Some(1)), None);
+        assert_eq!(parse_key("aa/-"), Some(("aa".into(), None)));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

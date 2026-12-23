@@ -104,6 +104,11 @@ export component SettingsPage inherits ScrollPage {
     in property <string> cache-dir;
     in property <bool> cache-dir-custom;
     in property <string> cache-usage;
+    in property <int> downloads-count;
+    in property <string> downloads-size;
+    callback delete-all-downloads();
+    // Se está por confirmar el borrado de todas las descargas.
+    property <bool> confirm-downloads;
     in property <bool> cache-clearing;
     in property <bool> clear-on-exit;
     // Idioma: 0 = el del sistema, 1 = inglés, 2 = español.
@@ -156,6 +161,7 @@ export component SettingsPage inherits ScrollPage {
     // ellos: 0 = dejarlos, 1 = moverlos, 2 = borrarlos.
     in property <string> old-cache-usage;
     in property <int> old-cache-choice;
+    in property <int> old-cache-downloads;
     callback choose-old-cache(int);
     callback set-clear-on-exit(bool);
     // Límites de velocidad de los torrents.
@@ -460,6 +466,12 @@ export component SettingsPage inherits ScrollPage {
                             }
                         }
                     }
+                    if root.old-cache-downloads > 0: Text {
+                        text: @tr("Your {n} download is moved to the new folder the next time you open Rustream, whatever you choose." | "Your {n} downloads are moved to the new folder the next time you open Rustream, whatever you choose." % root.old-cache-downloads);
+                        color: Theme.text-2;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
                 }
                 HorizontalLayout {
                     spacing: 16px;
@@ -492,6 +504,61 @@ export component SettingsPage inherits ScrollPage {
                         }
                     }
                 }
+                VerticalLayout {
+                    spacing: 12px;
+                    HorizontalLayout {
+                        spacing: 16px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            alignment: center;
+                            Text {
+                                text: @tr("Downloads");
+                                color: Theme.text;
+                                font-size: 14px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: root.downloads-count > 0
+                                    ? @tr("What you downloaded to watch later: {}. Emptying the cache doesn't delete it.", root.downloads-size)
+                                    : @tr("Nothing downloaded. To download a torrent before watching it, use the arrow next to its play button.");
+                                color: Theme.muted;
+                                font-size: 12px;
+                                wrap: word-wrap;
+                            }
+                        }
+                        if root.downloads-count > 0 && !root.confirm-downloads: PillButton {
+                            label: @tr("Delete all");
+                            icon: Icons.trash;
+                            primary: false;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.confirm-downloads = true; }
+                        }
+                    }
+                    if root.downloads-count > 0 && root.confirm-downloads: HorizontalLayout {
+                        spacing: 10px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: @tr("Delete {n} download? It can't be undone." | "Delete {n} downloads? It can't be undone." % root.downloads-count);
+                            color: Theme.text;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        PillButton {
+                            label: @tr("Delete all");
+                            clicked => {
+                                root.confirm-downloads = false;
+                                root.delete-all-downloads();
+                            }
+                        }
+                        PillButton {
+                            label: @tr("Cancel");
+                            primary: false;
+                            clicked => { root.confirm-downloads = false; }
+                        }
+                    }
+                }
                 HorizontalLayout {
                     spacing: 16px;
                     VerticalLayout {
@@ -504,7 +571,7 @@ export component SettingsPage inherits ScrollPage {
                             font-weight: 600;
                         }
                         Text {
-                            text: @tr("Torrents are deleted when you quit (and when you open the app, in case it closed unexpectedly). If you watch something again, it's downloaded again.");
+                            text: @tr("Torrents are deleted when you quit (and when you open the app, in case it closed unexpectedly). If you watch something again, it's downloaded again. Your downloads are kept.");
                             color: Theme.muted;
                             font-size: 12px;
                             wrap: word-wrap;
