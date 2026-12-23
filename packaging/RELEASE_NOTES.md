@@ -37,7 +37,7 @@ If it doesn't start, FUSE 2 may be missing (on Ubuntu: `sudo apt install libfuse
 
 1. On the TV, allow installing apps from unknown sources for the app you'll use to open the file.
 2. Open the `.apk` with a file manager or a downloader app, or install it from a computer with `adb install RustreamTV-{{VERSION}}.apk`.
-3. To update, install the new version over the old one: your addons and progress are kept.
+3. After that, RustreamTV tells you when there's a new version and installs it from **Settings > Updates**. The first time, Android asks for permission to install apps from RustreamTV. Your addons and progress are kept.
 
 ---
 

@@ -69,7 +69,7 @@ The builds are not signed by Apple or Microsoft yet, so the first launch needs o
 - **macOS:** right-click (or Control-click) the app and choose **Open**. If macOS says it can't be opened, go to **System Settings > Privacy & Security** and click **Open Anyway**.
 - **Windows:** if SmartScreen shows "Windows protected your PC", click **More info > Run anyway**.
 - **Linux:** `chmod +x` the AppImage and run it. If it doesn't start, install FUSE 2 (on Ubuntu: `sudo apt install libfuse2t64`).
-- **Android TV:** allow apps from unknown sources and open the `.apk` with a file manager, or use `adb install`. RustreamTV doesn't update itself yet: install the new version over the old one.
+- **Android TV:** allow apps from unknown sources and open the `.apk` with a file manager, or use `adb install`. RustreamTV tells you when there's a new version and installs it from Settings; Android asks for confirmation.
 
 ## Build from source
 
