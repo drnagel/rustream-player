@@ -2,12 +2,15 @@ name: Android
 
 on:
   push:
-    branches: [tv]
-    paths:
+    branches: [main]
+    paths: &paths
       - "android/**"
       - "crates/**"
+      - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/android.yml"
+  pull_request:
+    paths: *paths
   workflow_dispatch:
 
 concurrency:

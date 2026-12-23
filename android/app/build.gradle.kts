@@ -20,6 +20,15 @@ fun abisFor(variant: String): List<String> =
             listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
 
+// The version is the workspace's, the same as the desktop app: both go in the same release.
+val appVersion: String = Regex("(?m)^version = \"(\\d+\\.\\d+\\.\\d+)\"")
+    .find(rootDir.parentFile.resolve("Cargo.toml").readText())?.groupValues?.get(1)
+    ?: error("no version in Cargo.toml")
+
+// Release builds are signed when these are set (the release workflow takes them from the
+// repository's secrets). Without them the APK stays unsigned.
+val releaseKeystore: String? = System.getenv("RUSTREAMTV_KEYSTORE")?.takeIf { it.isNotBlank() }
+
 android {
     namespace = "io.github.drnagel.rustreamtv"
     compileSdk = 35
@@ -28,8 +37,20 @@ android {
         applicationId = "io.github.drnagel.rustreamtv"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        // 1.2.3 is 10203: Android only installs an update with a higher number.
+        versionCode = appVersion.split(".").map { it.toInt() }.let { (a, b, c) -> a * 10_000 + b * 100 + c }
+        versionName = appVersion
+    }
+
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("RUSTREAMTV_KEYSTORE_PASSWORD")
+                keyAlias = "rustreamtv"
+                keyPassword = System.getenv("RUSTREAMTV_KEYSTORE_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
@@ -42,6 +63,7 @@ android {
         release {
             buildConfigField("String", "DEV_ADDON_URL", "\"\"")
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
             ndk { abiFilters += abisFor("Release") }
         }
     }
