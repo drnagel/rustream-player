@@ -152,6 +152,7 @@ component UpcomingRow inherits Rectangle {
 }
 
 export component CalendarPage inherits ScrollPage {
+    place: "9/" + root.month;
     in property <string> month;
     in property <[string]> weekdays;
     in property <[CalendarDay]> days;

@@ -73,7 +73,11 @@ fn restore(weak: slint::Weak<AppWindow>, saved: Option<(f64, f64)>, maximized: b
         let x = origin.x as f64 + (monitor.size().width as f64 - size.width) / 2.0;
         let monitor_height = monitor.size().height as f64;
         let y = origin.y as f64 + (monitor_height - size.height) / 2.0 - monitor_height * RAISE;
-        window.set_outer_position(PhysicalPosition::new(x.max(0.0), y.max(0.0)));
+        window.set_outer_position(PhysicalPosition::new(
+            // El origen de un monitor puede ser negativo (a la izquierda o arriba del principal).
+            x.max(origin.x as f64),
+            y.max(origin.y as f64),
+        ));
         if maximized {
             window.set_maximized(true);
         }

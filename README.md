@@ -26,10 +26,10 @@ Native UI built with [Slint](https://slint.dev) · playback by [mpv](https://mpv
 
 - **Native and lightweight.** A real desktop app for macOS, Windows and Linux, not a web page in a window. Video is drawn by mpv inside the window, so almost any format plays without transcoding.
 - **Works with Stremio addons.** Catalogs, metadata, streams and subtitles come from the addons you install (Cinemeta, Torrentio, OpenSubtitles and many more). Paste a `manifest.json` URL, or let Rustream open `stremio://` install links if you turn that on in Settings.
-- **Built-in torrent streaming.** An open-source streaming server written in Rust (librqbit) listens only on `127.0.0.1` and plays torrents while they download. You choose the cache folder and size, can free the space with one click, and can have it emptied when you quit. You can also paste a magnet link, an infoHash or a video URL, or drop a video file on the window, to play it without an addon.
+- **Built-in torrent streaming.** An open-source streaming server written in Rust (librqbit) listens only on `127.0.0.1` and plays torrents while they download. You choose the cache folder and size, can free the space with one click, can have it emptied when you quit, and can limit the download and upload speed. You can also paste a magnet link, an infoHash or a video URL, or open a video or `.torrent` file, to play it without an addon.
 - **Subtitles done right.** Embedded tracks and addon subtitles grouped by language; remembers your language, size, position, color and background; per-video delay with `z` / `x`.
-- **Continue watching and next episode.** Progress is saved locally, resumes where you left off, and moves on to the next episode with the same release and audio language, with a countdown you can cancel. New episodes of the series in your library show up on Home.
-- **Player extras.** Skip intro and chapter marks (when the file has chapters), a floating window (`p`), fill the screen (`w`), audio delay, media keys, and thumbnails on the seek bar for local files.
+- **Continue watching and next episode.** Progress is saved locally, resumes where you left off, and moves on to the next episode with the same release and audio language, with a countdown you can cancel. Each title remembers its audio track, subtitle language and speed. New episodes of the series in your library show up on Home.
+- **Player extras.** Skip intro and chapter marks (when the file has chapters), a floating window (`p`), fill the screen (`w`), audio delay, a night mode for quiet watching, volume with the mouse wheel, media keys, and thumbnails on the seek bar for local files.
 - **Cast to Chromecast.** Send the current video, with its subtitles, to a Chromecast on your network.
 - **Updates from inside the app.** It tells you when a new version is out and installs it for you.
 - **English and Spanish.** The interface follows your system language, or pick one in Settings.
@@ -71,7 +71,7 @@ The builds are not signed by Apple or Microsoft yet, so the first launch needs o
 
 ## Build from source
 
-You need stable Rust (1.85 or later) and libmpv:
+You need stable Rust (1.87 or later) and libmpv:
 
 - **macOS:** `brew install mpv`
 - **Linux (Debian/Ubuntu):** `sudo apt install libmpv-dev libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev`

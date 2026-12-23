@@ -11,6 +11,7 @@ mod embedded_subs;
 mod flags;
 mod history;
 mod i18n;
+mod image_cache;
 mod images;
 mod links;
 #[cfg(target_os = "macos")]
@@ -21,10 +22,12 @@ mod next_source;
 mod open_link;
 mod playback;
 mod related;
+mod scroll_memory;
 mod settings;
 mod settings_page;
 mod streams;
 mod suggest;
+mod title_prefs;
 mod updates;
 mod window_size;
 mod zoom;
@@ -40,6 +43,15 @@ slint::include_modules!();
 /// Video de prueba de la Fase 1 (tráiler de Sintel, Blender Foundation, CC BY 3.0).
 /// Se puede cambiar con la variable de entorno `RUSTREAM_VIDEO` (URL o archivo local).
 const TEST_VIDEO: &str = "https://download.blender.org/durian/trailer/sintel_trailer-720p.mp4";
+
+/// Pone la ventana al frente (por ejemplo, al abrir la app cuando ya estaba abierta).
+fn bring_to_front(app: &AppWindow) {
+    use slint::winit_030::WinitWindowAccessor;
+    app.window().with_winit_window(|window| {
+        window.set_minimized(false);
+        window.focus_window();
+    });
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!(
@@ -81,7 +93,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         cache_root.join("torrents")
     };
+    let catalog_dir = if std::env::var_os("RUSTREAM_DATA_DIR").is_some() {
+        data_dir.join("catalogs")
+    } else {
+        cache_root.join("catalogs")
+    };
     std::fs::create_dir_all(&data_dir)?;
+    // Una sola copia abierta por carpeta de datos: si ya hay una, se pone al frente.
+    let listener = match links::claim(&data_dir) {
+        links::Instance::First(listener) => Some(listener),
+        links::Instance::Other => None,
+        links::Instance::AlreadyRunning => return Ok(()),
+    };
     // Una copia de seguridad que se eligió restaurar se aplica antes de leer nada.
     backup::apply_pending(&data_dir);
     let settings = std::rc::Rc::new(std::cell::RefCell::new(settings::Settings::load(&data_dir)));
@@ -106,8 +129,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .as_ref()
         .filter(|(_, action)| *action == settings::OldCache::Move)
         .map(|(old, _)| old.clone());
+    title_prefs::init(&data_dir);
     downloads::init(data_dir.clone(), torrent_dir.clone(), moving_from);
-    DesktopEnv::init(data_dir)?;
+    DesktopEnv::init(data_dir.clone(), catalog_dir)?;
     let (runtime, rx) = rustream_env::model::start_runtime()?;
 
     rustream_player::select_backend()?;
@@ -117,6 +141,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let player = Player::new()?;
     player.attach(&app)?;
 
+    let damaged = DesktopEnv::recovered();
+    if damaged.contains(&rustream_env::Recovered::Lost) {
+        app.set_data_notice(tr("Some saved data was damaged and couldn't be recovered, so part of it starts empty. If you have a backup, you can restore it in Settings.").into());
+    } else if !damaged.is_empty() {
+        app.set_data_notice(tr("Some saved data was damaged. It was recovered from an automatic copy, so your latest changes may be missing.").into());
+    }
+
     bridge::start(&app, runtime, rx, cache_dir);
     addons::connect(&app);
     calendar::connect(&app);
@@ -125,9 +156,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     connect_settings(&app, settings.clone());
     connect_cache_settings(&app, settings.clone(), default_torrent_dir);
     settings_page::connect(&app, settings.clone());
-    links::listen(|link| {
-        let _ = slint::invoke_from_event_loop(move || addons::offer_link(&link));
-    });
+    if let Some(listener) = listener {
+        let weak = app.as_weak();
+        links::listen(
+            listener,
+            &data_dir,
+            |link| {
+                let _ = slint::invoke_from_event_loop(move || addons::offer_link(&link));
+            },
+            move || {
+                let _ = weak.upgrade_in_event_loop(|app| bring_to_front(&app));
+            },
+        );
+    }
     // En macOS los enlaces no llegan como argumento sino con un evento de Apple.
     #[cfg(target_os = "macos")]
     macos::listen_urls(|link| {
@@ -145,6 +186,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let settings = settings.borrow();
         server_config.cache_limit = settings.cache_limit_gb * 1024 * 1024 * 1024;
+        server_config.download_limit = settings::limit_bytes(settings.download_limit);
+        server_config.upload_limit = settings::limit_bytes(settings.upload_limit);
         server_config.idle_timeout = std::time::Duration::from_secs(settings.idle_minutes * 60);
     }
     let server = match rustream_server::start(server_config) {
@@ -161,7 +204,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         finish_cache_change(old, action, torrent_dir.clone());
     }
     history::install(&app);
-    let _mouse_timer = mouse::install(&app);
+    scroll_memory::connect(&app);
+    mouse::install(&app);
     let _playback_timer = playback::init(&app, player.clone(), server, settings.clone());
     // Busca una versión nueva un rato después de abrir (no retrasa el inicio).
     let _update_timer = updates::install(&app, settings.clone());
@@ -178,6 +222,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = app.as_weak();
         move |link: open_link::Link| {
             let Some(app) = weak.upgrade() else { return };
+            // Un `.torrent` se guarda en la caché y sigue como un torrent cualquiera.
+            let (link, error) = match link {
+                open_link::Link::File(path) if open_link::is_torrent_file(&path) => {
+                    match playback::read_torrent_file(&path) {
+                        Ok(link) => (link, None),
+                        Err(error) => (open_link::Link::File(path), Some(error)),
+                    }
+                }
+                link => (link, None),
+            };
             app.set_link_item(Title {
                 name: link.title().into(),
                 ..Default::default()
@@ -185,7 +239,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             app.set_playing_link(true);
             let page = app.get_page();
             app.set_player_return_page(if page == 2 { 0 } else { page });
-            playback::play_url(&link.play_url());
+            match error {
+                Some(error) => playback::show_error(error),
+                None => playback::play_url(&link.play_url()),
+            }
         }
     };
     app.on_open_link({
@@ -201,8 +258,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let play_link = play_link.clone();
         move || {
             let file = rfd::FileDialog::new()
-                .set_title(tr("Open a video"))
-                .add_filter(tr("Videos"), &open_link::VIDEO_EXTENSIONS)
+                .set_title(tr("Open a video or a torrent"))
+                .add_filter(tr("Videos and torrents"), &open_link::file_extensions())
                 .pick_file();
             if let Some(path) = file {
                 play_link(open_link::Link::File(path));
@@ -221,7 +278,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let watching = weak.upgrade().is_some_and(|app| app.get_page() == 2);
             if watching && open_link::is_subtitle(&path) {
                 playback::add_subtitle_file(&path);
-            } else if open_link::is_video(&path) {
+            } else if open_link::is_video(&path) || open_link::is_torrent_file(&path) {
                 play_link(open_link::Link::File(path));
             }
         }

@@ -8,6 +8,7 @@ pub const VIDEO_EXTENSIONS: [&str; 14] = [
     "mkv", "mp4", "m4v", "webm", "mov", "avi", "ts", "m2ts", "mts", "wmv", "flv", "mpg", "mpeg",
     "ogv",
 ];
+const TORRENT_EXTENSION: &str = "torrent";
 const SUBTITLE_EXTENSIONS: [&str; 5] = ["srt", "ass", "ssa", "vtt", "sub"];
 
 fn has_extension(path: &Path, extensions: &[&str]) -> bool {
@@ -18,6 +19,17 @@ fn has_extension(path: &Path, extensions: &[&str]) -> bool {
 
 pub fn is_video(path: &Path) -> bool {
     has_extension(path, &VIDEO_EXTENSIONS)
+}
+
+pub fn is_torrent_file(path: &Path) -> bool {
+    has_extension(path, &[TORRENT_EXTENSION])
+}
+
+/// Las extensiones que se ofrecen al elegir un archivo: videos y torrents.
+pub fn file_extensions() -> Vec<&'static str> {
+    let mut extensions = VIDEO_EXTENSIONS.to_vec();
+    extensions.push(TORRENT_EXTENSION);
+    extensions
 }
 
 pub fn is_subtitle(path: &Path) -> bool {
@@ -229,6 +241,8 @@ mod tests {
     #[test]
     fn file_kinds() {
         assert!(is_video(Path::new("/tmp/Movie.MKV")) && !is_video(Path::new("/tmp/a.srt")));
+        assert!(is_torrent_file(Path::new("/tmp/Sintel.Torrent")));
+        assert!(!is_video(Path::new("a.torrent")) && file_extensions().contains(&"torrent"));
         assert!(is_subtitle(Path::new("a.SRT")) && !is_subtitle(Path::new("mkv")));
     }
 

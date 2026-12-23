@@ -8,6 +8,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::path::Path;
 use std::time::Duration;
 
 /// Puerto local para pasar enlaces a la instancia abierta (11570 es el servidor de torrents; no se usan los puertos de Stremio).
@@ -33,31 +34,92 @@ pub fn to_manifest_url(link: &str) -> String {
     link.to_string()
 }
 
+/// Lo que contesta la instancia abierta cuando usa los mismos datos y se muestra ella.
+const SHOWN: &str = "shown";
+
+/// El resultado de [`claim`].
+pub enum Instance {
+    /// Es la primera: con esto se escuchan los pedidos de las que se abran después.
+    First(TcpListener),
+    /// Hay otra con otros datos (un perfil de prueba), u otro programa usa el puerto.
+    Other,
+    /// Ya hay una abierta con estos datos y se puso al frente: esta tiene que terminar.
+    AlreadyRunning,
+}
+
+fn address() -> SocketAddr {
+    SocketAddr::from((Ipv4Addr::LOCALHOST, INSTANCE_PORT))
+}
+
 /// Si ya hay un Rustream abierto, le pasa el enlace. Devuelve `true` si lo recibió.
 pub fn forward_to_running(link: &str) -> bool {
-    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, INSTANCE_PORT));
-    let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_millis(300)) else {
+    let Ok(mut stream) = TcpStream::connect_timeout(&address(), Duration::from_millis(300)) else {
         return false;
     };
     writeln!(stream, "{link}").is_ok()
 }
 
-/// Escucha los enlaces que mandan otras instancias. Si el puerto está ocupado no hace nada.
-pub fn listen(on_link: impl Fn(String) + Send + 'static) {
-    let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, INSTANCE_PORT)) else {
-        return;
+/// Reserva el puerto de la instancia única. Dos copias con los mismos datos se pisarían la
+/// biblioteca y los ajustes, y la segunda se quedaría sin torrents.
+pub fn claim(data_dir: &Path) -> Instance {
+    claim_at(address(), data_dir)
+}
+
+fn claim_at(address: SocketAddr, data_dir: &Path) -> Instance {
+    match TcpListener::bind(address) {
+        Ok(listener) => Instance::First(listener),
+        Err(_) if ask_to_show(address, data_dir) => Instance::AlreadyRunning,
+        Err(_) => Instance::Other,
+    }
+}
+
+fn ask_to_show(address: SocketAddr, data_dir: &Path) -> bool {
+    let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_millis(300)) else {
+        return false;
     };
+    // La otra puede estar todavía abriendo.
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    if writeln!(stream, "{}", show_request(data_dir)).is_err() {
+        return false;
+    }
+    let mut answer = String::new();
+    BufReader::new(stream)
+        .take(64)
+        .read_line(&mut answer)
+        .is_ok()
+        && answer.trim() == SHOWN
+}
+
+/// El pedido de mostrar la ventana: lleva la carpeta de datos, para no confundir perfiles.
+fn show_request(data_dir: &Path) -> String {
+    let dir = data_dir
+        .canonicalize()
+        .unwrap_or_else(|_| data_dir.to_path_buf());
+    format!("show {:?}", dir)
+}
+
+/// Escucha los enlaces y los pedidos de mostrar la ventana que mandan otras instancias.
+pub fn listen(
+    listener: TcpListener,
+    data_dir: &Path,
+    on_link: impl Fn(String) + Send + 'static,
+    on_show: impl Fn() + Send + 'static,
+) {
+    let show = show_request(data_dir);
     std::thread::Builder::new()
         .name("rustream-links".into())
         .spawn(move || {
             for stream in listener.incoming().flatten() {
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                 let mut line = String::new();
-                let mut reader = BufReader::new(stream).take(8192);
+                let mut reader = BufReader::new(&stream).take(8192);
                 if reader.read_line(&mut line).is_ok() {
                     let line = line.trim();
                     if is_addon_link(line) {
                         on_link(line.to_string());
+                    } else if line == show {
+                        on_show();
+                        let _ = writeln!(&stream, "{SHOWN}");
                     }
                 }
             }
@@ -222,5 +284,29 @@ mod tests {
             Some("stremio://x/manifest.json".into())
         );
         assert_eq!(from_args(["rustream-player".into()]), None);
+    }
+
+    #[test]
+    fn a_second_copy_shows_the_first() {
+        let dir = std::env::temp_dir();
+        // Un puerto libre, para no chocar con una copia abierta de verdad.
+        let Instance::First(listener) = claim_at((Ipv4Addr::LOCALHOST, 0).into(), &dir) else {
+            panic!("no se pudo reservar un puerto");
+        };
+        let address = listener.local_addr().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let shown = tx.clone();
+        listen(
+            listener,
+            &dir,
+            move |link| tx.send(link).unwrap(),
+            move || shown.send("show".into()).unwrap(),
+        );
+        assert!(matches!(claim_at(address, &dir), Instance::AlreadyRunning));
+        assert_eq!(rx.recv().unwrap(), "show");
+        // Con otros datos (un perfil de prueba) se pueden tener las dos abiertas.
+        let other = dir.join("otro-perfil");
+        assert!(matches!(claim_at(address, &other), Instance::Other));
+        assert!(rx.try_recv().is_err());
     }
 }

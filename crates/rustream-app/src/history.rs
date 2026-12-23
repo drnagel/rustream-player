@@ -165,7 +165,8 @@ fn filled(app: &AppWindow, mut entry: Entry) -> Entry {
 
 fn show(app: &AppWindow, entry: Entry) {
     if let Some(title) = entry.title.filter(|t| t.id != app.get_selected().id) {
-        app.invoke_open_title(title);
+        let place = format!("{DETAIL_PAGE}/{}", title.id);
+        crate::scroll_memory::keeping(&place, || app.invoke_open_title(title));
     }
     // El ítem marcado en la barra lateral.
     let nav = match entry.page {

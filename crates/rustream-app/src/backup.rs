@@ -30,7 +30,7 @@ const PENDING: &str = "rustream-restore.json";
 const PREVIOUS: &str = "before-restore";
 
 /// Lo que se guarda: un archivo por clave en la carpeta de datos.
-const KEYS: [&str; 12] = [
+const KEYS: [&str; 13] = [
     SCHEMA_VERSION_STORAGE_KEY,
     PROFILE_STORAGE_KEY,
     LIBRARY_STORAGE_KEY,
@@ -43,6 +43,7 @@ const KEYS: [&str; 12] = [
     CONTENT_SETTINGS_STORAGE_KEY,
     STREAM_PRESETS_STORAGE_KEY,
     "rustream_addons_cleanup",
+    crate::title_prefs::KEY,
 ];
 /// Ajustes que son de cada computadora: no viajan en la copia.
 const LOCAL_SETTINGS: [&str; 7] = [

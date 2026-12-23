@@ -45,9 +45,10 @@ struct State {
 const CLICK: Duration = Duration::from_millis(300);
 
 /// Activa el desplazamiento con el botón del medio en la ventana principal.
-pub fn install(app: &AppWindow) -> slint::Timer {
+pub fn install(app: &AppWindow) {
     let state = Rc::new(RefCell::new(State::default()));
-    let timer = slint::Timer::default();
+    // Solo corre con el modo prendido: si no, despertaría al procesador 60 veces por segundo.
+    let timer = Rc::new(slint::Timer::default());
 
     let weak = app.as_weak();
     let events = state.clone();
@@ -102,6 +103,7 @@ pub fn install(app: &AppWindow) -> slint::Timer {
                 if pressed && !on_player {
                     state.origin = Some(state.cursor);
                     state.pressed_at = Some(Instant::now());
+                    scroll(&timer, events.clone(), weak.clone());
                     set_cursor(window, Some(CursorIcon::AllScroll));
                     clear_hover(&weak);
                 } else if let Some(at) = state.pressed_at.take() {
@@ -155,14 +157,20 @@ pub fn install(app: &AppWindow) -> slint::Timer {
             _ => EventResult::Propagate,
         }
     });
+}
 
-    let weak = app.as_weak();
+/// Desplaza la página en cada cuadro hasta que el modo se apaga.
+fn scroll(timer: &Rc<slint::Timer>, state: Rc<RefCell<State>>, weak: slint::Weak<AppWindow>) {
+    let own = Rc::downgrade(timer);
     timer.start(
         slint::TimerMode::Repeated,
         Duration::from_millis(16),
         move || {
             let state = state.borrow();
             let Some(origin) = state.origin else {
+                if let Some(timer) = own.upgrade() {
+                    timer.stop();
+                }
                 return;
             };
             let Some(app) = weak.upgrade() else {
@@ -193,7 +201,6 @@ pub fn install(app: &AppWindow) -> slint::Timer {
             }
         },
     );
-    timer
 }
 
 /// Le dice a Slint que el mouse salió de la ventana, para apagar el `has-hover` de todo. Fuera

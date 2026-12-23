@@ -1,7 +1,7 @@
 // Rustream Player — ventana principal. Los datos los llena el código Rust desde stremio-core.
 
 import { Theme, Icons, Icon } from "theme.slint";
-import { PillButton } from "widgets.slint";
+import { PillButton, ScrollMemory } from "widgets.slint";
 import { Title, CatalogRow, LangFlag, StreamSource, StreamGroup, Episode, AddonInfo, TrackItem, SubLanguage, SubOption, CalendarDay, CalendarEpisode, Suggestion } from "types.slint";
 import { AddonsPage } from "addons.slint";
 import { SettingsPage } from "settings.slint";
@@ -18,7 +18,7 @@ import "fonts/PlusJakartaSans-SemiBold.ttf";
 import "fonts/PlusJakartaSans-Bold.ttf";
 import "fonts/PlusJakartaSans-ExtraBold.ttf";
 
-export { Title, CatalogRow, LangFlag, StreamSource, StreamGroup, Episode, AddonInfo, TrackItem, SubLanguage, SubOption, CalendarDay, CalendarEpisode, Suggestion, PlayerState }
+export { Title, CatalogRow, LangFlag, StreamSource, StreamGroup, Episode, AddonInfo, TrackItem, SubLanguage, SubOption, CalendarDay, CalendarEpisode, Suggestion, PlayerState, ScrollMemory }
 
 component SearchBox inherits Rectangle {
     in-out property <string> text <=> input.text;
@@ -130,7 +130,7 @@ component OpenLinkButton inherits Rectangle {
                     font-weight: 700;
                 }
                 Text {
-                    text: @tr("Paste a magnet link, an infoHash or a video URL, or open a video from this computer.");
+                    text: @tr("Paste a magnet link, an infoHash or a video URL, or open a video or a .torrent file from this computer.");
                     color: Theme.text-2;
                     font-size: 12px;
                     wrap: word-wrap;
@@ -314,6 +314,7 @@ export component AppWindow inherits Window {
     in property <[CalendarEpisode]> new-episodes;
     in property <int> new-episodes-count;
     callback dismiss-notices();
+    in-out property <string> data-notice;
 
     // Detalle
     in property <Title> selected;
@@ -323,6 +324,8 @@ export component AppWindow inherits Window {
     in property <int> selected-season;
     in property <[Episode]> episodes;
     in property <string> selected-episode;
+    in property <string> episode-number;
+    in property <string> episode-name;
     in-out property <bool> show-sources;
     in property <[StreamGroup]> stream-groups;
     in property <[string]> qualities;
@@ -435,6 +438,13 @@ export component AppWindow inherits Window {
     callback choose-old-cache(int);
     in property <bool> auto-next;
     in property <bool> fill-screen;
+    in property <bool> night-mode;
+    in property <[string]> download-limit-options;
+    in property <int> download-limit-index;
+    callback select-download-limit(int);
+    in property <[string]> upload-limit-options;
+    in property <int> upload-limit-index;
+    callback select-upload-limit(int);
     in property <bool> episode-notices;
     callback set-option(string, bool);
     in property <bool> backup-chosen;
@@ -513,6 +523,8 @@ export component AppWindow inherits Window {
                 nav <=> root.nav;
                 new-episodes: root.new-episodes-count;
                 navigate(i) => {
+                    // Desde la barra lateral, cada pantalla empieza arriba.
+                    ScrollMemory.forget(i == 0 ? "0" : i == 1 ? "7" : i == 2 ? "6" : i == 3 ? "4" : i == 4 ? "5" : "9");
                     if (i == 0) {
                         root.page = 0;
                     } else if (i == 1) {
@@ -635,6 +647,45 @@ export component AppWindow inherits Window {
                     }
                     }
                 }
+                // Aviso de que había datos dañados al abrir.
+                if root.data-notice != "": HorizontalLayout {
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    padding-bottom: 12px;
+                    Rectangle {
+                        border-radius: 12px;
+                        background: Theme.card;
+                        border-width: 1px;
+                        border-color: #e0a94a;
+                        HorizontalLayout {
+                            padding: 10px;
+                            padding-left: 16px;
+                            spacing: 12px;
+                            Text {
+                                horizontal-stretch: 1;
+                                text: root.data-notice;
+                                color: Theme.text;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                                vertical-alignment: center;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 28px;
+                                    height: 28px;
+                                    border-radius: 14px;
+                                    background: notice-ta.has-hover ? #ffffff1f : transparent;
+                                    Icon { d: Icons.close; size: 14px; tint: Theme.muted; }
+                                    notice-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.data-notice = ""; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 Rectangle {
                     vertical-stretch: 1;
                     if root.page == 0: HomePage {
@@ -657,6 +708,7 @@ export component AppWindow inherits Window {
                         resume(t) => { root.resume-title(t); }
                         dismiss(t) => { root.dismiss-title(t); }
                         see-all(i) => {
+                            ScrollMemory.forget("7");
                             root.see-all(i);
                             root.nav = 1;
                             root.page = 7;
@@ -683,9 +735,19 @@ export component AppWindow inherits Window {
                         status: root.discover-status;
                         can-load-more: root.discover-can-load-more;
                         loading-more: root.discover-loading-more;
-                        select-type(i) => { root.select-discover-type(i); }
-                        select-catalog(i) => { root.select-discover-catalog(i); }
-                        select-genre(i) => { root.select-discover-genre(i); }
+                        select-type(i) => {
+                            // Con otro filtro, la lista empieza arriba.
+                            ScrollMemory.forget("7");
+                            root.select-discover-type(i);
+                        }
+                        select-catalog(i) => {
+                            ScrollMemory.forget("7");
+                            root.select-discover-catalog(i);
+                        }
+                        select-genre(i) => {
+                            ScrollMemory.forget("7");
+                            root.select-discover-genre(i);
+                        }
                         load-more => { root.discover-load-more(); }
                         open(t) => {
                             root.return-page = 7;
@@ -707,12 +769,21 @@ export component AppWindow inherits Window {
                         items: root.library-items;
                         filter: root.library-filter;
                         status: root.library-status;
-                        select-filter(i) => { root.select-library-filter(i); }
+                        select-filter(i) => {
+                            ScrollMemory.forget("6");
+                            root.select-library-filter(i);
+                        }
                         sorts: root.library-sorts;
                         sort: root.library-sort;
                         unwatched: root.library-unwatched;
-                        select-sort(i) => { root.select-library-sort(i); }
-                        toggle-unwatched => { root.toggle-library-unwatched(); }
+                        select-sort(i) => {
+                            ScrollMemory.forget("6");
+                            root.select-library-sort(i);
+                        }
+                        toggle-unwatched => {
+                            ScrollMemory.forget("6");
+                            root.toggle-library-unwatched();
+                        }
                         open(t) => {
                             root.return-page = 6;
                             root.page = 1;
@@ -742,6 +813,13 @@ export component AppWindow inherits Window {
                         choose-old-cache(i) => { root.choose-old-cache(i); }
                         auto-next: root.auto-next;
                         fill-screen: root.fill-screen;
+                        night-mode: root.night-mode;
+                        download-limit-options: root.download-limit-options;
+                        download-limit-index: root.download-limit-index;
+                        select-download-limit(i) => { root.select-download-limit(i); }
+                        upload-limit-options: root.upload-limit-options;
+                        upload-limit-index: root.upload-limit-index;
+                        select-upload-limit(i) => { root.select-upload-limit(i); }
                         episode-notices: root.episode-notices;
                         set-option(name, on) => { root.set-option(name, on); }
                         backup-chosen: root.backup-chosen;
@@ -813,6 +891,8 @@ export component AppWindow inherits Window {
                         selected-season: root.selected-season;
                         episodes: root.episodes;
                         selected-episode: root.selected-episode;
+                        episode-number: root.episode-number;
+                        episode-name: root.episode-name;
                         show-sources <=> root.show-sources;
                         stream-groups: root.stream-groups;
                         qualities: root.qualities;

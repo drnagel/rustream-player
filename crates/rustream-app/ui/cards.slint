@@ -1,7 +1,7 @@
 // Tarjetas y filas de la interfaz.
 
 import { Theme, Icons, Icon } from "theme.slint";
-import { SectionTitle } from "widgets.slint";
+import { SectionTitle, ScrollMemory } from "widgets.slint";
 import { Title, CatalogRow, StreamSource, Episode } from "types.slint";
 
 /// El póster solo (sin título abajo), como en el encabezado del detalle.
@@ -265,6 +265,36 @@ component RowArrow inherits Rectangle {
 /// aparecen flechas a los costados que avanzan o vuelven una página de pósters.
 export component CatalogRowView inherits VerticalLayout {
     in property <CatalogRow> data;
+    /// Nombre de la fila, para volver a los mismos pósters ("" = no se recuerda).
+    in property <string> place;
+    // Como en `ScrollPage`: al crearse, la fila todavía no tiene su ancho.
+    property <string> current;
+    property <length> at: fl.content-x;
+    property <length> target;
+    property <bool> restoring;
+    function restore() {
+        root.current = root.place;
+        root.sliding = false;
+        root.target = ScrollMemory.load(root.place) * 1px;
+        root.restoring = root.target < -root.max-x;
+        fl.content-x = max(root.target, -root.max-x);
+    }
+    init => { root.restore(); }
+    changed place => { root.restore(); }
+    changed max-x => {
+        if (root.restoring) {
+            fl.content-x = max(root.target, -root.max-x);
+            root.restoring = root.target < -root.max-x;
+        }
+    }
+    changed at => {
+        if (root.restoring && Math.abs((root.at - max(root.target, -root.max-x)) / 1px) > 1) {
+            root.restoring = false;
+        }
+        if (!root.restoring && root.current == root.place) {
+            ScrollMemory.save(root.place, root.at / 1px);
+        }
+    }
     callback open(Title);
     callback resume(Title);
     callback dismiss(Title);

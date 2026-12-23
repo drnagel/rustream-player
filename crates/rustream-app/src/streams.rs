@@ -154,15 +154,24 @@ fn text_after(text: &str, marks: &[char]) -> Option<String> {
 /// "💾 2.1 GB" o cualquier "número + GB/MB/TB" del texto.
 fn size_after(text: &str) -> Option<(String, u64)> {
     let words: Vec<&str> = text.split_whitespace().collect();
-    for pair in words.windows(2) {
-        let unit = pair[1].trim_matches(|c: char| !c.is_alphanumeric());
+    // También pegado a la unidad ("2.1GB").
+    let glued = words.iter().filter_map(|word| {
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+        let at = word
+            .find(|c: char| c.is_alphabetic())
+            .filter(|at| *at > 0)?;
+        Some(word.split_at(at))
+    });
+    let spaced = words.windows(2).map(|pair| (pair[0], pair[1]));
+    for (number, unit) in spaced.chain(glued) {
+        let unit = unit.trim_matches(|c: char| !c.is_alphanumeric());
         let factor: f64 = match unit.to_ascii_uppercase().as_str() {
             "TB" | "TIB" => 1024f64.powi(4),
             "GB" | "GIB" => 1024f64.powi(3),
             "MB" | "MIB" => 1024f64.powi(2),
             _ => continue,
         };
-        let number = pair[0].trim_start_matches(|c: char| !c.is_ascii_digit());
+        let number = number.trim_start_matches(|c: char| !c.is_ascii_digit());
         if let Ok(value) = number.replace(',', ".").parse::<f64>() {
             let bytes = (value * factor) as u64;
             return Some((format_size(bytes), bytes));
@@ -306,7 +315,13 @@ fn tags(text: &str) -> Vec<String> {
     if has(&["atmos"]) {
         tags.push("Atmos");
     }
-    if has(&["cam", "camrip", "hdcam", "ts", "telesync"]) {
+    // "TS" (telesync) no es lo mismo que la extensión de un archivo `.ts`.
+    let ts = text
+        .split_whitespace()
+        .map(|w| w.strip_suffix(".ts").unwrap_or(w))
+        .flat_map(|w| w.split(|c: char| !c.is_alphanumeric()))
+        .any(|w| w.eq_ignore_ascii_case("ts"));
+    if ts || has(&["cam", "camrip", "hdcam", "hdts", "telesync"]) {
         tags.push("CAM");
     }
     tags.into_iter().map(str::to_string).collect()
@@ -325,6 +340,23 @@ fn is_instant(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ts_extension_is_not_a_cam() {
+        assert!(tags("Movie.2024.1080p.WEB-DL.ts\n👤 5")
+            .iter()
+            .all(|t| t != "CAM"));
+        assert!(tags("Movie.2024.HDTS.x264.mkv").contains(&"CAM".to_string()));
+        assert!(tags("Movie.2024.TS.x264.ts").contains(&"CAM".to_string()));
+    }
+
+    #[test]
+    fn size_glued_to_its_unit() {
+        let size = |text| size_after(text).map(|(_, bytes)| bytes);
+        assert_eq!(size("Movie 1080p [1.5GB]"), Some(1024 * 1024 * 1536));
+        assert_eq!(size("👤 5 💾 700MB"), size("👤 5 💾 700 MB"));
+        assert_eq!(size("Movie 1080p x264 5MB/s"), None);
+    }
 
     #[test]
     fn parses_torrentio() {

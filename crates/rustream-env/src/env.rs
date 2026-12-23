@@ -5,9 +5,12 @@
 //! - Tareas: un runtime de tokio; las secuenciales pasan por una cola de una sola tarea.
 //! - Sin telemetría: `flush_analytics` no envía nada.
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use futures::future::{self, BoxFuture};
@@ -19,13 +22,32 @@ use stremio_core::runtime::{ConditionalSend, Env, EnvError, EnvFutureExt, TryEnv
 use stremio_core::types::remote_config::ClientInfo;
 use tokio::sync::mpsc;
 
+use crate::catalog_cache::CatalogCache;
+
 struct State {
     runtime: tokio::runtime::Runtime,
     http: reqwest::Client,
     storage_dir: PathBuf,
     sequential: mpsc::UnboundedSender<BoxFuture<'static, ()>>,
     log_fetch: bool,
+    catalogs: CatalogCache,
+    writes: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<u64>>>>,
+    recovered: Mutex<Vec<Recovered>>,
 }
+
+/// Un archivo de datos que no se pudo leer al abrir y quedó apartado (`.damaged`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Recovered {
+    /// Se usó la copia de la última vez que la app abrió bien.
+    FromCopy,
+    /// No había una copia que sirviera: esos datos empiezan de cero.
+    Lost,
+}
+
+/// Lo que se espera para conectarse y sin recibir nada, para que un addon colgado no deje la
+/// pantalla cargando para siempre. Algunos addons tardan bastante en juntar las fuentes.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const READ_TIMEOUT: Duration = Duration::from_secs(60);
 
 static STATE: OnceLock<State> = OnceLock::new();
 
@@ -47,7 +69,9 @@ pub struct DesktopEnv;
 impl DesktopEnv {
     /// Prepara la red, la carpeta de almacenamiento y el runtime de tareas.
     /// Llamar una sola vez, antes de crear el runtime de stremio-core.
-    pub fn init(storage_dir: PathBuf) -> Result<(), InitError> {
+    ///
+    /// `catalog_dir`: dónde se guarda la copia de los catálogos (ver [`CatalogCache`]).
+    pub fn init(storage_dir: PathBuf, catalog_dir: PathBuf) -> Result<(), InitError> {
         std::fs::create_dir_all(&storage_dir).map_err(|e| {
             InitError(format!(
                 "no se pudo crear la carpeta de datos {}: {e}",
@@ -62,6 +86,8 @@ impl DesktopEnv {
             .map_err(|e| InitError(format!("no se pudo crear el runtime de tareas: {e}")))?;
         let http = reqwest::Client::builder()
             .user_agent(concat!("RustreamPlayer/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(CONNECT_TIMEOUT)
+            .read_timeout(READ_TIMEOUT)
             .build()
             .map_err(|e| InitError(format!("no se pudo crear el cliente HTTP: {e}")))?;
 
@@ -79,10 +105,27 @@ impl DesktopEnv {
             storage_dir,
             sequential,
             log_fetch: std::env::var_os("RUSTREAM_LOG_FETCH").is_some(),
+            catalogs: CatalogCache::new(catalog_dir),
+            writes: Mutex::default(),
+            recovered: Mutex::default(),
         };
         STATE
             .set(state)
             .map_err(|_| InitError("DesktopEnv ya estaba inicializado".into()))
+    }
+
+    /// Llama a `notify` cuando un catálogo que se mostró de la copia guardada tiene cambios.
+    pub fn on_catalogs_changed(notify: impl Fn() + Send + Sync + 'static) {
+        state().catalogs.on_change(notify);
+    }
+
+    /// Los archivos de datos dañados que se encontraron al abrir.
+    pub fn recovered() -> Vec<Recovered> {
+        state()
+            .recovered
+            .lock()
+            .map(|r| r.clone())
+            .unwrap_or_default()
     }
 
     /// Carpeta donde se guardan los datos.
@@ -129,6 +172,64 @@ fn storage_path(key: &str) -> PathBuf {
     state().storage_dir.join(format!("{safe}.json"))
 }
 
+async fn download(request: reqwest::RequestBuilder, url: &str) -> Result<Vec<u8>, EnvError> {
+    let response = request.send().await.map_err(fetch_error)?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(EnvError::Fetch(format!(
+            "unexpected HTTP status {status} from {url}"
+        )));
+    }
+    Ok(response.bytes().await.map_err(fetch_error)?.to_vec())
+}
+
+fn parse<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Result<T, EnvError> {
+    serde_json::from_slice(bytes).map_err(|e| EnvError::Serde(e.to_string()))
+}
+
+/// Copia de un archivo de datos, de la última vez que la app abrió bien.
+fn copy_path(path: &Path) -> PathBuf {
+    path.with_extension("json.bak")
+}
+
+/// Lee un archivo de datos. Si está dañado (un corte de luz, un disco lleno) lo aparta y usa la
+/// copia; si tampoco sirve, es como si no existiera: la app tiene que abrir igual.
+async fn read_storage<T: for<'de> Deserialize<'de>>(
+    path: &Path,
+) -> std::io::Result<(Option<T>, Option<Recovered>)> {
+    let bytes = match tokio::fs::read(path).await {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((None, None)),
+        Err(e) => return Err(e),
+    };
+    let copy = copy_path(path);
+    if let Ok(value) = serde_json::from_slice(&bytes) {
+        let _ = tokio::fs::write(&copy, &bytes).await;
+        return Ok((Some(value), None));
+    }
+    tokio::fs::rename(path, path.with_extension("json.damaged")).await?;
+    let saved = tokio::fs::read(&copy).await.unwrap_or_default();
+    match serde_json::from_slice(&saved) {
+        Ok(value) => {
+            write_storage(path, &saved).await?;
+            Ok((Some(value), Some(Recovered::FromCopy)))
+        }
+        Err(_) => Ok((None, Some(Recovered::Lost))),
+    }
+}
+
+/// Escritura atómica: primero a un archivo temporal, que tiene que haber llegado al disco antes
+/// de reemplazar al anterior.
+async fn write_storage(path: &Path, json: &[u8]) -> std::io::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let tmp = path.with_extension("json.tmp");
+    let mut file = tokio::fs::File::create(&tmp).await?;
+    file.write_all(json).await?;
+    file.sync_all().await?;
+    drop(file);
+    tokio::fs::rename(&tmp, path).await
+}
+
 fn fetch_error(e: impl std::fmt::Display) -> EnvError {
     EnvError::Fetch(e.to_string())
 }
@@ -161,16 +262,43 @@ impl Env for DesktopEnv {
             Ok(_) => {}
             Err(e) => return future::err(EnvError::Serde(e.to_string())).boxed_env(),
         }
+        let catalogs = &state().catalogs;
+        let saved_at = (parts.method == http::Method::GET)
+            .then(|| catalogs.path(&url))
+            .flatten();
+        let Some(path) = saved_at else {
+            return async move { parse(&download(builder, &url).await?) }.boxed_env();
+        };
         async move {
-            let response = builder.send().await.map_err(fetch_error)?;
-            let status = response.status();
-            if !status.is_success() {
-                return Err(EnvError::Fetch(format!(
-                    "código HTTP inesperado {status} en {url}"
-                )));
+            let saved = catalogs.read(&path).await;
+            if let Some(saved) = saved.as_ref().filter(|s| s.usable) {
+                if let Ok(value) = parse::<OUT>(&saved.bytes) {
+                    if !saved.fresh {
+                        let old = saved.bytes.clone();
+                        state().runtime.spawn(async move {
+                            let Ok(new) = download(builder, &url).await else {
+                                return;
+                            };
+                            if parse::<OUT>(&new).is_ok() {
+                                catalogs.write(&path, &new).await;
+                                if new != old {
+                                    catalogs.changed().await;
+                                }
+                            }
+                        });
+                    }
+                    return Ok(value);
+                }
             }
-            let bytes = response.bytes().await.map_err(fetch_error)?;
-            serde_json::from_slice::<OUT>(&bytes).map_err(|e| EnvError::Serde(e.to_string()))
+            match download(builder, &url).await {
+                Ok(bytes) => {
+                    let value = parse(&bytes)?;
+                    catalogs.write(&path, &bytes).await;
+                    Ok(value)
+                }
+                // Sin conexión (o con el addon caído): mejor lo último que se bajó que nada.
+                Err(error) => saved.and_then(|s| parse(&s.bytes).ok()).ok_or(error),
+            }
         }
         .boxed_env()
     }
@@ -182,7 +310,7 @@ impl Env for DesktopEnv {
             let response = builder.send().await.map_err(fetch_error)?;
             if !response.status().is_success() {
                 return Err(EnvError::Fetch(format!(
-                    "código HTTP inesperado {} en {url}",
+                    "unexpected HTTP status {} from {url}",
                     response.status()
                 )));
             }
@@ -197,16 +325,17 @@ impl Env for DesktopEnv {
     {
         let path = storage_path(key);
         async move {
-            match tokio::fs::read(&path).await {
-                Ok(bytes) => serde_json::from_slice(&bytes)
-                    .map(Some)
-                    .map_err(|e| EnvError::StorageReadError(format!("{}: {e}", path.display()))),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(e) => Err(EnvError::StorageReadError(format!(
-                    "{}: {e}",
+            let (value, recovered) = read_storage(&path)
+                .await
+                .map_err(|e| EnvError::StorageReadError(format!("{}: {e}", path.display())))?;
+            if let (Some(recovered), Ok(mut all)) = (recovered, state().recovered.lock()) {
+                eprintln!(
+                    "rustream-env: {} estaba dañado: {recovered:?}",
                     path.display()
-                ))),
+                );
+                all.push(recovered);
             }
+            Ok(value)
         }
         .boxed_env()
     }
@@ -218,16 +347,23 @@ impl Env for DesktopEnv {
             Ok(json) => json,
             Err(e) => return future::err(EnvError::Serde(e.to_string())).boxed_env(),
         };
+        // Dos escrituras de la misma clave pueden correr a la vez: van de a una y, si la más nueva
+        // ya terminó, la vieja no la pisa.
+        static ORDER: AtomicU64 = AtomicU64::new(1);
+        let order = ORDER.fetch_add(1, Ordering::Relaxed);
+        let lock = state()
+            .writes
+            .lock()
+            .map(|mut writes| writes.entry(path.clone()).or_default().clone())
+            .unwrap_or_default();
         async move {
+            let mut last = lock.lock().await;
+            if *last > order {
+                return Ok(());
+            }
+            *last = order;
             match json {
-                Some(json) => {
-                    // Escritura atómica: primero a un archivo temporal y después se renombra.
-                    let tmp = path.with_extension("json.tmp");
-                    match tokio::fs::write(&tmp, json).await {
-                        Ok(()) => tokio::fs::rename(&tmp, &path).await,
-                        Err(e) => Err(e),
-                    }
-                }
+                Some(json) => write_storage(&path, &json).await,
                 None => match tokio::fs::remove_file(&path).await {
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
                     other => other,
@@ -279,5 +415,37 @@ impl Env for DesktopEnv {
         if std::env::var_os("RUSTREAM_LOG_CORE").is_some() {
             eprintln!("[core] {message}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn damaged_files_fall_back_to_the_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.json");
+        let read = || read_storage::<Vec<u32>>(&path);
+        assert_eq!(read().await.unwrap(), (None, None));
+
+        write_storage(&path, b"[1,2]").await.unwrap();
+        assert_eq!(read().await.unwrap(), (Some(vec![1, 2]), None));
+
+        // Cortado a la mitad: se usa la copia y queda arreglado.
+        std::fs::write(&path, b"[1,2").unwrap();
+        let recovered = (Some(vec![1, 2]), Some(Recovered::FromCopy));
+        assert_eq!(read().await.unwrap(), recovered);
+        assert_eq!(read().await.unwrap(), (Some(vec![1, 2]), None));
+        assert_eq!(
+            std::fs::read(path.with_extension("json.damaged")).unwrap(),
+            b"[1,2"
+        );
+
+        // Sin una copia que sirva, se empieza de cero.
+        std::fs::write(&path, b"").unwrap();
+        std::fs::write(copy_path(&path), b"x").unwrap();
+        assert_eq!(read().await.unwrap(), (None, Some(Recovered::Lost)));
+        assert_eq!(read().await.unwrap(), (None, None));
     }
 }

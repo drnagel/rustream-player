@@ -43,7 +43,7 @@ export global PlayerState {
     in property <int> sub-pos: 100;
     /// Nombres del color y del fondo de los subtítulos, y si son los de siempre.
     in property <string> sub-color: @tr("White");
-    in property <string> sub-background: "Contorno";
+    in property <string> sub-background: "Outline";
     in property <bool> sub-style-default: true;
     callback start();
     callback stop();
@@ -56,7 +56,14 @@ export global PlayerState {
     /// Si la ventana está en pantalla completa (lo actualiza Rust).
     in property <bool> fullscreen;
     callback set-volume(float);
+    /// Sube o baja el volumen, con aviso en pantalla: un paso (teclas) o los píxeles que se movió
+    /// la rueda del mouse.
+    callback change-volume(float);
+    callback wheel-volume(float);
     callback toggle-mute();
+    /// Modo noche: voces más claras y sin golpes de volumen.
+    in property <bool> night-mode;
+    callback toggle-night-mode();
     callback set-speed(float);
     callback select-audio(int);
     /// Flechas del menú de subtítulos: subtítulo anterior/siguiente del idioma y otro idioma.
@@ -602,11 +609,11 @@ export component PlayerPage inherits Rectangle {
                 return accept;
             }
             if (event.text == Key.UpArrow) {
-                PlayerState.set-volume(Math.min(PlayerState.volume + 0.05, 1.3));
+                PlayerState.change-volume(0.05);
                 return accept;
             }
             if (event.text == Key.DownArrow) {
-                PlayerState.set-volume(Math.max(PlayerState.volume - 0.05, 0));
+                PlayerState.change-volume(-0.05);
                 return accept;
             }
             if (event.text == "m") {
@@ -682,6 +689,14 @@ export component PlayerPage inherits Rectangle {
                 }
             }
             double-clicked => { root.toggle-size(); }
+            scroll-event(event) => {
+                // Con un menú abierto, la rueda es del menú.
+                if (root.menu != 0 || PlayerState.cast-warning != "" || event.delta-y == 0) {
+                    return reject;
+                }
+                PlayerState.wheel-volume(event.delta-y / 1px);
+                accept
+            }
         }
     }
     init => {
@@ -1043,6 +1058,32 @@ export component PlayerPage inherits Rectangle {
                         selected: t.selected;
                         clicked => { PlayerState.select-audio(t.id); }
                     }
+                    if !PlayerState.casting: HorizontalLayout {
+                        padding: 10px;
+                        padding-right: 6px;
+                        spacing: 12px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 2px;
+                            Text {
+                                text: @tr("Night mode");
+                                color: white;
+                                font-size: 13px;
+                            }
+                            Text {
+                                text: @tr("Louder voices, softer bangs");
+                                color: #ffffff70;
+                                font-size: 11px;
+                                overflow: elide;
+                            }
+                        }
+                        Switch {
+                            y: (parent.height - self.height) / 2;
+                            on: PlayerState.night-mode;
+                            toggled => { PlayerState.toggle-night-mode(); }
+                        }
+                    }
                     // Arriba de la fila: el menú crece hacia arriba y los botones no se corren.
                     if Math.abs(PlayerState.audio-delay) > 0.001: MenuItem {
                         label: @tr("Reset delay");
@@ -1140,6 +1181,11 @@ export component PlayerPage inherits Rectangle {
                 spacing: root.mini ? 0px : 10px;
                 // Barra de progreso
                 seek := Rectangle {
+                    // Mientras se arrastra solo se mueve la barra: se salta al soltar, para no
+                    // pedir un salto (y datos nuevos) por cada movimiento del mouse.
+                    property <bool> dragging;
+                    property <float> target;
+                    property <float> position: self.dragging ? self.target : PlayerState.position;
                     height: 18px;
                     Rectangle {
                         y: (parent.height - self.height) / 2;
@@ -1150,7 +1196,7 @@ export component PlayerPage inherits Rectangle {
                     Rectangle {
                         x: 0;
                         y: (parent.height - self.height) / 2;
-                        width: parent.width * PlayerState.position;
+                        width: parent.width * seek.position;
                         height: seek-ta.has-hover ? 6px : 4px;
                         border-radius: 3px;
                         background: Theme.accent-fill;
@@ -1165,7 +1211,7 @@ export component PlayerPage inherits Rectangle {
                         background: #ffffffc0;
                     }
                     Rectangle {
-                        x: parent.width * PlayerState.position - self.width / 2;
+                        x: parent.width * seek.position - self.width / 2;
                         y: (parent.height - self.height) / 2;
                         width: 14px;
                         height: 14px;
@@ -1217,10 +1263,16 @@ export component PlayerPage inherits Rectangle {
                                 PlayerState.hover-seek(Math.clamp(self.mouse-x / self.width, 0, 1));
                             }
                         }
-                        clicked => { PlayerState.seek(Math.clamp(self.mouse-x / self.width, 0, 1)); }
-                        moved => {
-                            if (self.pressed) {
-                                PlayerState.seek(Math.clamp(self.mouse-x / self.width, 0, 1));
+                        moved => { seek.target = Math.clamp(self.mouse-x / self.width, 0, 1); }
+                        pointer-event(event) => {
+                            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                                seek.target = Math.clamp(self.mouse-x / self.width, 0, 1);
+                                seek.dragging = true;
+                            } else if (event.kind == PointerEventKind.up && seek.dragging) {
+                                PlayerState.seek(seek.target);
+                                seek.dragging = false;
+                            } else if (event.kind == PointerEventKind.cancel) {
+                                seek.dragging = false;
                             }
                         }
                     }

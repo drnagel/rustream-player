@@ -141,15 +141,57 @@ export component Chip inherits Rectangle {
     }
 }
 
+/// Alturas de las pantallas y de las filas de pósters (`scroll_memory.rs`), en píxeles.
+export global ScrollMemory {
+    callback load(string) -> float;
+    callback save(string, float);
+    /// Olvida un nombre y los que dependen de él.
+    callback forget(string);
+}
+
 /// Página con desplazamiento vertical y una barra a la derecha: se arrastra, o un clic en la
 /// guía salta una pantalla. Reemplaza a `Flickable` en las páginas (`inherits ScrollPage`).
 export component ScrollPage inherits Rectangle {
+    /// Nombre de lo que se muestra, para volver a la misma altura ("" = no se recuerda).
+    in property <string> place;
     flick := Flickable {
         @children
     }
-    /// Vuelve al principio.
-    public function scroll-to-top() { flick.content-y = 0px; }
     property <length> range: max(0px, flick.content-height - flick.height);
+    property <length> at: flick.content-y;
+    // De qué `place` es la altura actual, y la altura a la que hay que volver. Si el contenido
+    // todavía está cargando, se va bajando a medida que aparece (como mucho 4 segundos).
+    property <string> current;
+    property <length> target;
+    property <bool> restoring;
+    function restore() {
+        root.current = root.place;
+        root.target = ScrollMemory.load(root.place) * 1px;
+        root.restoring = root.target < -root.range;
+        flick.content-y = max(root.target, -root.range);
+    }
+    changed place => { root.restore(); }
+    changed range => {
+        if (root.restoring) {
+            flick.content-y = max(root.target, -root.range);
+            root.restoring = root.target < -root.range;
+        }
+    }
+    changed at => {
+        if (root.restoring && Math.abs((root.at - max(root.target, -root.range)) / 1px) > 1) {
+            // El usuario se movió: ya no hay que volver.
+            root.restoring = false;
+        }
+        if (!root.restoring && root.current == root.place) {
+            ScrollMemory.save(root.place, root.at / 1px);
+        }
+    }
+    init => { root.restore(); }
+    Timer {
+        interval: 4s;
+        running: root.restoring;
+        triggered => { root.restoring = false; }
+    }
     if root.range > 1px: Rectangle {
         property <length> thumb-height: max(40px, self.height * flick.height / flick.content-height);
         property <length> travel: self.height - self.thumb-height;

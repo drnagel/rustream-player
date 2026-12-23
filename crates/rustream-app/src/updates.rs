@@ -192,7 +192,7 @@ fn latest_release() -> Result<Release, String> {
 }
 
 fn parse_release(json: &serde_json::Value, suffix: &str) -> Result<Release, String> {
-    let tag = json["tag_name"].as_str().ok_or("release sin tag")?;
+    let tag = json["tag_name"].as_str().ok_or("the release has no tag")?;
     let version = semver::Version::parse(tag.trim_start_matches('v'))
         .map_err(|_| trf("unknown version: {}", &[&tag]))?;
     let page = json["html_url"]
@@ -472,8 +472,6 @@ fn replace_mac_bundle(bundle: &Path, dmg: &Path) -> Result<Relaunch, String> {
     result
 }
 
-/// Deja corriendo un proceso que espera a que esta instancia termine (la app es de instancia
-/// única) y después ejecuta `relaunch`.
 /// Vuelve a abrir esta misma copia de la app cuando termine (por ejemplo, para restaurar una
 /// copia de seguridad).
 pub fn restart_after_exit() {
@@ -508,6 +506,8 @@ fn open_bundle(bundle: &Path) -> Relaunch {
     }
 }
 
+/// Deja corriendo un proceso que espera a que esta instancia termine (la app es de instancia
+/// única) y después ejecuta `relaunch`.
 fn relaunch_after_exit(relaunch: Relaunch) {
     let pid = std::process::id();
     #[cfg(unix)]
@@ -530,7 +530,7 @@ fn relaunch_after_exit(relaunch: Relaunch) {
         let args = relaunch
             .args
             .iter()
-            .map(|a| format!("'{a}'"))
+            .map(|a| format!("'{}'", a.replace('\'', "''")))
             .collect::<Vec<_>>()
             .join(",");
         // `-ArgumentList` no acepta una lista vacía.
@@ -541,7 +541,7 @@ fn relaunch_after_exit(relaunch: Relaunch) {
         };
         let script = format!(
             "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; Start-Process -FilePath '{}'{args}",
-            relaunch.program.display()
+            relaunch.program.to_string_lossy().replace('\'', "''")
         );
         let _ = std::process::Command::new("powershell")
             .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])

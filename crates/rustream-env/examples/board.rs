@@ -12,7 +12,7 @@ use rustream_env::DesktopEnv;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = std::env::temp_dir().join("rustream-env-example");
-    DesktopEnv::init(dir)?;
+    DesktopEnv::init(dir.clone(), dir.join("catalogs"))?;
     let (runtime, mut rx) = start_runtime()?;
     runtime.dispatch(actions::load_board());
     runtime.dispatch(actions::load_catalogs_range(

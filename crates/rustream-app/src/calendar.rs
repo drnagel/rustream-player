@@ -26,6 +26,10 @@ use crate::{AppWindow, CalendarDay, CalendarEpisode, Episode, Title};
 pub const PAGE: i32 = 9;
 /// Cada cuánto se vuelven a pedir las fichas.
 const STALE: Duration = Duration::from_secs(60 * 60);
+/// Cuánto se espera para volver a pedir una serie que falló.
+const RETRY: Duration = Duration::from_secs(2 * 60);
+/// Pedidos a la vez, para no lanzar uno por cada serie de la biblioteca de golpe.
+static REQUESTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(6);
 /// Episodios que se muestran en "Próximos episodios".
 const UPCOMING: usize = 30;
 /// Aviso de episodios nuevos: cuánto se espera después de abrir y cada cuánto se vuelve a mirar.
@@ -197,7 +201,7 @@ pub(crate) fn fetch() {
             let fresh = c
                 .series
                 .get(&id)
-                .is_some_and(|(at, _)| at.elapsed() < STALE);
+                .is_some_and(|(until, _)| Instant::now() < *until);
             !fresh && c.loading.insert(id.clone())
         });
         if !start {
@@ -212,7 +216,10 @@ pub(crate) fn fetch() {
             .extend(["meta", "series", &format!("{id}.json")]);
         drop(segments);
         DesktopEnv::spawn(async move {
-            let meta = load(url.as_str()).await;
+            let meta = {
+                let _turn = REQUESTS.acquire().await;
+                load(url.as_str()).await
+            };
             let videos: Option<Vec<Video>> = meta.as_ref().map(|meta| {
                 meta.videos
                     .iter()
@@ -256,8 +263,16 @@ pub(crate) fn fetch() {
                     if let Some(videos) = videos {
                         c.videos.insert(id.clone(), videos);
                     }
-                    c.series
-                        .insert(id, (Instant::now(), episodes.unwrap_or_default()));
+                    // Si el pedido falló quedan los episodios que ya se tenían y se reintenta
+                    // pronto.
+                    let (wait, episodes) = match episodes {
+                        Some(episodes) => (STALE, episodes),
+                        None => (
+                            RETRY,
+                            c.series.remove(&id).map(|(_, old)| old).unwrap_or_default(),
+                        ),
+                    };
+                    c.series.insert(id, (Instant::now() + wait, episodes));
                     c.key.clear();
                 });
                 bridge::schedule_refresh();

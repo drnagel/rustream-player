@@ -436,7 +436,7 @@ fn run(
                     }
                 }
                 (NS_RECEIVER, "LAUNCH_ERROR") => {
-                    let reason = message.payload["reason"].as_str().unwrap_or("desconocido");
+                    let reason = message.payload["reason"].as_str().unwrap_or("?");
                     return Err(trf("couldn't open the player ({})", &[&reason]));
                 }
                 (NS_MEDIA, "MEDIA_STATUS") => {

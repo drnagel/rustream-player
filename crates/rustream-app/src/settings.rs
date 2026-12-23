@@ -58,6 +58,10 @@ pub const LIBRARY_SORTS: [(&str, &str); 3] = [
     ("name", "Name"),
 ];
 
+/// Límites de velocidad de los torrents que se ofrecen, en KB/s (0: sin límite).
+pub const DOWNLOAD_LIMITS: [u32; 7] = [0, 1_000, 2_000, 5_000, 10_000, 25_000, 50_000];
+pub const UPLOAD_LIMITS: [u32; 7] = [0, 100, 250, 500, 1_000, 2_000, 5_000];
+
 /// Porcentajes que se ofrecen para dar un video por visto.
 pub const WATCHED_PERCENTS: [u32; 4] = [80, 85, 90, 95];
 pub const DEFAULT_WATCHED_PERCENT: u32 = 90;
@@ -121,7 +125,19 @@ pub struct Settings {
     /// Orden de la biblioteca (clave de [`LIBRARY_SORTS`]) y si se muestra solo lo no visto.
     pub library_sort: String,
     pub library_unwatched: bool,
+    /// Último volumen del reproductor (100 = normal, hasta 130).
+    pub volume: f64,
+    /// Modo noche: voces más claras y sin golpes de volumen.
+    pub night_mode: bool,
+    /// Límites de velocidad de los torrents, en KB/s (0: sin límite).
+    pub download_limit: u32,
+    pub upload_limit: u32,
     path: PathBuf,
+}
+
+/// Un límite en KB/s como lo pide el servidor: bytes por segundo, o `None` si no hay.
+pub fn limit_bytes(kb: u32) -> Option<u32> {
+    (kb > 0).then_some(kb * 1000)
 }
 
 impl Settings {
@@ -132,6 +148,10 @@ impl Settings {
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or(Value::Null);
+        let limit = |key: &str, choices: &[u32]| {
+            let saved = value[key].as_u64().unwrap_or(0) as u32;
+            choices.iter().copied().find(|c| *c == saved).unwrap_or(0)
+        };
         Settings {
             stremio_links: value["stremioLinks"].as_bool().unwrap_or(false),
             previous_stremio_handler: value["previousStremioHandler"].as_str().map(str::to_string),
@@ -209,6 +229,13 @@ impl Settings {
                 .unwrap_or(LIBRARY_SORTS[0].0)
                 .to_string(),
             library_unwatched: value["libraryUnwatched"].as_bool().unwrap_or(false),
+            volume: value["volume"]
+                .as_f64()
+                .filter(|v| (0.0..=130.0).contains(v))
+                .unwrap_or(100.0),
+            night_mode: value["nightMode"].as_bool().unwrap_or(false),
+            download_limit: limit("downloadLimitKb", &DOWNLOAD_LIMITS),
+            upload_limit: limit("uploadLimitKb", &UPLOAD_LIMITS),
             path,
         }
     }
@@ -244,6 +271,10 @@ impl Settings {
             "episodeNotices": self.episode_notices,
             "librarySort": self.library_sort,
             "libraryUnwatched": self.library_unwatched,
+            "volume": self.volume,
+            "nightMode": self.night_mode,
+            "downloadLimitKb": self.download_limit,
+            "uploadLimitKb": self.upload_limit,
         });
         let tmp = self.path.with_extension("tmp");
         std::fs::write(&tmp, serde_json::to_vec_pretty(&value)?)?;
@@ -292,6 +323,12 @@ mod tests {
         settings.fill_screen = true;
         settings.library_sort = "name".into();
         settings.library_unwatched = true;
+        assert_eq!((settings.volume, settings.night_mode), (100.0, false));
+        assert_eq!((settings.download_limit, settings.upload_limit), (0, 0));
+        settings.volume = 85.0;
+        settings.night_mode = true;
+        settings.download_limit = 5_000;
+        settings.upload_limit = 250;
         settings.save().unwrap();
         assert_eq!(Settings::load(&dir), settings);
         std::fs::remove_dir_all(&dir).unwrap();

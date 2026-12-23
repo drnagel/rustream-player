@@ -7,7 +7,8 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::i18n::{tr, trf};
 use crate::settings::{
-    Settings, LIBRARY_SORTS, SUBTITLES_OFF, SUB_BACKGROUNDS, SUB_COLORS, WATCHED_PERCENTS,
+    Settings, DOWNLOAD_LIMITS, LIBRARY_SORTS, SUBTITLES_OFF, SUB_BACKGROUNDS, SUB_COLORS,
+    UPLOAD_LIMITS, WATCHED_PERCENTS,
 };
 use crate::{bridge, calendar, playback, zoom, AppWindow};
 
@@ -39,6 +40,15 @@ fn nearest(values: &[f64], value: f64) -> i32 {
         .map_or(0, |(i, _)| i as i32)
 }
 
+/// "500 KB/s", "5 MB/s" o "No limit".
+fn limit_label(kb: u32) -> String {
+    match kb {
+        0 => tr("No limit").to_string(),
+        kb if kb < 1000 => format!("{kb} KB/s"),
+        kb => format!("{} MB/s", kb / 1000),
+    }
+}
+
 /// Muestra un mensaje al lado de la opción que lo generó (`at`: el nombre que usa
 /// `settings.slint`). Reemplaza al anterior.
 pub fn status(app: &AppWindow, at: &str, message: &str, error: bool) {
@@ -53,6 +63,13 @@ pub fn show(app: &AppWindow, settings: &Settings) {
     app.set_auto_next(settings.auto_next);
     app.set_fill_screen(settings.fill_screen);
     app.set_episode_notices(settings.episode_notices);
+    app.set_night_mode(settings.night_mode);
+    let limits = |choices: &[u32]| model(choices.iter().map(|kb| limit_label(*kb)).collect());
+    let chosen = |choices: &[u32], kb| choices.iter().position(|c| *c == kb).unwrap_or(0) as i32;
+    app.set_download_limit_options(limits(&DOWNLOAD_LIMITS));
+    app.set_download_limit_index(chosen(&DOWNLOAD_LIMITS, settings.download_limit));
+    app.set_upload_limit_options(limits(&UPLOAD_LIMITS));
+    app.set_upload_limit_index(chosen(&UPLOAD_LIMITS, settings.upload_limit));
     calendar::set_notices(settings.episode_notices);
 
     app.set_library_sorts(model(
@@ -185,8 +202,25 @@ pub fn connect(app: &AppWindow, settings: Rc<RefCell<Settings>>) {
         move |name, on| match name.as_str() {
             "auto-next" => change("player", &|s| s.auto_next = on),
             "fill-screen" => change("player", &|s| s.fill_screen = on),
+            "night-mode" => change("player", &|s| s.night_mode = on),
             "episode-notices" => change("notices", &|s| s.episode_notices = on),
             _ => {}
+        }
+    });
+    app.on_select_download_limit({
+        let change = change.clone();
+        move |index| {
+            if let Some(&kb) = DOWNLOAD_LIMITS.get(index as usize) {
+                change("limits", &|s| s.download_limit = kb);
+            }
+        }
+    });
+    app.on_select_upload_limit({
+        let change = change.clone();
+        move |index| {
+            if let Some(&kb) = UPLOAD_LIMITS.get(index as usize) {
+                change("limits", &|s| s.upload_limit = kb);
+            }
         }
     });
     app.on_select_library_sort({
@@ -268,5 +302,7 @@ mod tests {
         assert_eq!(nearest(&SUB_SIZES, 1.0), 2);
         assert_eq!(nearest(&SUB_SIZES, 1.2), 3);
         assert_eq!(nearest(&zoom::LEVELS, 3.0), 4);
+        assert_eq!(limit_label(250), "250 KB/s");
+        assert_eq!(limit_label(5_000), "5 MB/s");
     }
 }

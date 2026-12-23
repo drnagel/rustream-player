@@ -76,6 +76,7 @@ component NoticeCard inherits Rectangle {
 }
 
 export component HomePage inherits ScrollPage {
+    place: "0";
     // Episodios nuevos de las series de la biblioteca (los primeros) y cuántos son en total.
     in property <[CalendarEpisode]> new-episodes;
     in property <int> new-episodes-count;
@@ -120,6 +121,8 @@ export component HomePage inherits ScrollPage {
         if root.status != "": StatusText { text: root.status; }
         for row[i] in root.rows: CatalogRowView {
             data: row;
+            // "Seguir viendo" cambia de orden al mirar algo: siempre empieza por el principio.
+            place: row.resumable ? "" : "0#" + row.title;
             open(t) => { root.open(t); }
             resume(t) => { root.resume(t); }
             dismiss(t) => { root.dismiss(t); }
@@ -129,6 +132,7 @@ export component HomePage inherits ScrollPage {
 }
 
 export component SearchPage inherits ScrollPage {
+    place: "3/" + root.query;
     in property <string> query;
     in property <[CatalogRow]> rows;
     in property <string> status;
@@ -147,6 +151,7 @@ export component SearchPage inherits ScrollPage {
         if root.status != "": StatusText { text: root.status; }
         for row in root.rows: CatalogRowView {
             data: row;
+            place: "3#" + row.title;
             open(t) => { root.open(t); }
         }
     }
@@ -154,29 +159,72 @@ export component SearchPage inherits ScrollPage {
 
 /// Pósters en una grilla que se acomoda al ancho: las columnas que entran y el espacio que
 /// sobra repartido entre ellas, así la grilla llega de borde a borde.
-component PosterGrid inherits VerticalLayout {
+component PosterGrid inherits Rectangle {
     in property <[Title]> items;
     // Ancho disponible: lo pasa la pantalla (no se puede usar el ancho del propio layout).
     in property <length> available-width;
+    // Alto de la pantalla: solo se crean los pósters que están a la vista.
+    in property <length> view-height;
     callback open(Title);
     // Columnas que entran a lo ancho (póster de 154px y al menos 24px de separación).
     property <int> cols: max(1, floor((root.available-width + 24px) / 178px));
     property <length> gap: root.cols > 1 ? min(60px, (root.available-width - root.cols * 154px) / (root.cols - 1)) : 0px;
-    spacing: 22px;
-    for r in Math.ceil(root.items.length / root.cols): HorizontalLayout {
-        spacing: root.gap;
-        alignment: start;
-        for c in root.cols: PosterCard {
-            // En la última fila sobran lugares: quedan ocultos.
-            visible: r * root.cols + c < root.items.length;
-            item: root.items[r * root.cols + c];
-            clicked => { root.open(root.items[r * root.cols + c]); }
-        }
+    property <length> step: 287px + 22px;
+    property <int> rows: Math.ceil(root.items.length / root.cols);
+    // Primera fila a la vista (menos una) y cuántas entran, según dónde quedó la grilla.
+    property <int> first: clamp(floor(-self.absolute-position.y / root.step) - 1, 0, max(0, root.rows - 1));
+    property <int> shown: min(root.rows - root.first, ceil(root.view-height / root.step) + 3);
+    height: max(0px, root.rows * root.step - 22px);
+    for i in max(0, min(root.shown * root.cols, root.items.length - root.first * root.cols)): PosterCard {
+        property <int> index: root.first * root.cols + i;
+        x: mod(self.index, root.cols) * (154px + root.gap);
+        y: floor(self.index / root.cols) * root.step;
+        item: root.items[self.index];
+        clicked => { root.open(root.items[self.index]); }
+    }
+}
+
+/// Las fuentes de un addon (puede haber cientos): solo se crean las filas que están a la vista.
+component StreamList inherits Rectangle {
+    in property <[StreamSource]> streams;
+    in property <length> view-height;
+    callback play(StreamSource);
+    property <length> step: 74px + 8px;
+    property <int> first: clamp(floor(-self.absolute-position.y / root.step) - 2, 0, max(0, root.streams.length - 1));
+    height: max(0px, root.streams.length * root.step - 8px);
+    for i in max(0, min(root.streams.length - root.first, ceil(root.view-height / root.step) + 5)): StreamRow {
+        x: 0;
+        y: (root.first + i) * root.step;
+        width: root.width;
+        source: root.streams[root.first + i];
+        clicked => { root.play(root.streams[root.first + i]); }
+    }
+}
+
+/// Los episodios de una temporada: solo se crean las filas que están a la vista.
+component EpisodeList inherits Rectangle {
+    in property <[Episode]> episodes;
+    in property <string> selected;
+    in property <length> view-height;
+    callback select(Episode);
+    callback toggle-watched(Episode);
+    property <length> step: 104px + 8px;
+    property <int> first: clamp(floor(-self.absolute-position.y / root.step) - 2, 0, max(0, root.episodes.length - 1));
+    height: max(0px, root.episodes.length * root.step - 8px);
+    for i in max(0, min(root.episodes.length - root.first, ceil(root.view-height / root.step) + 5)): EpisodeRow {
+        x: 0;
+        y: (root.first + i) * root.step;
+        width: root.width;
+        episode: root.episodes[root.first + i];
+        active: self.episode.id == root.selected;
+        clicked => { root.select(root.episodes[root.first + i]); }
+        toggle-watched => { root.toggle-watched(root.episodes[root.first + i]); }
     }
 }
 
 /// Descubrir: un catálogo con filtros de tipo, catálogo y género.
 export component DiscoverPage inherits ScrollPage {
+    place: "7/" + root.selected-type + "/" + root.selected-catalog + "/" + root.selected-genre;
     in property <[string]> types;
     in property <int> selected-type;
     in property <[string]> catalogs;
@@ -232,7 +280,7 @@ export component DiscoverPage inherits ScrollPage {
         if root.status != "": StatusText { text: root.status; }
         PosterGrid {
             available-width: root.width - 56px;
-            padding-top: 8px;
+            view-height: root.height;
             items: root.items;
             open(t) => { root.open(t); }
         }
@@ -254,6 +302,7 @@ export component DiscoverPage inherits ScrollPage {
 
 /// Biblioteca: los títulos agregados, en una grilla, con filtro por tipo.
 export component LibraryPage inherits ScrollPage {
+    place: "6/" + root.filter + "/" + root.sort + (root.unwatched ? "/unwatched" : "");
     in property <[Title]> items;
     in property <int> filter;
     in property <string> status;
@@ -302,6 +351,7 @@ export component LibraryPage inherits ScrollPage {
         if root.status != "": StatusText { text: root.status; }
         PosterGrid {
             available-width: root.width - 56px;
+            view-height: root.height;
             items: root.items;
             open(t) => { root.open(t); }
         }
@@ -339,9 +389,8 @@ export component DetailPage inherits ScrollPage {
     in-out property <bool> show-similar;
     callback similar-toggled();
     callback open-similar(Title);
-    // Al pasar a otro título sin salir de la pantalla, se vuelve arriba.
-    property <string> item-id: root.item.id;
-    changed item-id => { root.scroll-to-top(); }
+    // Los episodios, las fuentes de cada uno y los parecidos tienen cada uno su altura.
+    place: "1/" + root.item.id + (root.show-similar ? "/similar" : root.is-series && !root.show-sources ? "/episodes" : "/sources/" + root.selected-episode);
     in property <Title> item;
     in property <string> status;
     in property <bool> is-series;
@@ -349,6 +398,9 @@ export component DetailPage inherits ScrollPage {
     in property <int> selected-season;
     in property <[Episode]> episodes;
     in property <string> selected-episode;
+    // Número y nombre del episodio elegido (los busca Rust, para no recorrer la lista acá).
+    in property <string> episode-number;
+    in property <string> episode-name;
     /// En una serie: true muestra las fuentes del episodio en lugar de la lista de episodios.
     in-out property <bool> show-sources;
     in property <[StreamGroup]> stream-groups;
@@ -519,6 +571,7 @@ export component DetailPage inherits ScrollPage {
         }
         if root.show-similar: PosterGrid {
             available-width: root.width - 56px;
+            view-height: root.height;
             items: root.similar;
             open(t) => { root.open-similar(t); }
         }
@@ -578,17 +631,15 @@ export component DetailPage inherits ScrollPage {
                     }
                 }
             }
-            VerticalLayout {
-                spacing: 8px;
-                for ep in root.episodes: EpisodeRow {
-                    episode: ep;
-                    active: ep.id == root.selected-episode;
-                    clicked => {
-                        root.select-episode(ep);
-                        root.show-sources = true;
-                    }
-                    toggle-watched => { root.toggle-episode-watched(ep); }
+            EpisodeList {
+                episodes: root.episodes;
+                selected: root.selected-episode;
+                view-height: root.height;
+                select(ep) => {
+                    root.select-episode(ep);
+                    root.show-sources = true;
                 }
+                toggle-watched(ep) => { root.toggle-episode-watched(ep); }
             }
         }
 
@@ -596,23 +647,21 @@ export component DetailPage inherits ScrollPage {
         if !root.show-similar && root.is-series && root.show-sources: HorizontalLayout {
             spacing: 14px;
             alignment: start;
-            for ep in root.episodes: VerticalLayout {
-                if ep.id == root.selected-episode: VerticalLayout {
-                    alignment: center;
-                    spacing: 2px;
-                    Text {
-                        text: (root.selected-season < root.seasons.length ? root.seasons[root.selected-season] + "  ·  " : "")
-                            + @tr("Episode {}", ep.number);
-                        color: Theme.muted;
-                        font-size: 12px;
-                        font-weight: 600;
-                    }
-                    Text {
-                        text: ep.name;
-                        color: Theme.text;
-                        font-size: 20px;
-                        font-weight: 700;
-                    }
+            if root.episode-name != "": VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: (root.selected-season < root.seasons.length ? root.seasons[root.selected-season] + "  ·  " : "")
+                        + @tr("Episode {}", root.episode-number);
+                    color: Theme.muted;
+                    font-size: 12px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: root.episode-name;
+                    color: Theme.text;
+                    font-size: 20px;
+                    font-weight: 700;
                 }
             }
         }
@@ -657,9 +706,10 @@ export component DetailPage inherits ScrollPage {
                 }
             }
             StreamHeader { }
-            for s in g.streams: StreamRow {
-                source: s;
-                clicked => { root.play(s); }
+            StreamList {
+                streams: g.streams;
+                view-height: root.height;
+                play(s) => { root.play(s); }
             }
         }
         }

@@ -996,8 +996,8 @@ msgstr "Estadísticas"
 msgid "Audio language"
 msgstr "Idioma del audio"
 
-msgid "If the file has several audio tracks, this one is chosen."
-msgstr "Si el archivo tiene varias pistas de audio, se elige esta."
+msgid "If the file has several audio tracks, this one is chosen. Each title remembers the one you pick in the player."
+msgstr "Si el archivo tiene varias pistas de audio, se elige esta. Cada título recuerda la que elegís en el reproductor."
 
 msgid "Interface"
 msgstr "Interfaz"
@@ -1023,8 +1023,8 @@ msgstr "Idioma de los subtítulos"
 msgid "Subtitle size"
 msgstr "Tamaño de los subtítulos"
 
-msgid "Subtitles in this language are turned on when a video starts. Choosing another one in the player also changes it."
-msgstr "Los subtítulos en este idioma se activan al empezar un video. Elegir otro en el reproductor también lo cambia."
+msgid "Subtitles in this language are turned on when a video starts. Choosing another one in the player also changes it. Each title remembers its own."
+msgstr "Los subtítulos en este idioma se activan al empezar un video. Elegir otro en el reproductor también lo cambia. Cada título recuerda el suyo."
 
 msgid "January"
 msgstr "enero"
@@ -1121,8 +1121,8 @@ msgstr "Buscar o pegar un enlace magnet…"
 msgid "Open a link"
 msgstr "Abrir un enlace"
 
-msgid "Paste a magnet link, an infoHash or a video URL, or open a video from this computer."
-msgstr "Pegá un enlace magnet, un infoHash o la URL de un video, o abrí un video de esta computadora."
+msgid "Paste a magnet link, an infoHash or a video URL, or open a video or a .torrent file from this computer."
+msgstr "Pegá un enlace magnet, un infoHash o la URL de un video, o abrí un video o un archivo .torrent de esta computadora."
 
 msgid "That isn't a magnet link, an infoHash or a URL."
 msgstr "Eso no es un enlace magnet, un infoHash ni una URL."
@@ -1253,11 +1253,11 @@ msgstr "Borrarlos"
 msgid "Open a file…"
 msgstr "Abrir un archivo…"
 
-msgid "Open a video"
-msgstr "Abrir un video"
+msgid "Open a video or a torrent"
+msgstr "Abrir un video o un torrent"
 
-msgid "Videos"
-msgstr "Videos"
+msgid "Videos and torrents"
+msgstr "Videos y torrents"
 
 msgid "Cancel"
 msgstr "Cancelar"
@@ -1411,3 +1411,45 @@ msgstr "Último visto"
 
 msgid "Name"
 msgstr "Nombre"
+
+msgid "Some saved data was damaged and couldn't be recovered, so part of it starts empty. If you have a backup, you can restore it in Settings."
+msgstr "Había datos guardados dañados que no se pudieron recuperar, así que una parte empieza vacía. Si tenés una copia de seguridad, podés restaurarla en Ajustes."
+
+msgid "Some saved data was damaged. It was recovered from an automatic copy, so your latest changes may be missing."
+msgstr "Había datos guardados dañados. Se recuperaron de una copia automática, así que pueden faltar los últimos cambios."
+
+msgid "Night mode"
+msgstr "Modo noche"
+
+msgid "Night mode on"
+msgstr "Modo noche activado"
+
+msgid "Night mode off"
+msgstr "Modo noche desactivado"
+
+msgid "Louder voices, softer bangs"
+msgstr "Voces más claras, sin golpes de volumen"
+
+msgid "Makes quiet voices louder and softens loud sounds, to watch at a low volume."
+msgstr "Sube las voces bajas y suaviza los sonidos fuertes, para mirar a volumen bajo."
+
+msgid "Volume: {} %"
+msgstr "Volumen: {} %"
+
+msgid "No limit"
+msgstr "Sin límite"
+
+msgid "Download speed limit"
+msgstr "Límite de velocidad de bajada"
+
+msgid "If it's lower than what the video needs, playback stops to load."
+msgstr "Si es menor de lo que necesita el video, la reproducción se corta para cargar."
+
+msgid "Upload speed limit"
+msgstr "Límite de velocidad de subida"
+
+msgid "What you share with other people while a torrent is open."
+msgstr "Lo que compartís con otras personas mientras un torrent está abierto."
+
+msgid "this isn't a valid .torrent file"
+msgstr "este no es un archivo .torrent válido"

@@ -133,6 +133,10 @@ pub struct MediaInfo {
     pub size: Option<u64>,
 }
 
+/// Filtro del modo noche: comprime el volumen (lo que pasa de -34 dB crece 6 veces menos), realza
+/// un poco la zona de las voces y limita los picos.
+const NIGHT_FILTER: &str = "lavfi=[acompressor=threshold=-34dB:ratio=6:attack=8:release=350:makeup=5,equalizer=f=2500:t=q:w=1:g=3,alimiter=limit=0.8:level=0]";
+
 struct GlState {
     gl: glow::Context,
     render: RenderContext<'static>,
@@ -144,10 +148,6 @@ struct Inner {
     active: bool,
 }
 
-/// Reproductor de video basado en mpv, dibujado dentro de una ventana Slint.
-///
-/// Se crea una sola vez y vive toda la vida de la app: para reproducir otra cosa se usa
-/// [`Player::load`] sobre la misma instancia.
 /// Fondo de los subtítulos de texto.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SubtitleBackground {
@@ -161,6 +161,10 @@ pub enum SubtitleBackground {
     Solid,
 }
 
+/// Reproductor de video basado en mpv, dibujado dentro de una ventana Slint.
+///
+/// Se crea una sola vez y vive toda la vida de la app: para reproducir otra cosa se usa
+/// [`Player::load`] sobre la misma instancia.
 #[derive(Clone)]
 pub struct Player {
     inner: Rc<RefCell<Inner>>,
@@ -182,6 +186,24 @@ impl Player {
             // torrents ya quedan en disco y con 64 MiB sobran varios segundos de video en 4K.
             init.set_property("demuxer-max-bytes", "64MiB")?;
             init.set_property("demuxer-max-back-bytes", "16MiB")?;
+            // mpv entrega cada cuadro 50 ms antes y `mpv_render_context_render` espera a que llegue
+            // su momento: con eso el hilo de la interfaz pasaba más del 90 % del tiempo parado.
+            // Sin el adelanto, el cuadro llega en su momento y se dibuja enseguida.
+            init.set_property("video-timing-offset", 0.0)?;
+            // Los scripts de la ventana propia de mpv, que acá no se usan (cada uno es un hilo con
+            // su intérprete de Lua). Según la versión de mpv, alguno puede no existir.
+            for script in [
+                "load-stats-overlay",
+                "load-console",
+                "load-osd-console",
+                "load-select",
+                "load-positioning",
+                "load-commands",
+                "load-context-menu",
+                "load-auto-profiles",
+            ] {
+                let _ = init.set_property(script, "no");
+            }
             // Para depurar: RUSTREAM_MPV_LOG=v muestra el registro de mpv en la terminal.
             if let Ok(level) = std::env::var("RUSTREAM_MPV_LOG") {
                 init.set_property("terminal", "yes")?;
@@ -482,6 +504,13 @@ impl Player {
     /// Retraso del audio en segundos (positivo: se oye más tarde).
     pub fn set_audio_delay(&self, seconds: f64) -> Result<(), Error> {
         Ok(self.mpv().set_property("audio-delay", seconds)?)
+    }
+
+    /// Modo noche: sube las voces y baja los golpes de sonido, para escuchar a volumen bajo.
+    pub fn set_night_mode(&self, on: bool) -> Result<(), Error> {
+        Ok(self
+            .mpv()
+            .set_property("af", if on { NIGHT_FILTER } else { "" })?)
     }
 
     /// Agranda la imagen hasta llenar la ventana (recorta lo que sobra) en lugar de dejar barras
