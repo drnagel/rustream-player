@@ -1,6 +1,7 @@
 package io.github.drnagel.rustreamtv.core
 
 import android.content.Context
+import android.system.Os
 import android.util.Log
 import io.github.drnagel.rustreamtv.BuildConfig
 import io.github.drnagel.rustreamtv.ffi.AddonItem
@@ -61,6 +62,9 @@ object CoreRepository : CoreListener {
 
     /** Espacio que la caché nunca toma: lo necesita el sistema (actualizaciones, bases de datos, logs). */
     private const val RESERVED_FOR_SYSTEM = 1024L * 1024 * 1024
+
+    /** `st_blocks` cuenta siempre bloques de 512 bytes. */
+    private const val STAT_BLOCK = 512L
 
     /** Lo mínimo que se le deja a la caché aunque el espacio libre sea muy poco. */
     private const val MIN_CACHE_BYTES = 256L * 1024 * 1024
@@ -128,7 +132,9 @@ object CoreRepository : CoreListener {
      */
     private fun startTorrents(context: Context) {
         val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "torrents").apply { mkdirs() }
-        val used = dir.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
+        // Lo que ocupan de verdad: un archivo a medio bajar ya tiene su tamaño final, pero con huecos.
+        val used = dir.walkBottomUp().filter { it.isFile }
+            .sumOf { runCatching { Os.lstat(it.path).st_blocks * STAT_BLOCK }.getOrDefault(0L) }
         val free = dir.usableSpace + used
         cacheSizeState.value = prefs(context).getInt(PREF_CACHE_MB, CACHE_SIZES_MB.first())
         // Con poco espacio (una caja de 4 GiB) el 80 % no alcanza: el sistema se quedaba sin lugar y
