@@ -12,21 +12,27 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -77,7 +83,7 @@ internal fun formatSize(bytes: Long): String {
 /** Lo que muestra la lista: un título por addon (con su cantidad de fuentes) y las fuentes. */
 private sealed interface Entry {
     data class Header(val addon: String, val count: Int, val key: String) : Entry
-    data class Source(val stream: StreamItem) : Entry
+    data class Source(val stream: StreamItem, val key: String) : Entry
 }
 
 /** Filtro por calidad (como en el escritorio): todas, solo 1080p u otras. */
@@ -88,6 +94,7 @@ private val SORTS = listOf(R.string.sort_recommended, R.string.sort_seeders, R.s
 
 private fun entriesOf(streams: List<StreamItem>, quality: Int, sort: Int): List<Entry> {
     val out = mutableListOf<Entry>()
+    val repeated = mutableMapOf<String, Int>()
     streams.groupBy { it.addon }.forEach { (addon, all) ->
         val ordered = all.filter {
             when (if (it.lastUsed) 0 else quality) {
@@ -107,7 +114,12 @@ private fun entriesOf(streams: List<StreamItem>, quality: Int, sort: Int): List<
         val list = ordered.sortedBy { !it.lastUsed }
         if (list.isEmpty()) return@forEach
         out += Entry.Header(addon, list.size, "h:$addon")
-        list.forEach { out += Entry.Source(it) }
+        // La posición cambia cuando responde otro addon, así que no sirve para saber cuál es cuál.
+        list.forEach {
+            val name = "$addon/${it.title}/${it.file}"
+            val times = repeated.merge(name, 1, Int::plus)
+            out += Entry.Source(it, "s:$name/$times")
+        }
     }
     return out
 }
@@ -122,18 +134,37 @@ internal fun StreamList(state: DetailsState, onPlay: (PlaybackStart) -> Unit, mo
     var sort by rememberSaveable { mutableIntStateOf(0) }
     val entries = remember(streams, quality, sort) { entriesOf(streams, quality, sort) }
 
-    // La fuente reproducida por última vez (al volver del reproductor), si no la primera que
-    // se pueda reproducir, si no la primera: así el control tiene dónde empezar.
+    // La fuente reproducida recién (al volver del reproductor), si no la última usada, si no la
+    // primera de la lista que se pueda reproducir: así el control tiene dónde empezar.
+    val sources = entries.filterIsInstance<Entry.Source>()
+    val playable = sources.filter { it.stream.playable }
     val played = FocusMemory.playedStreams[titleKey]
-    val targetStream = streams.firstOrNull { it.playable && it.index == played }
-        ?: streams.firstOrNull { it.playable }
-        ?: streams.firstOrNull()
+    val targetKey = (
+        playable.firstOrNull { it.key == played }
+            ?: playable.firstOrNull { it.stream.lastUsed }
+            ?: playable.firstOrNull()
+            ?: sources.firstOrNull()
+        )?.key
 
-    LaunchedEffect(streams.isNotEmpty(), targetStream?.index, state.videoId) {
-        if (streams.isNotEmpty()) runCatching { target.requestFocus() }
+    // Los addons responden de a uno y la fuente que corresponde puede llegar después: el foco la
+    // sigue hasta que se toca el control.
+    var moved by remember(state.videoId) { mutableStateOf(false) }
+    val list = rememberLazyListState()
+    LaunchedEffect(targetKey, state.videoId) {
+        if (targetKey == null || moved) return@LaunchedEffect
+        // Las que llegan antes en la lista la corren: hay que traerla a la vista para enfocarla.
+        list.scrollToItem((entries.indexOfFirst { it is Entry.Source && it.key == targetKey } - 1).coerceAtLeast(0))
+        withFrameNanos { }
+        runCatching { target.requestFocus() }
     }
 
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        modifier.onPreviewKeyEvent {
+            if (it.type == KeyEventType.KeyDown) moved = true
+            false
+        },
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         if (streams.isEmpty()) {
             val series = state.episodes.isNotEmpty()
             Text(
@@ -158,13 +189,14 @@ internal fun StreamList(state: DetailsState, onPlay: (PlaybackStart) -> Unit, mo
         }
         ColumnsHeader()
         LazyColumn(
+            state = list,
             contentPadding = PaddingValues(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             items(entries.size, key = { i ->
                 when (val e = entries[i]) {
                     is Entry.Header -> e.key
-                    is Entry.Source -> "s:${e.stream.index}"
+                    is Entry.Source -> e.key
                 }
             }) { i ->
                 when (val e = entries[i]) {
@@ -187,11 +219,11 @@ internal fun StreamList(state: DetailsState, onPlay: (PlaybackStart) -> Unit, mo
                             fallbackTitle = state.name,
                             onClick = {
                                 CoreRepository.play(stream)?.let { start ->
-                                    FocusMemory.playedStreams[titleKey] = stream.index
+                                    FocusMemory.playedStreams[titleKey] = e.key
                                     onPlay(start)
                                 }
                             },
-                            modifier = if (stream.index == targetStream?.index) Modifier.focusRequester(target) else Modifier,
+                            modifier = if (e.key == targetKey) Modifier.focusRequester(target) else Modifier,
                         )
                     }
                 }

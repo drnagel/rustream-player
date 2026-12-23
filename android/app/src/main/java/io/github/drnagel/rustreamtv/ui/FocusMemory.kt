@@ -16,8 +16,8 @@ internal object FocusMemory {
     var homeRow: String? = null
     var homeCard: String? = null
 
-    /** Details: the stream played last, per title ("kind/id" -> stream index). */
-    val playedStreams = mutableMapOf<String, UInt>()
+    /** Details: the stream played last, per title ("kind/id/video" -> its key in the list). */
+    val playedStreams = mutableMapOf<String, String>()
 
     /** Search, Library, Discover: the card focused last on each, as [cardKey]. */
     val cards = mutableMapOf<String, String>()
