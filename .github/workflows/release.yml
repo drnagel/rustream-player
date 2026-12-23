@@ -1,6 +1,8 @@
 name: Release
 
 # Al subir un tag vX.Y.Z se compilan los paquetes y se crea un release en borrador con ellos.
+# El .dmg de macOS no se arma acá: las máquinas con macOS de GitHub a veces tardan horas en estar
+# libres. Se arma en una Mac y se agrega al borrador con `packaging/macos/release.py --upload`.
 # También se puede correr a mano (sin release) para probar el empaquetado.
 on:
   push:
@@ -22,13 +24,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Las bibliotecas de Homebrew piden la versión de macOS donde se instalan: se compila
-          # en macOS 15 para que el .dmg sirva desde Sequoia (y no solo desde la última versión).
-          - name: macOS
-            artifact: macos-arm64
-            os: macos-15
-          # Sin Mac Intel desde 0.4.0: Homebrew dejó de dar mpv precompilado para Intel y
-          # compilarlo desde el código fuente falla (gobject-introspection).
           - name: Windows
             artifact: windows
             os: windows-latest
@@ -53,10 +48,6 @@ jobs:
           sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libmpv-dev \
             libfuse2 file
-
-      - name: libmpv (macOS)
-        if: runner.os == 'macOS'
-        run: brew install mpv
 
       - name: MSVC tools (Windows)
         if: runner.os == 'Windows'
@@ -124,10 +115,6 @@ jobs:
         run: |
           version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)
           echo "VERSION=$version" >> "$GITHUB_ENV"
-
-      - name: Package (macOS)
-        if: runner.os == 'macOS'
-        run: python3 packaging/macos/bundle.py --out dist
 
       - name: Prepare files (Windows)
         if: runner.os == 'Windows'
@@ -216,7 +203,6 @@ jobs:
         with:
           name: rustream-${{ matrix.artifact }}
           path: |
-            dist/*.dmg
             dist/*.zip
             dist/*-setup.exe
             dist/*.AppImage

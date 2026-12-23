@@ -85,8 +85,8 @@ cargo run -p rustream-app
 
 ### Packages
 
-- **macOS:** after `cargo build --release -p rustream-app`, run `python3 packaging/macos/bundle.py` to build `dist/Rustream Player.app` and a `.dmg` with libmpv included.
-- **All platforms:** pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml), which builds the `.dmg` files, a Windows installer (Inno Setup) and portable zip, and AppImages for x86_64 and ARM64, and leaves a draft release.
+- **macOS:** after `cargo build --release -p rustream-app`, run `python3 packaging/macos/bundle.py` to build `dist/Rustream Player.app` and a `.dmg` with libmpv included, for your version of macOS or later. The `.dmg` of each release, which works from macOS 15, is built on a Mac with `python3 packaging/macos/release.py`: it downloads the Homebrew packages of libmpv for macOS 15 into `target/` without installing them.
+- **All platforms:** pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml), which builds a Windows installer (Inno Setup) and portable zip, and AppImages for x86_64 and ARM64, and leaves a draft release.
 
 ### Translations
 

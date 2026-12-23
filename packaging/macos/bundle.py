@@ -5,6 +5,9 @@ Uso (desde la raíz del repositorio, después de `cargo build --release -p rustr
 
     python3 packaging/macos/bundle.py [--binary target/release/rustream-player] [--out dist]
 
+Las bibliotecas de Homebrew instaladas piden el macOS de esta máquina. El .dmg de cada versión,
+que tiene que abrir desde macOS 15, se arma con packaging/macos/release.py.
+
 - Copia libmpv y todas sus dependencias que no son del sistema (Homebrew) a
   Contents/Frameworks y corrige las rutas con install_name_tool.
 - Declara los esquemas rustream:// y stremio:// en el Info.plist. stremio:// solo pasa a
@@ -28,8 +31,8 @@ APP_NAME = "Rustream Player"
 EXECUTABLE = "rustream-player"
 BUNDLE_ID = "io.github.drnagel.rustream-player"
 ROOT = Path(__file__).resolve().parents[2]
-# Carpetas donde se buscan las bibliotecas que se referencian con @rpath.
-SEARCH_DIRS = [Path("/opt/homebrew/lib"), Path("/usr/local/lib")]
+# Carpetas de Homebrew donde se buscan las bibliotecas que se referencian con @rpath.
+PREFIXES = [Path("/opt/homebrew"), Path("/usr/local")]
 
 
 def run(*args, capture=False):
@@ -63,8 +66,15 @@ def is_system(name):
     return name.startswith(("/usr/lib/", "/System/"))
 
 
+def expand(name):
+    """Los paquetes de Homebrew sin instalar (`--prefix`) traen marcas en lugar de rutas."""
+    return (name.replace("@@HOMEBREW_PREFIX@@", str(PREFIXES[0]))
+            .replace("@@HOMEBREW_CELLAR@@", str(PREFIXES[0] / "Cellar")))
+
+
 def resolve(name, origin):
     """Ruta real de una dependencia, o None si es del sistema o ya está dentro de la app."""
+    name = expand(name)
     if is_system(name) or name.startswith("@executable_path"):
         return None
     if name.startswith("@loader_path/"):
@@ -73,9 +83,9 @@ def resolve(name, origin):
         rest = name[len("@rpath/"):]
         candidates = []
         for rpath in rpaths(origin):
-            rpath = rpath.replace("@loader_path", str(origin.parent))
+            rpath = expand(rpath).replace("@loader_path", str(origin.parent))
             candidates.append(Path(rpath) / rest)
-        candidates += [d / rest for d in SEARCH_DIRS]
+        candidates += [p / "lib" / rest for p in PREFIXES]
         for candidate in candidates:
             if candidate.exists():
                 return candidate.resolve()
@@ -169,7 +179,10 @@ def main():
     parser.add_argument("--binary", default=str(ROOT / "target/release" / EXECUTABLE))
     parser.add_argument("--out", default=str(ROOT / "dist"))
     parser.add_argument("--no-dmg", action="store_true")
+    parser.add_argument("--prefix", help="carpeta armada con fetch_mpv.py, en vez de Homebrew")
     args = parser.parse_args()
+    if args.prefix:
+        PREFIXES[:] = [Path(args.prefix).resolve()]
 
     binary = Path(args.binary)
     if not binary.exists():

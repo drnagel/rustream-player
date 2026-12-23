@@ -1,6 +1,7 @@
 target/
 .DS_Store
 dist/
+__pycache__/
 
 # Notas de trabajo y prototipos: solo locales, no van al repositorio público.
 /CLAUDE.md

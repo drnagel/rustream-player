@@ -32,8 +32,9 @@ Both apps live on `main` and share the core and the torrent server:
 Both apps have the same version, `version` in the root `Cargo.toml`, and go in the same release. Only the maintainer makes them:
 
 1. Change the version on `main`, with the commit `Version X.Y.Z`.
-2. Push the tag `vX.Y.Z`. [`release.yml`](.github/workflows/release.yml) builds the desktop packages and `RustreamTV-X.Y.Z.apk`, and creates a draft release with all of them.
-3. Check the draft and publish it. The desktop app looks for updates in the latest release, so don't publish a release with only the TV app.
+2. Push the tag `vX.Y.Z`. [`release.yml`](.github/workflows/release.yml) builds the Windows and Linux packages and `RustreamTV-X.Y.Z.apk`, and creates a draft release with all of them.
+3. On a Mac with Apple Silicon, at the same commit as the tag, run `python3 packaging/macos/release.py --upload`. It builds the `.dmg` and adds it to the draft.
+4. Check that the draft has the 6 files and publish it. The desktop app looks for updates in the latest release, so don't publish a release with only the TV app.
 
 The APK is signed with a key kept in the repository secrets `RUSTREAMTV_KEYSTORE_BASE64` and `RUSTREAMTV_KEYSTORE_PASSWORD` (alias `rustreamtv`). Android only updates an app signed with the same key, so it must never be lost or changed. Without the secrets, the APK is built but not published.
 
