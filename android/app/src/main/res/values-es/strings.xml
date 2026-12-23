@@ -156,4 +156,10 @@
     <string name="hold_to_remove">Mantené apretado OK para quitar un título</string>
     <string name="remove_from_continue">Quitar de Seguir viendo</string>
     <string name="cancel">Cancelar</string>
+    <string name="watched">Vista</string>
+    <string name="mark_watched">Marcar como visto</string>
+    <string name="mark_unwatched">Marcar como no visto</string>
+    <string name="mark_season_watched">Marcar temporada como vista</string>
+    <string name="mark_season_unwatched">Marcar temporada como no vista</string>
+    <string name="hold_to_mark">Mantené OK para marcar un episodio</string>
 </resources>

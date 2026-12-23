@@ -157,4 +157,10 @@
     <string name="hold_to_remove">Hold OK to remove a title</string>
     <string name="remove_from_continue">Remove from Continue watching</string>
     <string name="cancel">Cancel</string>
+    <string name="watched">Watched</string>
+    <string name="mark_watched">Mark as watched</string>
+    <string name="mark_unwatched">Mark as unwatched</string>
+    <string name="mark_season_watched">Mark season as watched</string>
+    <string name="mark_season_unwatched">Mark season as unwatched</string>
+    <string name="hold_to_mark">Hold OK to mark an episode</string>
 </resources>

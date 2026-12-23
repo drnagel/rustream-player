@@ -13,6 +13,7 @@ import io.github.drnagel.rustreamtv.ffi.CoreListener
 import io.github.drnagel.rustreamtv.ffi.DetailsState
 import io.github.drnagel.rustreamtv.ffi.DiscoverPick
 import io.github.drnagel.rustreamtv.ffi.DiscoverState
+import io.github.drnagel.rustreamtv.ffi.Episode
 import io.github.drnagel.rustreamtv.ffi.HomeState
 import io.github.drnagel.rustreamtv.ffi.LoadStatus
 import io.github.drnagel.rustreamtv.ffi.PlaybackStart
@@ -27,6 +28,9 @@ import io.github.drnagel.rustreamtv.ffi.discoverMore as coreDiscoverMore
 import io.github.drnagel.rustreamtv.ffi.installAddon
 import io.github.drnagel.rustreamtv.ffi.loadChapters as coreLoadChapters
 import io.github.drnagel.rustreamtv.ffi.loadHome
+import io.github.drnagel.rustreamtv.ffi.markEpisodeWatched as coreMarkEpisodeWatched
+import io.github.drnagel.rustreamtv.ffi.markSeasonWatched as coreMarkSeasonWatched
+import io.github.drnagel.rustreamtv.ffi.markWatched as coreMarkWatched
 import io.github.drnagel.rustreamtv.ffi.moveAddon as coreMoveAddon
 import io.github.drnagel.rustreamtv.ffi.openDiscover as coreOpenDiscover
 import io.github.drnagel.rustreamtv.ffi.openEpisode as coreOpenEpisode
@@ -198,6 +202,14 @@ object CoreRepository : CoreListener {
     fun openEpisode(videoId: String) = call("open episode $videoId") { coreOpenEpisode(videoId) }
 
     fun setInLibrary(inLibrary: Boolean) = call("change the library") { coreSetInLibrary(inLibrary) }
+
+    fun markWatched(watched: Boolean) = call("mark as watched") { coreMarkWatched(watched) }
+
+    fun markWatched(episode: Episode, watched: Boolean) =
+        call("mark ${episode.videoId} as watched") { coreMarkEpisodeWatched(episode.videoId, watched) }
+
+    fun markSeasonWatched(season: Int, watched: Boolean) =
+        call("mark season $season as watched") { coreMarkSeasonWatched(season.toUInt(), watched) }
 
     fun removeFromContinueWatching(card: TitleCard) =
         call("remove ${card.id} from Continue watching") { coreRemoveFromContinueWatching(card.id) }

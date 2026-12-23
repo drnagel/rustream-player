@@ -58,13 +58,16 @@ pub struct HomeState {
 }
 
 /// Un episodio de una serie.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct Episode {
     pub video_id: String,
     pub season: u32,
     pub episode: u32,
     pub title: String,
     pub thumbnail_url: Option<String>,
+    pub watched: bool,
+    /// Cuánto se vio del que quedó empezado (0 a 1); 0 en los demás y en los vistos.
+    pub progress: f32,
 }
 
 /// Una fuente de la ficha, tal como la da el addon. `index` es lo que se le pasa a
@@ -114,7 +117,11 @@ pub struct DetailsState {
     pub episodes: Vec<Episode>,
     /// El episodio elegido, cuyas fuentes están en `streams`.
     pub video_id: Option<String>,
+    /// El episodio por el que se va (el empezado o el que sigue al último visto).
+    pub current_video_id: Option<String>,
     pub in_library: bool,
+    /// Una película ya vista. En una serie lo dice cada episodio.
+    pub watched: bool,
 }
 
 impl DetailsState {
@@ -130,7 +137,9 @@ impl DetailsState {
             streams: vec![],
             episodes: vec![],
             video_id: None,
+            current_video_id: None,
             in_library: false,
+            watched: false,
         }
     }
 }
@@ -528,22 +537,46 @@ pub fn details_state(
             state.description = meta.preview.description.clone();
             state.background_url = meta.preview.background.as_ref().map(|u| u.to_string());
             state.status = LoadStatus::Ready;
+            // El episodio empezado, y cuánto se vio.
+            let started = details
+                .library_item
+                .as_ref()
+                .map(|item| &item.state)
+                .filter(|s| s.time_offset > 0)
+                .and_then(|s| {
+                    let part = match s.duration {
+                        0 => 0.0,
+                        duration => s.time_offset as f32 / duration as f32,
+                    };
+                    Some((s.video_id.as_deref()?, part))
+                });
             let mut episodes: Vec<Episode> = meta
                 .videos
                 .iter()
                 .filter_map(|v| {
                     let info = v.series_info.as_ref()?;
+                    let seen = details.watched.as_ref();
+                    let watched = seen.is_some_and(|w| w.get_video(&v.id));
+                    let progress = started
+                        // Uno ya visto no muestra la barra (el core deja el último en 100 %).
+                        .filter(|(id, part)| *id == v.id && !watched && *part < 0.95)
+                        .map_or(0.0, |(_, part)| part);
                     Some(Episode {
                         video_id: v.id.clone(),
                         season: info.season,
                         episode: info.episode,
                         title: v.title.clone(),
                         thumbnail_url: v.thumbnail.clone(),
+                        watched,
+                        progress,
                     })
                 })
                 .collect();
             // La temporada 0 (especiales) va al final.
             episodes.sort_by_key(|e| (e.season == 0, e.season, e.episode));
+            state.current_video_id = started
+                .map(|(id, _)| id.to_string())
+                .filter(|id| episodes.iter().any(|e| e.video_id == *id));
             state.episodes = episodes;
         }
         None => {

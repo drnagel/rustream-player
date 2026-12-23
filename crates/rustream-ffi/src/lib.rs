@@ -19,7 +19,7 @@ use rustream_env::model::{
     actions, start_runtime, CoreEvent, CoreRuntime, DesktopModel, DesktopModelField,
 };
 use rustream_env::stremio_core::models::common::Loadable;
-use rustream_env::stremio_core::runtime::msg::{Action, ActionCtx};
+use rustream_env::stremio_core::runtime::msg::{Action, ActionCtx, ActionMetaDetails};
 use rustream_env::stremio_core::runtime::RuntimeAction;
 use rustream_env::stremio_core::types::addon::{ResourcePath, ResourceRequest};
 use rustream_env::DesktopEnv;
@@ -294,6 +294,44 @@ pub fn set_in_library(in_library: bool) -> Result<(), CoreError> {
     })
 }
 
+/// Marca la película abierta como vista, o no.
+#[uniffi::export]
+pub fn mark_watched(watched: bool) -> Result<(), CoreError> {
+    meta_details(ActionMetaDetails::MarkAsWatched(watched))
+}
+
+/// Marca un episodio de la serie abierta como visto, o no. Si era por el que se iba, "Seguir viendo"
+/// pasa al siguiente.
+#[uniffi::export]
+pub fn mark_episode_watched(video_id: String, watched: bool) -> Result<(), CoreError> {
+    let video = {
+        let model = core()?
+            .runtime
+            .model()
+            .map_err(|_| invalid("the core is busy"))?;
+        let mut metas = model.meta_details.meta_items.iter();
+        metas.find_map(|m| match &m.content {
+            Some(Loadable::Ready(meta)) => meta.videos.iter().find(|v| v.id == video_id).cloned(),
+            _ => None,
+        })
+    };
+    let video = video.ok_or_else(|| invalid("unknown episode"))?;
+    meta_details(ActionMetaDetails::MarkVideoAsWatched(video, watched))
+}
+
+/// Marca todos los episodios de una temporada de la serie abierta.
+#[uniffi::export]
+pub fn mark_season_watched(season: u32, watched: bool) -> Result<(), CoreError> {
+    meta_details(ActionMetaDetails::MarkSeasonAsWatched(season, watched))
+}
+
+fn meta_details(action: ActionMetaDetails) -> Result<(), CoreError> {
+    dispatch(RuntimeAction {
+        field: Some(DesktopModelField::MetaDetails),
+        action: Action::MetaDetails(action),
+    })
+}
+
 /// Quita un título de "Seguir viendo", como el escritorio: olvida por dónde iba (y sus avisos).
 /// Sigue en la biblioteca, y los episodios vistos siguen marcados.
 #[uniffi::export]
@@ -433,12 +471,9 @@ fn refresh() {
         let details = open.as_ref().map(|(kind, id)| {
             let (mut details, streams) =
                 state::details_state(&model.meta_details, kind, id, addons, &model.ctx.streams);
-            details.in_library = model
-                .ctx
-                .library
-                .items
-                .get(id)
-                .is_some_and(|i| !i.removed && !i.temp);
+            let item = model.ctx.library.items.get(id);
+            details.in_library = item.is_some_and(|i| !i.removed && !i.temp);
+            details.watched = item.is_some_and(|i| i.watched());
             (details, streams)
         });
         let search = state::home_state(&model.search.catalogs, addons);
