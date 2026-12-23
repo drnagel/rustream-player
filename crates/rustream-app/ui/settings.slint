@@ -350,30 +350,15 @@ export component SettingsPage inherits ScrollPage {
             VerticalLayout {
                 padding: 18px;
                 spacing: 16px;
-                VerticalLayout {
-                    spacing: 8px;
-                    Text {
-                        text: @tr("Maximum cache size");
-                        color: Theme.text;
-                        font-size: 14px;
-                        font-weight: 600;
-                    }
-                    Text {
-                        text: @tr("When it's full, the oldest torrents are deleted.");
-                        color: Theme.muted;
-                        font-size: 12px;
-                    }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: start;
-                        for label[i] in ["5 GB", "10 GB", "20 GB", "50 GB"]: Chip {
-                            label: label;
-                            active: i == root.cache-size;
-                            clicked => { root.select-cache-size(i); }
-                        }
-                    }
-                    if root.status-at == "cache-size" && root.status != "": StatusText { text: root.status; error: root.status-error; }
+                DropdownRow {
+                    title: @tr("Maximum cache size");
+                    description: @tr("When it's full, the oldest torrents are deleted.");
+                    options: ["5 GB", "10 GB", "20 GB", "50 GB"];
+                    selected: root.cache-size;
+                    select(i) => { root.select-cache-size(i); }
                 }
+                if root.status-at == "cache-size" && root.status != "": StatusText { text: root.status; error: root.status-error; }
+                Divider { }
                 VerticalLayout {
                     spacing: 8px;
                     Text {
@@ -453,6 +438,7 @@ export component SettingsPage inherits ScrollPage {
                         wrap: word-wrap;
                     }
                 }
+                Divider { }
                 HorizontalLayout {
                     spacing: 16px;
                     VerticalLayout {
@@ -484,6 +470,7 @@ export component SettingsPage inherits ScrollPage {
                         }
                     }
                 }
+                Divider { }
                 VerticalLayout {
                     spacing: 12px;
                     HorizontalLayout {
@@ -539,6 +526,7 @@ export component SettingsPage inherits ScrollPage {
                         }
                     }
                 }
+                Divider { }
                 HorizontalLayout {
                     spacing: 16px;
                     VerticalLayout {
@@ -565,6 +553,7 @@ export component SettingsPage inherits ScrollPage {
                         toggled(on) => { root.set-clear-on-exit(on); }
                     }
                 }
+                Divider { }
                 DropdownRow {
                     title: @tr("Download speed limit");
                     description: @tr("If it's lower than what the video needs, playback stops to load.");
@@ -572,6 +561,7 @@ export component SettingsPage inherits ScrollPage {
                     selected: root.download-limit-index;
                     select(i) => { root.select-download-limit(i); }
                 }
+                Divider { }
                 DropdownRow {
                     title: @tr("Upload speed limit");
                     description: @tr("What you share with other people while a torrent is open.");
@@ -580,30 +570,15 @@ export component SettingsPage inherits ScrollPage {
                     select(i) => { root.select-upload-limit(i); }
                 }
                 if root.status-at == "limits" && root.status != "": StatusText { text: root.status; error: root.status-error; }
-                VerticalLayout {
-                    spacing: 8px;
-                    Text {
-                        text: @tr("Close a torrent after you stop watching");
-                        color: Theme.text;
-                        font-size: 14px;
-                        font-weight: 600;
-                    }
-                    Text {
-                        text: @tr("While it's open, it keeps downloading and sharing.");
-                        color: Theme.muted;
-                        font-size: 12px;
-                    }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: start;
-                        for label[i] in ["1 min", "3 min", "10 min", "30 min"]: Chip {
-                            label: label;
-                            active: i == root.idle-time;
-                            clicked => { root.select-idle-time(i); }
-                        }
-                    }
-                    if root.status-at == "idle-time" && root.status != "": StatusText { text: root.status; error: root.status-error; }
+                Divider { }
+                DropdownRow {
+                    title: @tr("Close a torrent after you stop watching");
+                    description: @tr("While it's open, it keeps downloading and sharing.");
+                    options: ["1 min", "3 min", "10 min", "30 min"];
+                    selected: root.idle-time;
+                    select(i) => { root.select-idle-time(i); }
                 }
+                if root.status-at == "idle-time" && root.status != "": StatusText { text: root.status; error: root.status-error; }
             }
         }
 
