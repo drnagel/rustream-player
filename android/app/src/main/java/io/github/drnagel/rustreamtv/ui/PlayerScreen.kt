@@ -3,8 +3,8 @@ package io.github.drnagel.rustreamtv.ui
 import android.content.Context
 import android.net.Uri
 import android.view.LayoutInflater
-import androidx.annotation.OptIn
 import androidx.activity.compose.BackHandler
+import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -22,10 +22,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -46,6 +49,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -74,10 +78,14 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import io.github.drnagel.rustreamtv.R
 import io.github.drnagel.rustreamtv.core.CoreRepository
+import io.github.drnagel.rustreamtv.ffi.AudioChoice
 import io.github.drnagel.rustreamtv.ffi.NextEpisode
 import io.github.drnagel.rustreamtv.ffi.PlaybackStart
+import io.github.drnagel.rustreamtv.ffi.SkipKind
 import io.github.drnagel.rustreamtv.ffi.SubtitleTrack
+import io.github.drnagel.rustreamtv.ffi.TitlePrefs
 import io.github.drnagel.rustreamtv.ffi.TorrentInfo
+import java.text.NumberFormat
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -122,13 +130,26 @@ private const val CONTROLS_SUB_HEIGHT = 0.27f
 /** Espera antes de redibujar un subtítulo en pausa. */
 private const val REDRAW_DELAY_MS = 500L
 
-private enum class Panel { None, Subtitles, Audio }
+/** Las velocidades que se ofrecen: las mismas que el escritorio. */
+private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+
+/** Cuánto se ofrece saltar la intro con los controles ocultos; después OK vuelve a mostrarlos. */
+private const val SKIP_OFFER_MS = 10_000L
+
+/** Cerca del final del tramo ya no tiene sentido saltarlo. */
+private const val SKIP_MARGIN_MS = 1_000L
+
+/** Valor guardado cuando se eligió no ver subtítulos. */
+private const val SUBTITLES_OFF = "off"
+
+private enum class Panel { None, Subtitles, Audio, Speed }
 
 /**
  * Plays a direct URL with Media3, with controls of our own made for the remote: OK shows them,
- * Left/Right seek, and there are menus for subtitles (with delay) and audio. When [tracked], the
- * core gets the progress (resume, Continue watching, watched), the addons' subtitles are added
- * and the next episode is offered before the credits.
+ * Left/Right seek, and there are menus for subtitles (with delay), audio and speed. When [tracked],
+ * the core gets the progress (resume, Continue watching, watched), the addons' subtitles are added,
+ * what's chosen is remembered for the title, the intro can be skipped if the file has chapters, and
+ * the next episode is offered before the credits.
  */
 @Composable
 fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
@@ -136,6 +157,7 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
     var current by remember(start) { mutableStateOf(start) }
     val settings by CoreRepository.settings.collectAsStateWithLifecycle()
     val state by CoreRepository.player.collectAsStateWithLifecycle()
+    val style by SubtitleStyle.current.collectAsStateWithLifecycle()
     val player = remember { buildPlayer(context) }
     val shifter = remember { SubtitleShifter(context) }
 
@@ -163,6 +185,16 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
     var delayMs by remember(current) { mutableLongStateOf(0L) }
     var reselect by remember { mutableStateOf<String?>(null) }
 
+    // Lo elegido antes para este título (o esta serie); si no hay nada, manda Ajustes.
+    val prefs = remember(current) { if (tracked) CoreRepository.playingPrefs() else TitlePrefs(null, null, null) }
+    val subtitleLanguage = prefs.subtitles?.takeIf { it != SUBTITLES_OFF } ?: settings?.subtitlesLanguage
+    var speed by remember(current) { mutableFloatStateOf(prefs.speed ?: 1f) }
+
+    // La pista de audio que se quiere, y si falta elegirla: el video recién cargó o se armó de nuevo
+    // (y las pistas de antes ya no existen). Sin `current` por la misma razón que `loading`.
+    var wantedAudio by remember { mutableStateOf<AudioChoice?>(null) }
+    var audioPending by remember { mutableStateOf(false) }
+
     // Cuenta las pistas de subtítulos reelegidas en pausa, para redibujar cada una.
     var redraw by remember { mutableIntStateOf(0) }
 
@@ -171,6 +203,7 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
 
     fun rebuild() {
         val at = player.currentPosition
+        audioPending = true
         player.setMediaItem(mediaItem(current.url, applied, localCopies), at)
         player.prepare()
     }
@@ -182,23 +215,34 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
         error = null
         decoderRetries = 0
         shifter.clear()
+        wantedAudio = prefs.audio
+        audioPending = true
+        // Las pistas elegidas en el video anterior no sirven en este.
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .clearOverrides()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, prefs.subtitles == SUBTITLES_OFF)
+            .setPreferredAudioLanguage(prefs.audio?.language ?: settings?.audioLanguage)
+            .setPreferredTextLanguage(subtitleLanguage)
+            .build()
+        player.setPlaybackSpeed(speed)
         player.setMediaItem(mediaItem(current.url, emptyList(), emptyMap()), current.resumeMs?.toLong() ?: 0L)
         player.playWhenReady = true
         player.prepare()
     }
 
-    // Audio and subtitle languages chosen in Settings (codes like "spa"; Media3 normalizes them).
-    LaunchedEffect(settings?.audioLanguage, settings?.subtitlesLanguage) {
+    // The languages chosen in Settings can arrive after the video opened (codes like "spa"; Media3
+    // normalizes them).
+    LaunchedEffect(settings?.audioLanguage, subtitleLanguage) {
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-            .setPreferredAudioLanguage(settings?.audioLanguage)
-            .setPreferredTextLanguage(settings?.subtitlesLanguage)
+            .setPreferredAudioLanguage(prefs.audio?.language ?: settings?.audioLanguage)
+            .setPreferredTextLanguage(subtitleLanguage)
             .build()
     }
 
     // The addons' subtitles go into the media item once every addon has answered. That restarts
     // loading from the same position once, usually in the first seconds.
-    val offered = remember(state?.subtitles, settings?.subtitlesLanguage) {
-        pickSubtitles(state?.subtitles.orEmpty(), settings?.subtitlesLanguage)
+    val offered = remember(state?.subtitles, subtitleLanguage, settings?.subtitlesLanguage) {
+        pickSubtitles(state?.subtitles.orEmpty(), listOfNotNull(subtitleLanguage, settings?.subtitlesLanguage))
     }
     LaunchedEffect(offered, state?.subtitlesLoading) {
         if (!tracked || state?.subtitlesLoading != false || offered.isEmpty() || offered == applied) {
@@ -286,7 +330,10 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
                 when (playbackState) {
                     Player.STATE_READY -> {
                         error = null
-                        if (tracked) CoreRepository.playerLoaded()
+                        if (tracked) {
+                            CoreRepository.playerLoaded()
+                            CoreRepository.loadChapters()
+                        }
                     }
                     Player.STATE_ENDED -> {
                         ended = true
@@ -319,6 +366,13 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
 
             override fun onTracksChanged(newTracks: Tracks) {
                 tracks = newTracks
+                val audios = newTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.isSupported }
+                if (audioPending && audios.isNotEmpty()) {
+                    audioPending = false
+                    wantedAudio?.let { wanted -> findAudio(audios, wanted) }
+                        ?.takeIf { !it.isSelected }
+                        ?.let { select(player, C.TRACK_TYPE_AUDIO, it) }
+                }
                 val id = reselect ?: return
                 val group = newTracks.groups.firstOrNull {
                     it.type == C.TRACK_TYPE_TEXT && it.getTrackFormat(0).id?.let { formatId -> sameTrackId(formatId, id) } == true
@@ -354,7 +408,8 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
 
     val goNext: () -> Unit = {
         panel = Panel.None
-        val next = CoreRepository.playNext()
+        // La pista que suena dice en qué idioma seguir, se haya elegido o no.
+        val next = CoreRepository.playNext(playingAudio(tracks))
         if (next != null) {
             current = next
         } else {
@@ -386,6 +441,25 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
 
     BackHandler(enabled = panel != Panel.None || (controls && !ended)) {
         if (panel != Panel.None) panel = Panel.None else controls = false
+    }
+
+    // La intro (o el resumen) que se está viendo. Con los controles ocultos se ofrece unos segundos,
+    // y OK la salta; con los controles a la vista es un botón más.
+    val skip = state?.skips?.firstOrNull {
+        position >= it.startMs.toLong() && position < it.endMs.toLong() - SKIP_MARGIN_MS
+    }
+    var skipOffered by remember { mutableStateOf(false) }
+    LaunchedEffect(skip) {
+        skipOffered = skip != null
+        if (skip == null) return@LaunchedEffect
+        delay(SKIP_OFFER_MS)
+        skipOffered = false
+    }
+    val doSkip: () -> Unit = {
+        skip?.let {
+            player.seekTo(it.endMs.toLong())
+            position = it.endMs.toLong()
+        }
     }
 
     val next = state?.nextEpisode?.takeIf { tracked }
@@ -423,7 +497,13 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
                 when (event.key) {
                     Key.DirectionLeft -> seekBy(-REWIND_MS)
                     Key.DirectionRight -> seekBy(FORWARD_MS)
-                    Key.Back -> return@onPreviewKeyEvent false
+                    Key.Back -> {
+                        // El primer Atrás solo saca el botón.
+                        if (skip == null || !skipOffered) return@onPreviewKeyEvent false
+                        skipOffered = false
+                    }
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter ->
+                        if (skip != null && skipOffered) doSkip() else controls = true
                     else -> controls = true
                 }
                 true
@@ -446,6 +526,7 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
                 val offset = settings?.subtitlesOffset?.toInt() ?: 5
                 // While the controls show, the subtitles go up above the bar.
                 val floor = if (controls && panel == Panel.None) CONTROLS_SUB_HEIGHT else 0f
+                view.subtitleView?.setStyle(style.caption())
                 view.subtitleView?.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * size / 100f)
                 view.subtitleView?.setBottomPaddingFraction(maxOf(offset / 100f, floor))
             },
@@ -482,6 +563,10 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
                 onSubtitles = { panel = Panel.Subtitles },
                 onAudio = { panel = Panel.Audio },
                 hasAudioChoice = tracks.groups.count { it.type == C.TRACK_TYPE_AUDIO } > 1,
+                speed = speed,
+                onSpeed = { panel = Panel.Speed },
+                skip = skip?.kind,
+                onSkip = doSkip,
                 onNext = goNext.takeIf { next != null },
             )
         }
@@ -494,7 +579,12 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
                 loading = state?.subtitlesLoading == true,
                 delayMs = delayMs,
                 canDelay = selectedAddonTrack != null,
-                onSelect = { group -> select(player, C.TRACK_TYPE_TEXT, group) },
+                onSelect = { group ->
+                    select(player, C.TRACK_TYPE_TEXT, group)
+                    // Una pista que no dice su idioma no sirve para elegir en otro episodio.
+                    val language = if (group == null) SUBTITLES_OFF else group.getTrackFormat(0).language
+                    if (tracked && language != null) CoreRepository.rememberSubtitles(language)
+                },
                 onDelay = { delayMs += it },
                 onClose = { panel = Panel.None },
             )
@@ -502,9 +592,29 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
         if (panel == Panel.Audio) {
             AudioPanel(
                 tracks = tracks,
-                onSelect = { group -> select(player, C.TRACK_TYPE_AUDIO, group) },
+                onSelect = { group ->
+                    select(player, C.TRACK_TYPE_AUDIO, group)
+                    group?.let(::audioChoice)?.let {
+                        wantedAudio = it
+                        if (tracked) CoreRepository.rememberAudio(it)
+                    }
+                },
                 onClose = { panel = Panel.None },
             )
+        }
+        if (panel == Panel.Speed) {
+            SpeedPanel(
+                speed = speed,
+                onSelect = {
+                    speed = it
+                    player.setPlaybackSpeed(it)
+                    if (tracked) CoreRepository.rememberSpeed(it)
+                },
+                onClose = { panel = Panel.None },
+            )
+        }
+        if (skip != null && skipOffered && !controls && panel == Panel.None) {
+            SkipHint(skip.kind, Modifier.align(Alignment.BottomEnd))
         }
 
         if (showNext && next != null && panel == Panel.None) {
@@ -537,6 +647,10 @@ private fun Controls(
     onSubtitles: () -> Unit,
     onAudio: () -> Unit,
     hasAudioChoice: Boolean,
+    speed: Float,
+    onSpeed: () -> Unit,
+    skip: SkipKind?,
+    onSkip: () -> Unit,
     onNext: (() -> Unit)?,
 ) {
     val playFocus = remember { FocusRequester() }
@@ -570,6 +684,12 @@ private fun Controls(
                 OutlinedButton(onClick = onSubtitles) { Text(stringResource(R.string.subtitles)) }
                 if (hasAudioChoice) {
                     OutlinedButton(onClick = onAudio) { Text(stringResource(R.string.audio)) }
+                }
+                OutlinedButton(onClick = onSpeed) {
+                    Text(if (speed == 1f) stringResource(R.string.speed) else speedLabel(speed))
+                }
+                if (skip != null) {
+                    OutlinedButton(onClick = onSkip) { Text(stringResource(skipLabel(skip))) }
                 }
                 if (onNext != null) {
                     OutlinedButton(onClick = onNext) { Text(stringResource(R.string.next_episode_short)) }
@@ -807,6 +927,52 @@ private fun AudioPanel(tracks: Tracks, onSelect: (Tracks.Group?) -> Unit, onClos
 }
 
 @Composable
+private fun SpeedPanel(speed: Float, onSelect: (Float) -> Unit, onClose: () -> Unit) {
+    val focus = remember { PanelFocus(SPEEDS.indexOf(speed).coerceAtLeast(0)) }
+    KeepPanelFocus(focus)
+    SidePanel(stringResource(R.string.speed), focus, onClose) {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            itemsIndexed(SPEEDS) { index, option ->
+                ListItem(
+                    selected = option == speed,
+                    onClick = { onSelect(option) },
+                    headlineContent = { Text(if (option == 1f) stringResource(R.string.speed_normal) else speedLabel(option)) },
+                    modifier = focus.item(index),
+                )
+            }
+        }
+    }
+}
+
+/** "1,25×", con la coma o el punto del idioma de la TV. */
+private fun speedLabel(speed: Float): String = NumberFormat.getNumberInstance().format(speed) + "×"
+
+private fun skipLabel(kind: SkipKind): Int = when (kind) {
+    SkipKind.RECAP -> R.string.skip_recap
+    SkipKind.INTRO -> R.string.skip_intro
+    SkipKind.CREDITS -> R.string.skip_credits
+}
+
+/**
+ * El aviso de que OK salta la intro. No toma el foco (la tecla la atiende el reproductor), así
+ * Izquierda y Derecha siguen moviendo el video.
+ */
+@Composable
+private fun SkipHint(kind: SkipKind, modifier: Modifier) {
+    Row(
+        modifier
+            .padding(48.dp)
+            .background(Palette.AccentFill, RoundedCornerShape(20.dp))
+            .padding(horizontal = 20.dp, vertical = 11.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(skipLabel(kind)), fontWeight = FontWeight.Bold)
+        Text("OK", style = MaterialTheme.typography.labelSmall, color = Palette.Text.copy(alpha = 0.75f))
+    }
+}
+
+@Composable
 private fun trackLabel(group: Tracks.Group, index: Int): String {
     val format = group.getTrackFormat(0)
     val language = format.language?.takeIf { it != C.LANGUAGE_UNDETERMINED }?.let(::languageName)
@@ -902,6 +1068,23 @@ private fun select(player: Player, type: Int, group: Tracks.Group?) {
     }.build()
 }
 
+/** Lo que se repite de una pista de audio entre episodios; null si no dice ni idioma ni nombre. */
+private fun audioChoice(group: Tracks.Group): AudioChoice? {
+    val format = group.getTrackFormat(0)
+    val language = format.language?.takeIf { it != C.LANGUAGE_UNDETERMINED }
+    return AudioChoice(language, format.label).takeIf { it.language != null || it.label != null }
+}
+
+private fun playingAudio(tracks: Tracks): AudioChoice? =
+    tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }?.let(::audioChoice)
+
+/** La pista más parecida a la elegida: el mismo idioma y nombre; si no, el mismo idioma. */
+private fun findAudio(groups: List<Tracks.Group>, wanted: AudioChoice): Tracks.Group? {
+    val sameLanguage = groups.filter { audioChoice(it)?.language == wanted.language }
+    return sameLanguage.firstOrNull { it.getTrackFormat(0).label == wanted.label }
+        ?: sameLanguage.firstOrNull().takeIf { wanted.language != null }
+}
+
 /** Id of the selected text track (the addon subtitle's id for the addons' ones). */
 private fun selectedTextId(tracks: Tracks): String? =
     tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.isSelected }?.getTrackFormat(0)?.id
@@ -927,12 +1110,15 @@ private fun formatDelay(ms: Long): String {
 }
 
 /**
- * The subtitles worth offering: the language chosen in Settings, the TV's language and
+ * The subtitles worth offering: the title's language, the one chosen in Settings, the TV's and
  * English, a few of each. Each one is a file Media3 downloads, so not all of them.
  */
-private fun pickSubtitles(all: List<SubtitleTrack>, preferred: String?): List<SubtitleTrack> {
-    val languages = listOfNotNull(preferred, runCatching { Locale.getDefault().isO3Language }.getOrNull(), "eng")
-        .distinct()
+private fun pickSubtitles(all: List<SubtitleTrack>, preferred: List<String>): List<SubtitleTrack> {
+    val device = runCatching { Locale.getDefault().isO3Language }.getOrNull()
+    val languages = mutableListOf<String>()
+    (preferred + listOfNotNull(device, "eng")).forEach { code ->
+        if (languages.none { sameLanguage(it, code) }) languages += code
+    }
     return languages
         .flatMap { lang -> all.filter { sameLanguage(it.lang, lang) }.take(SUBTITLES_PER_LANGUAGE) }
         .distinctBy { it.id }
