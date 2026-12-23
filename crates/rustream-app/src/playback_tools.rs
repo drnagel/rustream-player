@@ -3,6 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::io::{Read, Write};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use rustream_env::stremio_core::types::resource::{Stream, StreamSource as CoreSource};
@@ -23,6 +24,10 @@ pub(super) fn connect(state: &PlayerState) {
     state.on_copy_stream_link(|| {
         with(|p| {
             if let Some(url) = p.current_url.clone() {
+                // Un archivo de esta computadora: `file://`, que entienden otros reproductores.
+                let file = super::cast_ui::local_file(&url)
+                    .and_then(|path| url::Url::from_file_path(path).ok());
+                let url = file.map_or(url, |file| file.to_string());
                 p.copy(&url, tr("Stream link copied"));
             }
         });
@@ -115,6 +120,7 @@ pub(super) fn show_stats(
     state.set_has_magnet(session.magnet.is_some());
     state.set_info_hash(torrent.map(|(h, _)| h.clone()).unwrap_or_default().into());
     let (peers, rate, done) = match status {
+        _ if session.on_disk => ("0".into(), speed(0.0), "100 %".into()),
         Some(s) if s.file_length > 0 => (
             s.peers.to_string(),
             speed(s.download_speed),
@@ -144,6 +150,11 @@ fn file_name(p: &Playback, url: &str) -> String {
             return name;
         }
     }
+    if let Some(path) = super::cast_ui::local_file(url) {
+        if let Some(name) = path.file_name() {
+            return name.to_string_lossy().into_owned();
+        }
+    }
     if let Some(name) = url::Url::parse(url)
         .ok()
         .and_then(|u| u.path_segments()?.next_back().map(str::to_string))
@@ -165,18 +176,20 @@ fn file_name(p: &Playback, url: &str) -> String {
 }
 
 /// "Descargar este video": se elige dónde guardarlo y se baja en otro hilo, con el avance en el
-/// menú "⋯". Un torrent se baja del servidor local (se termina de bajar el archivo entero).
+/// menú "⋯". Un torrent se baja del servidor local (se termina de bajar el archivo entero) y, si
+/// ya está descargado, se copia del disco.
 fn download() {
     if DOWNLOADING.with(Cell::get) {
         return;
     }
-    let Some((url, name, weak)) = with(|p| {
+    let Some((url, local, name, weak)) = with(|p| {
         let url = p.current_url.clone()?;
-        if !url.starts_with("http") || url.contains("youtube.com/") {
+        let local = super::cast_ui::local_file(&url);
+        if local.is_none() && (!url.starts_with("http") || url.contains("youtube.com/")) {
             p.notify(tr("This video can't be downloaded.").to_string());
             return None;
         }
-        Some((url.clone(), file_name(p, &url), p.app.clone()))
+        Some((url.clone(), local, file_name(p, &url), p.app.clone()))
     })
     .flatten() else {
         return;
@@ -188,6 +201,12 @@ fn download() {
     else {
         return;
     };
+    // Guardarlo sobre sí mismo lo dejaría vacío.
+    let same = |file: &std::path::PathBuf| file.canonicalize().ok() == path.canonicalize().ok();
+    if local.as_ref().is_some_and(same) {
+        with(|p| p.notify(trf("Saved to {}", &[&path.display()])));
+        return;
+    }
     DOWNLOADING.with(|d| d.set(true));
     let status = move |weak: &slint::Weak<crate::AppWindow>, text: String, finished: bool| {
         let _ = weak.upgrade_in_event_loop(move |app| {
@@ -203,38 +222,18 @@ fn download() {
     };
     status(&weak, tr("Downloading…").to_string(), false);
     std::thread::spawn(move || {
-        let result = (|| -> Result<(), Box<dyn std::error::Error>> {
-            let client = reqwest::blocking::Client::builder()
-                .timeout(None::<Duration>)
-                .build()?;
-            let mut response = client.get(&url).send()?.error_for_status()?;
-            let total = response.content_length().unwrap_or(0);
-            let mut file = std::fs::File::create(&path)?;
-            let mut buffer = vec![0; 256 * 1024];
-            let mut written = 0u64;
-            let mut last = Instant::now();
-            loop {
-                let n = response.read(&mut buffer)?;
-                if n == 0 {
-                    break;
-                }
-                file.write_all(&buffer[..n])?;
-                written += n as u64;
-                if last.elapsed() >= Duration::from_secs(1) {
-                    last = Instant::now();
-                    let text = match (written * 100).checked_div(total) {
-                        Some(percent) => trf("Downloading… {} %", &[&percent]),
-                        None => trf("Downloading… {}", &[&crate::streams::format_size(written)]),
-                    };
-                    status(&weak, text, false);
-                }
+        let mut last = Instant::now();
+        let result = save(&url, local.as_deref(), &path, |written, total| {
+            if last.elapsed() < Duration::from_secs(1) {
+                return;
             }
-            file.flush()?;
-            if total > 0 && written < total {
-                return Err(tr("the download was interrupted").into());
-            }
-            Ok(())
-        })();
+            last = Instant::now();
+            let text = match (written * 100).checked_div(total) {
+                Some(percent) => trf("Downloading… {} %", &[&percent]),
+                None => trf("Downloading… {}", &[&crate::streams::format_size(written)]),
+            };
+            status(&weak, text, false);
+        });
         let text = match result {
             Ok(()) => trf("Saved to {}", &[&path.display()]),
             Err(e) => {
@@ -244,4 +243,69 @@ fn download() {
         };
         status(&weak, text, true);
     });
+}
+
+/// Guarda en `path` el video de `url` o, si ya está en esta computadora, una copia de `local`.
+/// `progress` recibe lo escrito y el total (0 si no se sabe).
+fn save(
+    url: &str,
+    local: Option<&Path>,
+    path: &Path,
+    mut progress: impl FnMut(u64, u64),
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (mut source, total): (Box<dyn Read>, u64) = match local {
+        Some(file) => {
+            let file = std::fs::File::open(file)?;
+            let total = file.metadata()?.len();
+            (Box::new(file), total)
+        }
+        None => {
+            let client = reqwest::blocking::Client::builder()
+                .timeout(None::<Duration>)
+                .build()?;
+            let response = client.get(url).send()?.error_for_status()?;
+            let total = response.content_length().unwrap_or(0);
+            (Box::new(response), total)
+        }
+    };
+    let mut file = std::fs::File::create(path)?;
+    let mut buffer = vec![0; 256 * 1024];
+    let mut written = 0u64;
+    loop {
+        let n = source.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buffer[..n])?;
+        written += n as u64;
+        progress(written, total);
+    }
+    file.flush()?;
+    if total > 0 && written < total {
+        return Err(tr("the download was interrupted").into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copies_a_downloaded_video() {
+        let dir = std::env::temp_dir().join(format!("rustream-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (from, to) = (dir.join("video.mp4"), dir.join("copia.mp4"));
+        let data: Vec<u8> = (0..700_000u32).map(|i| i as u8).collect();
+        std::fs::write(&from, &data).unwrap();
+        let mut last = (0, 0);
+        save("", Some(&from), &to, |written, total| {
+            last = (written, total)
+        })
+        .unwrap();
+        assert_eq!(last, (700_000, 700_000));
+        assert_eq!(std::fs::read(&to).unwrap(), data);
+        assert_eq!(std::fs::read(&from).unwrap(), data);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

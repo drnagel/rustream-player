@@ -250,14 +250,14 @@ impl Playback {
     /// De dónde leer el video para sacarle los subtítulos. `None`: un torrent sin terminar.
     fn embedded_source(&self) -> Option<Source> {
         let url = self.current_url.as_ref()?;
+        if let Some(path) = local_file(url) {
+            return Some(Source::File(path));
+        }
         if let Some((hash, file)) = self.session.as_ref().and_then(|s| s.torrent.as_ref()) {
             let path = self.server.as_ref()?.complete_file(hash, *file)?;
             return Some(Source::File(path));
         }
-        Some(match local_file(url) {
-            Some(path) => Source::File(path),
-            None => Source::Url(url.clone()),
-        })
+        Some(Source::Url(url.clone()))
     }
 
     /// Publica un subtítulo en la red local: URL, código de idioma y nombre.

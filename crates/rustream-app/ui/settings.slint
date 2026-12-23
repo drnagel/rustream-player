@@ -1,36 +1,7 @@
 // Pantalla de ajustes y "Acerca de".
 
 import { Theme, Icons, Icon } from "theme.slint";
-import { SectionTitle, Chip, PillButton, ScrollPage, Dropdown } from "widgets.slint";
-
-component Switch inherits Rectangle {
-    in-out property <bool> checked;
-    in property <bool> enabled: true;
-    callback toggled(bool);
-    width: 46px;
-    height: 26px;
-    border-radius: 13px;
-    opacity: root.enabled ? 1 : 0.4;
-    background: root.checked ? Theme.toggle-on : #ffffff26;
-    animate background { duration: 120ms; }
-    Rectangle {
-        width: 20px;
-        height: 20px;
-        y: 3px;
-        x: root.checked ? parent.width - self.width - 3px : 3px;
-        border-radius: 10px;
-        background: white;
-        animate x { duration: 120ms; }
-    }
-    TouchArea {
-        mouse-cursor: root.enabled ? pointer : default;
-        clicked => {
-            if (root.enabled) {
-                root.toggled(!root.checked);
-            }
-        }
-    }
-}
+import { SectionTitle, Chip, PillButton, ScrollPage, Dropdown, Switch } from "widgets.slint";
 
 component Card inherits Rectangle {
     background: Theme.card;
@@ -43,6 +14,7 @@ component DropdownRow inherits HorizontalLayout {
     in property <string> description;
     in property <[string]> options;
     in property <int> selected;
+    in property <length> control-width: 240px;
     callback select(int);
     spacing: 16px;
     VerticalLayout {
@@ -63,7 +35,8 @@ component DropdownRow inherits HorizontalLayout {
         }
     }
     Dropdown {
-        width: 240px;
+        width: root.control-width;
+        min-list-width: self.width;
         horizontal-stretch: 0;
         y: (parent.height - self.height) / 2;
         options: root.options;
@@ -133,6 +106,11 @@ export component SettingsPage inherits ScrollPage {
     in property <string> cache-dir;
     in property <bool> cache-dir-custom;
     in property <string> cache-usage;
+    in property <int> downloads-count;
+    in property <string> downloads-size;
+    callback delete-all-downloads();
+    // Se está por confirmar el borrado de todas las descargas.
+    property <bool> confirm-downloads;
     in property <bool> cache-clearing;
     in property <bool> clear-on-exit;
     // Idioma: 0 = el del sistema, 1 = inglés, 2 = español.
@@ -185,6 +163,7 @@ export component SettingsPage inherits ScrollPage {
     // ellos: 0 = dejarlos, 1 = moverlos, 2 = borrarlos.
     in property <string> old-cache-usage;
     in property <int> old-cache-choice;
+    in property <int> old-cache-downloads;
     callback choose-old-cache(int);
     callback set-clear-on-exit(bool);
     // Límites de velocidad de los torrents.
@@ -214,57 +193,35 @@ export component SettingsPage inherits ScrollPage {
             VerticalLayout {
                 padding: 18px;
                 spacing: 16px;
-                VerticalLayout {
-                    spacing: 8px;
-                    Text {
-                        text: @tr("Interface language");
-                        color: Theme.text;
-                        font-size: 14px;
-                        font-weight: 600;
-                    }
-                    Text {
-                        text: @tr("Automatic uses your system's language.");
-                        color: Theme.muted;
-                        font-size: 12px;
-                    }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: start;
+                HorizontalLayout {
+                    spacing: 20px;
+                    DropdownRow {
+                        horizontal-stretch: 1;
+                        preferred-width: 0px;
+                        control-width: 160px;
+                        title: @tr("Interface language");
+                        description: @tr("Automatic uses your system's language.");
                         // Los nombres de los idiomas van en su propio idioma, sin traducir.
-                        for label[i] in [@tr("Automatic"), "English", "Español"]: Chip {
-                            label: label;
-                            active: i == root.language;
-                            clicked => { root.select-language(i); }
-                        }
+                        options: [@tr("Automatic"), "English", "Español"];
+                        selected: root.language;
+                        select(i) => { root.select-language(i); }
                     }
-                    if root.status-at == "language" && root.status != "": StatusText { text: root.status; error: root.status-error; }
+                    Rectangle {
+                        width: 1px;
+                        background: #ffffff0f;
+                    }
+                    DropdownRow {
+                        horizontal-stretch: 1;
+                        preferred-width: 0px;
+                        control-width: 160px;
+                        title: @tr("Interface zoom");
+                        description: @tr("Makes text, posters and buttons bigger or smaller. Videos aren't affected.");
+                        options: ["75 %", "100 %", "125 %", "150 %", "175 %"];
+                        selected: root.zoom;
+                        select(i) => { root.select-zoom(i); }
+                    }
                 }
-                Divider { }
-                VerticalLayout {
-                    spacing: 8px;
-                    Text {
-                        text: @tr("Interface zoom");
-                        color: Theme.text;
-                        font-size: 14px;
-                        font-weight: 600;
-                    }
-                    Text {
-                        text: @tr("Makes text, posters and buttons bigger or smaller. Videos aren't affected.");
-                        color: Theme.muted;
-                        font-size: 12px;
-                        wrap: word-wrap;
-                    }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: start;
-                        for label[i] in ["75 %", "100 %", "125 %", "150 %", "175 %"]: Chip {
-                            label: label;
-                            active: i == root.zoom;
-                            clicked => { root.select-zoom(i); }
-                        }
-                    }
-                    if root.status-at == "zoom" && root.status != "": StatusText { text: root.status; error: root.status-error; }
-                }
+                if (root.status-at == "language" || root.status-at == "zoom") && root.status != "": StatusText { text: root.status; error: root.status-error; }
                 Divider { }
                 SwitchRow {
                     title: @tr("New episode notices");
@@ -393,30 +350,15 @@ export component SettingsPage inherits ScrollPage {
             VerticalLayout {
                 padding: 18px;
                 spacing: 16px;
-                VerticalLayout {
-                    spacing: 8px;
-                    Text {
-                        text: @tr("Maximum cache size");
-                        color: Theme.text;
-                        font-size: 14px;
-                        font-weight: 600;
-                    }
-                    Text {
-                        text: @tr("When it's full, the oldest torrents are deleted.");
-                        color: Theme.muted;
-                        font-size: 12px;
-                    }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: start;
-                        for label[i] in ["5 GB", "10 GB", "20 GB", "50 GB"]: Chip {
-                            label: label;
-                            active: i == root.cache-size;
-                            clicked => { root.select-cache-size(i); }
-                        }
-                    }
-                    if root.status-at == "cache-size" && root.status != "": StatusText { text: root.status; error: root.status-error; }
+                DropdownRow {
+                    title: @tr("Maximum cache size");
+                    description: @tr("When it's full, the oldest torrents are deleted.");
+                    options: ["5 GB", "10 GB", "20 GB", "50 GB"];
+                    selected: root.cache-size;
+                    select(i) => { root.select-cache-size(i); }
                 }
+                if root.status-at == "cache-size" && root.status != "": StatusText { text: root.status; error: root.status-error; }
+                Divider { }
                 VerticalLayout {
                     spacing: 8px;
                     Text {
@@ -489,7 +431,14 @@ export component SettingsPage inherits ScrollPage {
                             }
                         }
                     }
+                    if root.old-cache-downloads > 0: Text {
+                        text: @tr("Your {n} download is moved to the new folder the next time you open Rustream, whatever you choose." | "Your {n} downloads are moved to the new folder the next time you open Rustream, whatever you choose." % root.old-cache-downloads);
+                        color: Theme.text-2;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
                 }
+                Divider { }
                 HorizontalLayout {
                     spacing: 16px;
                     VerticalLayout {
@@ -521,6 +470,63 @@ export component SettingsPage inherits ScrollPage {
                         }
                     }
                 }
+                Divider { }
+                VerticalLayout {
+                    spacing: 12px;
+                    HorizontalLayout {
+                        spacing: 16px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            alignment: center;
+                            Text {
+                                text: @tr("Downloads");
+                                color: Theme.text;
+                                font-size: 14px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: root.downloads-count > 0
+                                    ? @tr("What you downloaded to watch later: {}. Emptying the cache doesn't delete it.", root.downloads-size)
+                                    : @tr("Nothing downloaded. To download a torrent before watching it, use the arrow next to its play button.");
+                                color: Theme.muted;
+                                font-size: 12px;
+                                wrap: word-wrap;
+                            }
+                        }
+                        if root.downloads-count > 0 && !root.confirm-downloads: PillButton {
+                            label: @tr("Delete all");
+                            icon: Icons.trash;
+                            primary: false;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.confirm-downloads = true; }
+                        }
+                    }
+                    if root.downloads-count > 0 && root.confirm-downloads: HorizontalLayout {
+                        spacing: 10px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: @tr("Delete {n} download? It can't be undone." | "Delete {n} downloads? It can't be undone." % root.downloads-count);
+                            color: Theme.text;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        PillButton {
+                            label: @tr("Delete all");
+                            clicked => {
+                                root.confirm-downloads = false;
+                                root.delete-all-downloads();
+                            }
+                        }
+                        PillButton {
+                            label: @tr("Cancel");
+                            primary: false;
+                            clicked => { root.confirm-downloads = false; }
+                        }
+                    }
+                }
+                Divider { }
                 HorizontalLayout {
                     spacing: 16px;
                     VerticalLayout {
@@ -533,7 +539,7 @@ export component SettingsPage inherits ScrollPage {
                             font-weight: 600;
                         }
                         Text {
-                            text: @tr("Torrents are deleted when you quit (and when you open the app, in case it closed unexpectedly). If you watch something again, it's downloaded again.");
+                            text: @tr("Torrents are deleted when you quit (and when you open the app, in case it closed unexpectedly). If you watch something again, it's downloaded again. Your downloads are kept.");
                             color: Theme.muted;
                             font-size: 12px;
                             wrap: word-wrap;
@@ -547,6 +553,7 @@ export component SettingsPage inherits ScrollPage {
                         toggled(on) => { root.set-clear-on-exit(on); }
                     }
                 }
+                Divider { }
                 DropdownRow {
                     title: @tr("Download speed limit");
                     description: @tr("If it's lower than what the video needs, playback stops to load.");
@@ -554,6 +561,7 @@ export component SettingsPage inherits ScrollPage {
                     selected: root.download-limit-index;
                     select(i) => { root.select-download-limit(i); }
                 }
+                Divider { }
                 DropdownRow {
                     title: @tr("Upload speed limit");
                     description: @tr("What you share with other people while a torrent is open.");
@@ -562,30 +570,15 @@ export component SettingsPage inherits ScrollPage {
                     select(i) => { root.select-upload-limit(i); }
                 }
                 if root.status-at == "limits" && root.status != "": StatusText { text: root.status; error: root.status-error; }
-                VerticalLayout {
-                    spacing: 8px;
-                    Text {
-                        text: @tr("Close a torrent after you stop watching");
-                        color: Theme.text;
-                        font-size: 14px;
-                        font-weight: 600;
-                    }
-                    Text {
-                        text: @tr("While it's open, it keeps downloading and sharing.");
-                        color: Theme.muted;
-                        font-size: 12px;
-                    }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: start;
-                        for label[i] in ["1 min", "3 min", "10 min", "30 min"]: Chip {
-                            label: label;
-                            active: i == root.idle-time;
-                            clicked => { root.select-idle-time(i); }
-                        }
-                    }
-                    if root.status-at == "idle-time" && root.status != "": StatusText { text: root.status; error: root.status-error; }
+                Divider { }
+                DropdownRow {
+                    title: @tr("Close a torrent after you stop watching");
+                    description: @tr("While it's open, it keeps downloading and sharing.");
+                    options: ["1 min", "3 min", "10 min", "30 min"];
+                    selected: root.idle-time;
+                    select(i) => { root.select-idle-time(i); }
                 }
+                if root.status-at == "idle-time" && root.status != "": StatusText { text: root.status; error: root.status-error; }
             }
         }
 

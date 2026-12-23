@@ -30,7 +30,7 @@ const PENDING: &str = "rustream-restore.json";
 const PREVIOUS: &str = "before-restore";
 
 /// Lo que se guarda: un archivo por clave en la carpeta de datos.
-const KEYS: [&str; 13] = [
+const KEYS: [&str; 14] = [
     SCHEMA_VERSION_STORAGE_KEY,
     PROFILE_STORAGE_KEY,
     LIBRARY_STORAGE_KEY,
@@ -44,6 +44,7 @@ const KEYS: [&str; 13] = [
     STREAM_PRESETS_STORAGE_KEY,
     "rustream_addons_cleanup",
     crate::title_prefs::KEY,
+    crate::addons::KEY,
 ];
 /// Ajustes que son de cada computadora: no viajan en la copia.
 const LOCAL_SETTINGS: [&str; 7] = [
@@ -122,6 +123,9 @@ fn check(backup: &Value) -> Result<Contents, String> {
         Some(profile) => profile["addons"].as_array().map_or(0, Vec::len),
         None => 0,
     };
+    // Los deshabilitados se guardan aparte.
+    let disabled = data.get(crate::addons::KEY).map(|a| &a["disabled"]);
+    let addons = addons + disabled.and_then(Value::as_array).map_or(0, Vec::len);
     let mut titles = std::collections::HashSet::new();
     for key in [LIBRARY_STORAGE_KEY, LIBRARY_RECENT_STORAGE_KEY] {
         if let Some(bucket) = data.get(key) {
@@ -325,6 +329,13 @@ mod tests {
         put(&from, "library.json", json!({"uid": null, "items": {}}));
         put(
             &from,
+            "rustream-addons.json",
+            json!({"order": [], "disabled": [{}]}),
+        );
+        // Las descargas son de esta computadora.
+        put(&from, "rustream-preloads.json", json!([]));
+        put(
+            &from,
             SETTINGS_FILE,
             json!({"language": "es", "torrentDir": "/from"}),
         );
@@ -334,7 +345,7 @@ mod tests {
             check(&backup),
             Ok(Contents {
                 titles: 0,
-                addons: Profile::default().addons.len()
+                addons: Profile::default().addons.len() + 1
             })
         );
 
@@ -351,6 +362,8 @@ mod tests {
             read_json(&to.join(SETTINGS_FILE)),
             Some(json!({"language": "es", "torrentDir": "/to"}))
         );
+        assert!(to.join("rustream-addons.json").exists());
+        assert!(!to.join("rustream-preloads.json").exists());
         assert!(to.join("profile.json").exists() && to.join("otro.json").exists());
         assert!(!to.join("streams.json").exists() && !to.join(PENDING).exists());
         assert_eq!(

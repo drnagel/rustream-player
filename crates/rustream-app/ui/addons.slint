@@ -1,7 +1,7 @@
 // Pantalla de addons: instalar desde la URL del manifest, ordenar y desinstalar.
 
 import { Theme, Icons, Icon } from "theme.slint";
-import { PillButton, SectionTitle, ScrollPage } from "widgets.slint";
+import { PillButton, SectionTitle, ScrollPage, Switch } from "widgets.slint";
 import { AddonInfo } from "types.slint";
 
 component SmallButton inherits Rectangle {
@@ -37,6 +37,7 @@ component AddonRow inherits Rectangle {
     callback uninstall();
     callback move(int);
     callback configure();
+    callback enable(bool);
     height: 84px;
     border-radius: 12px;
     background: Theme.card;
@@ -50,12 +51,14 @@ component AddonRow inherits Rectangle {
             y: (parent.height - self.height) / 2;
             border-radius: 10px;
             background: Theme.accent-soft;
+            opacity: root.addon.enabled ? 1 : 0.45;
             Icon { d: Icons.addons; tint: Theme.accent; size: 20px; x: 12px; y: 12px; }
         }
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
             spacing: 3px;
+            opacity: root.addon.enabled ? 1 : 0.45;
             HorizontalLayout {
                 spacing: 8px;
                 alignment: start;
@@ -68,6 +71,12 @@ component AddonRow inherits Rectangle {
                 }
                 Text {
                     text: "v" + root.addon.version;
+                    color: Theme.muted;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+                if !root.addon.enabled: Text {
+                    text: @tr("· off");
                     color: Theme.muted;
                     font-size: 12px;
                     vertical-alignment: center;
@@ -119,6 +128,15 @@ component AddonRow inherits Rectangle {
                 y: (parent.height - self.height) / 2;
                 clicked => { root.uninstall(); }
             }
+            if !root.addon.protected: Rectangle {
+                width: 54px;
+                Switch {
+                    x: parent.width - self.width;
+                    y: (parent.height - self.height) / 2;
+                    checked: root.addon.enabled;
+                    toggled(on) => { root.enable(on); }
+                }
+            }
         }
     }
 }
@@ -133,6 +151,7 @@ export component AddonsPage inherits ScrollPage {
     callback install(string);
     callback uninstall(string);
     callback move(string, int);
+    callback enable(string, bool);
     callback configure(string);
     VerticalLayout {
         padding: 28px;
@@ -195,9 +214,10 @@ export component AddonsPage inherits ScrollPage {
         }
         SectionTitle { text: @tr("Installed ({})", root.addons.length); }
         Text {
-            text: @tr("The order here is the order in which each addon's streams appear.");
+            text: @tr("The order here is the order in which each addon's streams appear. An addon that's switched off keeps its place and its URL, but isn't used.");
             color: Theme.muted;
             font-size: 12px;
+            wrap: word-wrap;
         }
         VerticalLayout {
             spacing: 10px;
@@ -206,6 +226,7 @@ export component AddonsPage inherits ScrollPage {
                 uninstall => { root.uninstall(a.url); }
                 move(delta) => { root.move(a.url, delta); }
                 configure => { root.configure(a.url); }
+                enable(on) => { root.enable(a.url, on); }
             }
         }
     }

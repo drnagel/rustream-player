@@ -410,6 +410,7 @@ global StreamColumns {
     out property <length> size: 92px;
     out property <length> seeds: 92px;
     out property <length> origin: 112px;
+    out property <length> download: 36px;
     out property <length> play: 36px;
 }
 
@@ -452,7 +453,7 @@ export component StreamHeader inherits HorizontalLayout {
     HeaderText { text: @tr("SIZE"); width: StreamColumns.size; horizontal-alignment: right; }
     HeaderText { text: @tr("SEEDERS"); width: StreamColumns.seeds; horizontal-alignment: right; }
     HeaderText { text: @tr("SOURCE"); width: StreamColumns.origin; }
-    Rectangle { width: StreamColumns.play; }
+    Rectangle { width: StreamColumns.download + StreamColumns.play + 8px; }
 }
 
 
@@ -461,6 +462,17 @@ export component StreamHeader inherits HorizontalLayout {
 export component StreamRow inherits Rectangle {
     in property <StreamSource> source;
     callback clicked;
+    callback download();
+    callback stop-download();
+    callback delete-download();
+    // Hay algo bajado o bajándose: el botón abre un menú en lugar de empezar la descarga.
+    property <bool> has-download: root.source.download-state != "" || root.source.downloaded > 0;
+    property <color> download-color: root.source.download-state == "active" ? #74c0fc
+        : root.source.download-state == "stopped" ? #fcc419
+        : root.source.download-state == "no-space" ? #ff6b6b
+        : root.source.downloaded >= 0.995 ? #51cf66
+        : root.source.downloaded > 0 ? #74c0fc
+        : #cfcadc;
     property <color> quality-color: QualityColors.of(root.source.quality);
     // Más de 25 GB: se marca el tamaño en naranja.
     property <bool> huge: root.source.size-mb > 25 * 1024;
@@ -476,7 +488,7 @@ export component StreamRow inherits Rectangle {
     property <bool> hovered: (ta.has-hover || root.flags-hover) && root.source.playable;
     height: 74px;
     border-radius: 10px;
-    background: root.hovered ? Theme.card-hover : root.source.last-used ? #8b6cf014 : Theme.card;
+    background: root.hovered || download-ta.has-hover ? Theme.card-hover : root.source.last-used ? #8b6cf014 : Theme.card;
     border-width: 1px;
     border-color: root.hovered ? Theme.card-hover-border : root.source.last-used ? Theme.selected-border : transparent;
     opacity: root.source.playable ? 1 : 0.55;
@@ -529,11 +541,7 @@ export component StreamRow inherits Rectangle {
                 alignment: start;
                 height: 20px;
                 if root.source.last-used: Tag { text: @tr("Last used"); tint: Theme.accent; }
-                if root.source.downloaded >= 0.995: Tag { text: @tr("Downloaded"); tint: #51cf66; }
-                if root.source.downloaded >= 0.01 && root.source.downloaded < 0.995: Tag {
-                    text: @tr("{}% downloaded", Math.floor(root.source.downloaded * 100));
-                    tint: #74c0fc;
-                }
+                if root.source.download-label != "": Tag { text: root.source.download-label; tint: root.download-color; }
                 if root.source.instant: Tag { text: @tr("Instant"); tint: #51cf66; }
                 for t in root.source.tags: Tag { text: t; }
                 // Banderas de los idiomas; con el mouse encima, sus nombres.
@@ -618,18 +626,79 @@ export component StreamRow inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
         }
-        // Reproducir
-        Rectangle {
-            width: StreamColumns.play;
-            height: 36px;
-            y: (parent.height - self.height) / 2;
-            border-radius: 18px;
-            background: root.hovered ? Theme.accent-fill : #ffffff12;
-            Icon {
-                d: Icons.play;
-                size: 14px;
-                tint: white;
-                x: (parent.width - self.width) / 2 + 1px;
+        // Descargar y reproducir
+        HorizontalLayout {
+            spacing: 8px;
+            Rectangle {
+                width: StreamColumns.download;
+                height: 36px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 18px;
+                background: download-ta.has-hover ? #ffffff24 : transparent;
+                opacity: root.source.download-key != "" ? 1 : 0.35;
+                Icon {
+                    d: root.source.download-state == "done" ? Icons.check : root.source.download-state == "stopped" ? Icons.pause : Icons.download;
+                    size: 17px;
+                    tint: root.has-download ? root.download-color : download-ta.has-hover ? white : Theme.text-2;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                }
+                download-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        if (root.source.download-key != "" && !root.has-download) {
+                            root.download();
+                        } else {
+                            download-menu.show();
+                        }
+                    }
+                }
+                download-menu := PopupWindow {
+                    x: parent.width - 270px;
+                    y: parent.height + 4px;
+                    width: 270px;
+                    Rectangle {
+                        border-radius: 10px;
+                        background: Theme.popup;
+                        border-width: 1px;
+                        border-color: Theme.popup-border;
+                        drop-shadow-blur: 18px;
+                        drop-shadow-color: #00000090;
+                        VerticalLayout {
+                            padding: 6px;
+                            if root.source.download-key == "" || root.source.download-note != "": VerticalLayout {
+                                padding: 10px;
+                                Text {
+                                    text: root.source.download-key == "" ? @tr("Only torrents can be downloaded: a direct link can't.") : root.source.download-note;
+                                    color: Theme.text-2;
+                                    font-size: 13px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            if root.source.download-state == "active": CardMenuItem { label: @tr("Stop the download"); clicked => { root.stop-download(); } }
+                            if root.source.download-state == "stopped": CardMenuItem { label: @tr("Continue the download"); clicked => { root.download(); } }
+                            if root.source.download-state == "no-space": CardMenuItem { label: @tr("Try again"); clicked => { root.download(); } }
+                            if root.source.download-key != "" && root.source.download-state == "": CardMenuItem {
+                                label: root.source.downloaded >= 0.995 ? @tr("Keep it until I delete it") : @tr("Download it all");
+                                clicked => { root.download(); }
+                            }
+                            if root.source.download-key != "": CardMenuItem { label: @tr("Delete what was downloaded"); danger: true; clicked => { root.delete-download(); } }
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                width: StreamColumns.play;
+                height: 36px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 18px;
+                background: root.hovered ? Theme.accent-fill : #ffffff12;
+                Icon {
+                    d: Icons.play;
+                    size: 14px;
+                    tint: white;
+                    x: (parent.width - self.width) / 2 + 1px;
+                }
             }
         }
     }

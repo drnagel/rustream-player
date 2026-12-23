@@ -69,6 +69,8 @@ pub const DEFAULT_WATCHED_PERCENT: u32 = 90;
 /// Qué hacer con los torrents que quedaron en la carpeta anterior de la caché.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OldCache {
+    /// Quedan donde están. Lo que se pidió descargar igual pasa a la carpeta nueva.
+    Leave,
     Move,
     Delete,
 }
@@ -172,6 +174,7 @@ impl Settings {
                 .filter(|v| !v.is_empty())
                 .and_then(|dir| {
                     let action = match value["oldTorrentDirAction"].as_str()? {
+                        "leave" => OldCache::Leave,
                         "move" => OldCache::Move,
                         "delete" => OldCache::Delete,
                         _ => return None,
@@ -250,6 +253,7 @@ impl Settings {
             "torrentDir": self.torrent_dir.as_ref().map(|d| d.to_string_lossy()),
             "oldTorrentDir": self.old_cache.as_ref().map(|(d, _)| d.to_string_lossy()),
             "oldTorrentDirAction": self.old_cache.as_ref().map(|(_, action)| match action {
+                OldCache::Leave => "leave",
                 OldCache::Move => "move",
                 OldCache::Delete => "delete",
             }),

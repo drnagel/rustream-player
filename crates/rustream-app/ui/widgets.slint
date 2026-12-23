@@ -283,6 +283,8 @@ export component Dropdown inherits Rectangle {
     in property <string> caption;
     /// Alto máximo de la lista.
     in property <length> max-list-height: 360px;
+    /// Ancho mínimo de la lista.
+    in property <length> min-list-width: 200px;
     callback select(int);
     height: 40px;
     min-width: 120px;
@@ -326,7 +328,7 @@ export component Dropdown inherits Rectangle {
     popup := PopupWindow {
         x: 0;
         y: root.height + 6px;
-        width: max(root.width, 200px);
+        width: max(root.width, root.min-list-width);
         height: min(list.preferred-height + 12px, root.max-list-height);
         close-policy: close-on-click-outside;
         Rectangle {
@@ -354,6 +356,36 @@ export component Dropdown inherits Rectangle {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Interruptor.
+export component Switch inherits Rectangle {
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    width: 46px;
+    height: 26px;
+    border-radius: 13px;
+    opacity: root.enabled ? 1 : 0.4;
+    background: root.checked ? Theme.toggle-on : #ffffff26;
+    animate background { duration: 120ms; }
+    Rectangle {
+        width: 20px;
+        height: 20px;
+        y: 3px;
+        x: root.checked ? parent.width - self.width - 3px : 3px;
+        border-radius: 10px;
+        background: white;
+        animate x { duration: 120ms; }
+    }
+    TouchArea {
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            if (root.enabled) {
+                root.toggled(!root.checked);
             }
         }
     }
