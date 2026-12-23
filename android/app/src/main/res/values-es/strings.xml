@@ -106,4 +106,21 @@
     </plurals>
     <string name="addon_sources">%1$s · %2$s</string>
     <string name="episode_header">T%1$d · E%2$d</string>
+    <string name="updates">Actualizaciones</string>
+    <string name="update_automatic">Buscar actualizaciones al abrir la app</string>
+    <string name="update_check">Buscar ahora</string>
+    <string name="update_checking">Buscando actualizaciones…</string>
+    <string name="update_none">Esta es la última versión.</string>
+    <string name="update_available">Hay una versión nueva: %1$s (instalada: %2$s).</string>
+    <string name="update_menu">Actualización: %1$s</string>
+    <string name="update_install">Actualizar</string>
+    <string name="update_retry">Reintentar</string>
+    <string name="update_downloading">Descargando %1$s… %2$d %%</string>
+    <string name="update_confirm">Falta confirmar la instalación en la pantalla de la TV. Cuando termine, hay que abrir RustreamTV de nuevo.</string>
+    <string name="update_failed_check">No se pudo buscar actualizaciones: %1$s</string>
+    <string name="update_failed_download">No se pudo descargar la actualización: %1$s</string>
+    <string name="update_failed_corrupt">El archivo descargado está dañado. No se instaló nada.</string>
+    <string name="update_failed_storage">No hay espacio libre para instalar la actualización.</string>
+    <string name="update_failed_signature">Esta copia de la app tiene otra firma. Hay que desinstalarla e instalar la versión nueva a mano.</string>
+    <string name="update_failed_install">No se pudo instalar la actualización: %1$s</string>
 </resources>

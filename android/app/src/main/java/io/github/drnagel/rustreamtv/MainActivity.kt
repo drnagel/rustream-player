@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -37,10 +39,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import io.github.drnagel.rustreamtv.core.CoreRepository
+import io.github.drnagel.rustreamtv.core.UpdateState
+import io.github.drnagel.rustreamtv.core.Updates
 import io.github.drnagel.rustreamtv.ffi.PlaybackStart
 import io.github.drnagel.rustreamtv.ffi.TitleCard
 import io.github.drnagel.rustreamtv.ui.AddonsScreen
@@ -113,6 +118,7 @@ class MainActivity : ComponentActivity() {
         if (stoppedAt > 0 && away > CLEAR_CACHE_AFTER_MS && CoreRepository.player.value == null) {
             CoreRepository.clearTorrentCache()
         }
+        Updates.onForeground(this)
     }
 
     // singleTask: a second "am start" arrives here instead of opening another instance.
@@ -228,6 +234,7 @@ private fun SideMenu(current: Screen, onSelect: (Screen) -> Unit) {
     // Entering the menu lands on the open section, not on the nearest one, and Up/Down at its
     // ends don't leave it.
     val active = remember { FocusRequester() }
+    val update by Updates.state.collectAsStateWithLifecycle()
     Column(
         Modifier
             .width(210.dp)
@@ -271,9 +278,22 @@ private fun SideMenu(current: Screen, onSelect: (Screen) -> Unit) {
                         stringResource(label),
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                         fontSize = 14.sp,
+                        modifier = Modifier.weight(1f),
                     )
+                    // Hay una versión nueva: un punto en Ajustes, donde está el botón para instalarla.
+                    if (screen == Screen.Settings && update is UpdateState.Available) {
+                        Box(Modifier.size(8.dp).background(Palette.Accent, CircleShape))
+                    }
                 }
             }
+        }
+        (update as? UpdateState.Available)?.let {
+            Text(
+                stringResource(R.string.update_menu, it.release.version),
+                color = Palette.Accent,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(start = 12.dp, top = 6.dp),
+            )
         }
     }
 }
