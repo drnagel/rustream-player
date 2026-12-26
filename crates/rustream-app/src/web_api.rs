@@ -37,7 +37,7 @@ use sha2::{Digest, Sha256};
 use crate::playback::{any_language_key, language_tag};
 use crate::settings::{Settings, SUBTITLES_OFF};
 use crate::streams::{self, Quality};
-use crate::{addons, bridge, cast, embedded_subs, i18n, next_source, related};
+use crate::{addons, bridge, cast, embedded_subs, i18n, next_source, preload, related};
 
 mod tv;
 
@@ -46,6 +46,8 @@ const ROW_ITEMS: usize = 20;
 /// Fuentes que se recuerdan, para reproducirlas por su código.
 const MAX_SOURCES: usize = 4000;
 const MAX_METAS: usize = 20;
+/// En la lista de complementos, lo que ya está bajado en la computadora.
+const DOWNLOADED: &str = "downloaded";
 /// Lo que se espera a un complemento. Los que juntan torrents pueden tardar bastante.
 const ADDON_TIMEOUT: Duration = Duration::from_secs(30);
 /// Lo que se espera para abrir un video: un torrent sin gente que lo comparta no abre nunca.
@@ -329,12 +331,25 @@ async fn home(State(api): Shared) -> Response {
     let Ok(model) = api.runtime.model() else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
-    let watching: Vec<Value> = model
-        .continue_watching_preview
-        .items
-        .iter()
-        .map(|item| library_card(&item.library_item))
-        .collect();
+    let started = &model.continue_watching_preview.items;
+    // Primero lo descargado que todavía no se empezó, como en la computadora.
+    let mut watching: Vec<Value> = vec![];
+    for item in preload::shared().into_iter().rev().filter(|i| i.waiting) {
+        let shown = watching
+            .iter()
+            .any(|card| card["id"] == item.meta_id.as_str());
+        if shown || started.iter().any(|i| i.library_item.id == item.meta_id) {
+            continue;
+        }
+        watching.push(json!({
+            "kind": item.kind,
+            "id": item.meta_id,
+            "name": item.name,
+            "poster": item.poster,
+            "video": item.video_id,
+        }));
+    }
+    watching.extend(started.iter().map(|item| library_card(&item.library_item)));
     let order = addons::order();
     let mut rows = vec![];
     let mut loading = false;
@@ -444,6 +459,10 @@ async fn title(State(api): Shared, Path((kind, id)): Path<(String, String)>) -> 
         .filter(|a| a.manifest.is_resource_supported(&path))
         .map(|a| json!({"id": code(a.transport_url.as_str()), "name": a.manifest.name}))
         .collect();
+    let downloaded = |item: &preload::Shared| item.meta_id == id && item.path.is_some();
+    if preload::shared().iter().any(downloaded) {
+        sources.insert(0, json!({"id": DOWNLOADED, "name": ""}));
+    }
     // Algunas fichas ya traen sus fuentes.
     if meta.videos.iter().any(|v| !v.streams.is_empty()) {
         sources.insert(0, json!({"id": "meta", "name": ""}));
@@ -473,6 +492,20 @@ async fn streams_of(
     Path((addon, kind, title, video)): Path<(String, String, String, String)>,
 ) -> Response {
     let mut from = None;
+    if addon == DOWNLOADED {
+        let items = preload::shared().into_iter();
+        let items = items.filter(|i| i.meta_id == title && i.video_id == video && i.path.is_some());
+        let rows = items.filter_map(|item| {
+            let place = Place {
+                addon: item.addon,
+                kind: kind.clone(),
+                title: title.clone(),
+                video: video.clone(),
+            };
+            Some(row(&api, &item.stream?, &place)?.1)
+        });
+        return Json(rows.collect::<Value>()).into_response();
+    }
     if addon != "meta" {
         let mut addons = api.addons().into_iter();
         let Some(addon) = addons.find(|a| code(a.transport_url.as_str()) == addon) else {
@@ -516,7 +549,15 @@ type Order = (
 
 /// Una fuente para la lista, si es de las que se pueden abrir, y su lugar.
 fn row(api: &Api, stream: &Stream, place: &Place) -> Option<(Order, Value)> {
-    let source = source_of(stream)?;
+    let mut source = source_of(stream)?;
+    let mut downloaded = false;
+    if let Source::Torrent { hash, file, .. } = &source {
+        // Lo ya bajado se lee del disco, sin abrir el torrent.
+        if let Some(path) = preload::shared_file(hash, *file) {
+            source = Source::File(path);
+            downloaded = true;
+        }
+    }
     let name = stream.name.as_deref().unwrap_or_default();
     let description = stream.description.as_deref().unwrap_or_default();
     let hints = &stream.behavior_hints;
@@ -557,6 +598,7 @@ fn row(api: &Api, stream: &Stream, place: &Place) -> Option<(Order, Value)> {
         "languages": details.languages,
         "tags": details.tags,
         "instant": details.instant,
+        "downloaded": downloaded,
         "formats": formats,
     });
     Some((order, row))
@@ -853,6 +895,10 @@ async fn record(api: &Api, entry: &Entry, id: String, report: Report) {
         };
         let meta_request = api.meta_request(&entry.kind, &entry.title);
         let path = ResourcePath::without_extra("stream", &entry.kind, &entry.video);
+        let (title, video) = (entry.title.clone(), entry.video.clone());
+        let _ = slint::invoke_from_event_loop(move || {
+            preload::leave_continue_watching(&title, Some(&video));
+        });
         api.runtime.dispatch(actions::load_web_player(Selected {
             stream: entry.stream.clone(),
             stream_request: request(path.clone()).or_else(|| {

@@ -19,7 +19,7 @@ const TEXTS = {
     episode: n => `Episode ${n}`, sources: 'Sources', searching: 'Looking for sources…',
     noSources: 'No sources were found.', noAddons: 'No addon has sources for this title. You can add one in Rustream, on your computer.',
     noneWorks: 'None of these sources can be played in this browser.',
-    more: n => `Show ${n} that this browser can’t play`, compatible: 'Compatible', instant: 'Instant',
+    more: n => `Show ${n} that this browser can’t play`, compatible: 'Compatible', instant: 'Instant', downloaded: 'Downloaded',
     people: n => `${n} seeds`, watched: 'Watched', cast: 'Cast', directors: 'Director', all: 'All episodes', soon: 'Coming soon',
     opening: 'Opening…', openingLong: 'Still opening. It depends on how many people share it…',
     next: 'That source can’t be played here. Trying a similar one…', noMore: 'It couldn’t be played. Go back and choose another source.',
@@ -46,7 +46,7 @@ const TEXTS = {
     episode: n => `Episodio ${n}`, sources: 'Fuentes', searching: 'Buscando fuentes…',
     noSources: 'No se encontraron fuentes.', noAddons: 'Ningún complemento tiene fuentes para este título. Podés agregar uno en Rustream, en tu computadora.',
     noneWorks: 'Este navegador no puede reproducir ninguna de estas fuentes.',
-    more: n => `Mostrar ${n} que este navegador no puede reproducir`, compatible: 'Compatible', instant: 'Al instante',
+    more: n => `Mostrar ${n} que este navegador no puede reproducir`, compatible: 'Compatible', instant: 'Al instante', downloaded: 'Descargado',
     people: n => `${n} semillas`, watched: 'Vista', cast: 'Reparto', directors: 'Dirección', all: 'Todos los episodios', soon: 'Próximamente',
     opening: 'Abriendo…', openingLong: 'Sigue abriendo. Depende de cuánta gente lo comparta…',
     next: 'Esa fuente no se puede reproducir acá. Probando una parecida…', noMore: 'No se pudo reproducir. Volvé y elegí otra fuente.',
@@ -354,7 +354,8 @@ function sources(title, about, current) {
     const bad = found.filter(source => source.guess === 'no');
     const list = el('div', {class: 'list'}, good.map(source => row(source, about, all)));
     const more = bad.length ? el('button', {onclick: () => { more.remove(); list.append(...bad.map(source => row(source, about, all))); }}, text.more(bad.length)) : null;
-    node.append(...[addon.name && el('h2', {}, addon.name), !good.length && note(text.noneWorks), list, more].filter(Boolean));
+    const name = addon.id === 'downloaded' ? text.downloaded : addon.name;
+    node.append(...[name && el('h2', {}, name), !good.length && note(text.noneWorks), list, more].filter(Boolean));
   })).then(() => {
     if (!groups.length) return;
     if (all.length) status.remove(); else status.textContent = text.noSources;
@@ -366,6 +367,7 @@ function row(source, about, all) {
   const flags = source.languages.map(name => FLAGS[name]).filter(Boolean).slice(0, 10).join(' ');
   const tags = [
     source.guess === 'yes' && el('span', {class: 'good'}, text.compatible),
+    source.downloaded && el('span', {class: 'good'}, text.downloaded),
     source.instant && el('span', {class: 'good'}, text.instant),
     ...source.tags.map(tag => el('span', {}, tag)),
     flags && el('span', {}, flags),

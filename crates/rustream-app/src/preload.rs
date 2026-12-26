@@ -10,6 +10,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use rustream_env::stremio_core::types::addon::ResourceRequest;
@@ -132,6 +133,38 @@ thread_local! {
     static TIMER: slint::Timer = slint::Timer::default();
 }
 
+/// Una descarga, para los hilos que no son el de la interfaz (la página web).
+#[derive(Clone)]
+pub struct Shared {
+    key: String,
+    /// El archivo, si ya está completo.
+    pub path: Option<PathBuf>,
+    pub kind: String,
+    pub meta_id: String,
+    pub video_id: String,
+    pub name: String,
+    pub poster: Option<String>,
+    /// Se muestra en "Seguir viendo" aunque no se empezó.
+    pub waiting: bool,
+    pub stream: Option<Stream>,
+    /// El complemento que la dio.
+    pub addon: Option<url::Url>,
+}
+
+static SHARED: Mutex<Vec<Shared>> = Mutex::new(vec![]);
+
+/// Las descargas, de la más vieja a la más nueva.
+pub fn shared() -> Vec<Shared> {
+    SHARED.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Como [`local_file`], desde cualquier hilo.
+pub fn shared_file(hash: &str, file: Option<usize>) -> Option<PathBuf> {
+    let key = downloads::key(hash, file);
+    let item = shared().into_iter().find(|item| item.key == key)?;
+    item.path.filter(|path| path.is_file())
+}
+
 fn with<T>(f: impl FnOnce(&mut Store) -> T) -> T {
     STORE.with(|store| f(&mut store.borrow_mut()))
 }
@@ -182,7 +215,27 @@ impl Store {
         self.dirs().map(|dir| dir.join(path)).find(|p| p.is_file())
     }
 
+    fn share(&self) {
+        let items = self.items.iter().map(|item| Shared {
+            key: item.key(),
+            path: match item.status {
+                DownloadStatus::Done => self.complete(item),
+                _ => None,
+            },
+            kind: item.kind.clone(),
+            meta_id: item.meta_id.clone(),
+            video_id: item.video_id.clone(),
+            name: item.name.clone(),
+            poster: item.poster.clone(),
+            waiting: item.in_continue,
+            stream: item.stream.clone(),
+            addon: item.request.as_ref().map(|r| r.base.clone()),
+        });
+        *SHARED.lock().unwrap_or_else(|e| e.into_inner()) = items.collect();
+    }
+
     fn save(&self) {
+        self.share();
         if self.away.is_some() {
             return;
         }
@@ -229,6 +282,7 @@ pub fn init(
 ) {
     let mut store = Store::open(data_dir, torrent_dir, moving_from, away);
     store.settings = Some(settings);
+    store.share();
     with(|s| *s = store);
 }
 
@@ -239,7 +293,10 @@ pub fn hashes() -> HashSet<String> {
 
 /// Terminó de pasarse la carpeta anterior de la caché.
 pub fn moved() {
-    with(|store| store.moving_from = None);
+    with(|store| {
+        store.moving_from = None;
+        store.share();
+    });
 }
 
 /// Sigue con lo que quedó pendiente al cerrar la app.
