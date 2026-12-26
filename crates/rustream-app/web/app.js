@@ -2,6 +2,7 @@
 
 const TEXTS = {
   en: {
+    full: 'Full screen', skips: {intro: 'Skip intro', recap: 'Skip recap', credits: 'Skip credits'},
     toTv: 'Watch on the TV', tv: 'TV', whichTv: 'Which TV?', searchingTv: 'Looking for Chromecasts on your network…', stillSearching: 'Looking for more…',
     noTv: 'No Chromecast was found. Check that the TV is on and on the same network as the computer.',
     sending: name => `Opening on ${name}…`, onTv: name => `On ${name}`, warned: 'It may not play well', anyway: 'Send it anyway',
@@ -29,6 +30,7 @@ const TEXTS = {
     choose: 'Choose a source for the next episode.', add: 'Add to my library', added: '✓ In my library',
   },
   es: {
+    full: 'Pantalla completa', skips: {intro: 'Saltar intro', recap: 'Saltar resumen', credits: 'Saltar créditos'},
     toTv: 'Ver en la TV', tv: 'TV', whichTv: '¿En qué TV?', searchingTv: 'Buscando Chromecast en tu red…', stillSearching: 'Buscando más…',
     noTv: 'No se encontró ningún Chromecast. Fijate que la TV esté prendida y en la misma red que la computadora.',
     sending: name => `Abriendo en ${name}…`, onTv: name => `En ${name}`, warned: 'Puede que no se vea bien', anyway: 'Enviar igual',
@@ -87,7 +89,7 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
-function screen(name) {
+function showScreen(name) {
   for (const id of ['enter', 'lost', 'app']) $(id).hidden = id !== name;
   if (name !== 'app') tv.forget();
 }
@@ -98,7 +100,7 @@ async function call(path, options) {
   try {
     answer = await fetch('api/' + path, options);
   } catch (error) {
-    if (error.name !== 'AbortError') { closePlayer(); screen('lost'); }
+    if (error.name !== 'AbortError') { closePlayer(); showScreen('lost'); }
     return null;
   }
   if (answer.status === 401 && path !== 'session') { closePlayer(); start(); return null; }
@@ -130,7 +132,7 @@ async function enter(pin) {
   });
   if (!answer) return;
   if (answer.ok) return start();
-  screen('enter');
+  showScreen('enter');
   $('pin').value = '';
   $('pin').focus();
   if (answer.status === 429) waitFor((await answer.json()).wait);
@@ -143,9 +145,9 @@ async function start() {
   if (pin) history.replaceState(null, '', location.pathname);
   const session = await call('session');
   if (!session) return;
-  if (session.ok) { screen('app'); tv.refresh(); return route(); }
+  if (session.ok) { showScreen('app'); tv.refresh(); return route(); }
   if (pin) return enter(pin);
-  screen('enter');
+  showScreen('enter');
   $('pin').focus();
 }
 
@@ -473,7 +475,7 @@ function endSession() {
   mine.stop();
   session = null;
   subtitles.off();
-  for (const id of ['audio', 'subtitles', 'skip', 'next', 'cast']) $(id).hidden = true;
+  for (const id of ['audio', 'subtitles', 'skip', 'next', 'cast', 'jump']) $(id).hidden = true;
 }
 
 function closePlayer() {
@@ -489,6 +491,31 @@ function closePlayer() {
   setTimeout(() => { if (mine === visit && !session && !$('app').hidden) route(); }, 600);
 }
 $('close').onclick = closePlayer;
+
+/** Si se está en la intro, el resumen o los créditos, un botón para saltarlos. */
+function offerJump(button, skips, time, go) {
+  const range = (skips || []).find(({start, end}) => time >= start - 0.25 && end - time > 1);
+  button.hidden = !range;
+  if (!range) return;
+  button.textContent = text.skips[range.kind];
+  button.onclick = () => { button.hidden = true; go(range.end); };
+}
+
+// La pantalla completa del navegador muestra solo el video: esta deja también los botones.
+const lying = matchMedia('(max-height: 500px) and (orientation: landscape)');
+const layout = () => $('player').classList.toggle('over', lying.matches || document.fullscreenElement === $('player'));
+lying.addEventListener('change', layout);
+document.addEventListener('fullscreenchange', layout);
+layout();
+$('full').hidden = !document.fullscreenEnabled || !$('player').requestFullscreen;
+$('full').onclick = async () => {
+  if (document.fullscreenElement) return document.exitFullscreen();
+  try {
+    await $('player').requestFullscreen({navigationUI: 'hide'});
+    // En el celular, además, lo acuesta. En los que no se puede, no pasa nada.
+    await screen.orientation.lock('landscape');
+  } catch { /* sigue como estaba */ }
+};
 
 /** Con el celular acostado la barra se esconde a los 3 segundos; vuelve al tocar o al pausar. */
 let resting = 0;
@@ -621,6 +648,7 @@ function started(mine, source, info) {
   on(window, 'pagehide', () => { report(mine, 'time', true); report(mine, 'stop', true); });
   $('skip').hidden = !info.next;
   $('cast').hidden = false;
+  on(video, 'timeupdate', () => offerJump($('jump'), info.skips, video.currentTime, end => { video.currentTime = end; }));
   subtitles.offer(mine, source, info);
 }
 
@@ -883,7 +911,7 @@ const tv = {
     if (answer && answer.status === 401) return this.on ? start() : undefined;
     if (!answer || !answer.ok) {
       if (!this.on) return;
-      if (++this.misses > 4) { closePlayer(); return screen('lost'); }
+      if (++this.misses > 4) { closePlayer(); return showScreen('lost'); }
     } else {
       this.misses = 0;
       this.show(await answer.json());
@@ -947,6 +975,7 @@ const tv = {
     const time = $('remote-time');
     time.max = Math.max(1, Math.floor(state.duration));
     if (!time.held) { time.value = state.time; $('remote-at').textContent = clock(state.time); }
+    offerJump($('remote-jump'), over || !state.duration ? [] : about.skips, state.time, end => this.order('seek', {value: end}));
     $('remote-length').textContent = state.duration ? clock(state.duration) : '';
     if (!$('remote-volume').held) $('remote-volume').value = state.volume;
     $('remote-icon').setAttribute('d', state.state === 'paused' ? 'M8 5v14l11-7z' : 'M7 5h4v14H7zM13 5h4v14h-4z');

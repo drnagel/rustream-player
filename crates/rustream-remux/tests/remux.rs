@@ -103,7 +103,19 @@ fn mkv(audio: &str, cues: bool) -> Vec<u8> {
         ]
         .concat(),
     );
-    let head = [info, tracks].concat();
+    let chapter = |seconds: u64, name: &str, hidden| {
+        let name = el(0x80, &el(0x85, name.as_bytes()));
+        let start = num(0x91, seconds * 1_000_000_000);
+        el(0xb6, &[start, num(0x98, hidden), name].concat())
+    };
+    // Desordenados y con uno oculto, que no se cuenta.
+    let edition = [
+        chapter(5, "Part A", 0),
+        chapter(1, "Opening", 0),
+        chapter(3, "x", 1),
+    ];
+    let chapters = el(0x1043_a770, &el(0x45b9, &edition.concat()));
+    let head = [info, tracks, chapters].concat();
     let index = |time, at: usize| {
         let place = el(0xb7, &[num(0xf7, 1), num(0xf1, at as u64)].concat());
         el(0xbb, &[num(0xb3, time), place].concat())
@@ -138,6 +150,8 @@ fn splits_without_losing_frames() {
     let file = mkv("A_AAC", true);
     let movie = Movie::open(Cursor::new(&file)).unwrap();
     assert_eq!(movie.durations(), [5.0, 5.0]);
+    let chapters = [(1.0, "Opening".to_string()), (5.0, "Part A".to_string())];
+    assert_eq!(movie.chapters, chapters);
     assert_eq!(movie.codecs(0), "avc1.64001F,mp4a.40.2");
     let part = |n| movie.segment(Cursor::new(&file), 0, n).unwrap();
     assert_eq!(payload(&part(0).unwrap()), "Vk0Vp2Vb1aabbbc");

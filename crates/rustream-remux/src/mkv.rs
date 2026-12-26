@@ -20,6 +20,9 @@ const BLOCK_GROUP: u32 = 0xa0;
 const BLOCK: u32 = 0xa1;
 const REFERENCE: u32 = 0xfb;
 const BLOCK_DURATION: u32 = 0x9b;
+const CHAPTERS: u32 = 0x1043_a770;
+/// Tope para la lista de capítulos: si es más grande, se sigue sin ella.
+const CHAPTERS_LIMIT: u64 = 1 << 20;
 /// Tamaño "desconocido" (videos grabados en vivo).
 const UNKNOWN: u64 = u64::MAX;
 /// Tope para lo que se carga en memoria de una vez: un índice o un cuadro.
@@ -122,7 +125,7 @@ pub(crate) fn open<R: Read + Seek>(mut reader: R) -> Result<Movie, Error> {
     let base = reader.stream_position()?;
 
     // Lo que va antes del primer cluster, y dónde está lo que haya quedado al final.
-    let (mut info, mut tracks, mut cues) = (None, None, None);
+    let (mut info, mut tracks, mut cues, mut chapters) = (None, None, None, None);
     let mut places = vec![];
     let first_cluster = loop {
         let at = reader.stream_position()?;
@@ -132,6 +135,7 @@ pub(crate) fn open<R: Read + Seek>(mut reader: R) -> Result<Movie, Error> {
             INFO => info = Some(read_vec(reader, size)?),
             TRACKS => tracks = Some(read_vec(reader, size)?),
             CUES => cues = Some(read_vec(reader, size)?),
+            CHAPTERS if size <= CHAPTERS_LIMIT => chapters = Some(read_vec(reader, size)?),
             SEEK_HEAD => {
                 let data = read_vec(reader, size)?;
                 for (_, seek) in children(&data).filter(|(id, _)| *id == 0x4dbb) {
@@ -143,11 +147,17 @@ pub(crate) fn open<R: Read + Seek>(mut reader: R) -> Result<Movie, Error> {
             _ => skip(reader, size)?,
         }
     };
-    for (id, slot) in [(INFO, &mut info), (TRACKS, &mut tracks), (CUES, &mut cues)] {
+    for (id, slot) in [
+        (INFO, &mut info),
+        (TRACKS, &mut tracks),
+        (CUES, &mut cues),
+        (CHAPTERS, &mut chapters),
+    ] {
         let place = places.iter().find(|(i, _)| *i == id);
         if let (None, Some((_, at))) = (&slot, place) {
             reader.seek(SeekFrom::Start(*at))?;
             match header(reader) {
+                Ok((CHAPTERS, size)) if size > CHAPTERS_LIMIT => {}
                 Ok((found, size)) if found == id => *slot = Some(read_vec(reader, size)?),
                 // Apunta más allá del final, o a otra cosa: es como si no estuviera.
                 Err(e) if e.kind() != io::ErrorKind::UnexpectedEof => return Err(e.into()),
@@ -187,11 +197,32 @@ pub(crate) fn open<R: Read + Seek>(mut reader: R) -> Result<Movie, Error> {
         video,
         audio,
         subtitles,
+        chapters: chapters.map(|c| chapter_list(&c)).unwrap_or_default(),
         duration,
         scale,
         segments,
         size,
     })
+}
+
+/// Los capítulos de la primera edición que no está oculta.
+fn chapter_list(data: &[u8]) -> Vec<(f64, String)> {
+    let shown = |data: &[u8], hidden| number(data, hidden) != Some(1);
+    let mut editions = children(data).filter(|(id, _)| *id == 0x45b9);
+    let Some((_, edition)) = editions.find(|(_, e)| shown(e, 0x45bd)) else {
+        return vec![];
+    };
+    let atoms = children(edition).filter(|(id, atom)| *id == 0xb6 && shown(atom, 0x98));
+    let mut chapters: Vec<(f64, String)> = atoms
+        .filter_map(|(_, atom)| {
+            // Vienen en nanosegundos.
+            let start = number(atom, 0x91)? as f64 / 1e9;
+            let name = child(atom, 0x80).and_then(|display| text(display, 0x85));
+            Some((start, name.unwrap_or_default()))
+        })
+        .collect();
+    chapters.sort_by(|a, b| a.0.total_cmp(&b.0));
+    chapters
 }
 
 /// Los bytes iguales de todos los cuadros, que algunos MKV guardan una sola vez. `None` si la

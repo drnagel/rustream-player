@@ -171,6 +171,8 @@ pub struct Movie {
     pub audio: Vec<Audio>,
     /// Las pistas de subtítulos de texto (las que son imágenes no sirven).
     pub subtitles: Vec<Subtitle>,
+    /// Los capítulos con su segundo de inicio y su nombre, en orden.
+    pub chapters: Vec<(f64, String)>,
     /// En segundos.
     pub duration: f64,
     /// Nanosegundos por unidad de tiempo del archivo.

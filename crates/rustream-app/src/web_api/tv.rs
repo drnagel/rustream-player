@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 
 use super::{
     about_playing, download_subtitle, episode, file_subtitles, formats, lock, next_of,
-    offered_subtitles, probe, problem, record, Api, Entry, Report, Shared, OPEN_TIMEOUT,
+    offered_subtitles, probe, problem, record, skips, Api, Entry, Report, Shared, OPEN_TIMEOUT,
 };
 use crate::cast::{self, Command, Device, Event, Media, Session, Status};
 use crate::embedded_subs;
@@ -337,6 +337,7 @@ async fn start(api: &Arc<Api>, device: Device, id: String, request: Send) -> Res
     }
     let mut about = about_playing(api, &entry).await;
     about["subtitles"] = movie.map_or(json!([]), file_subtitles);
+    about["skips"] = movie.map_or(json!([]), skips);
     about["kind"] = entry.kind.as_str().into();
     about["id"] = entry.title.as_str().into();
     about["video"] = entry.video.as_str().into();

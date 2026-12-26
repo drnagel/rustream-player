@@ -35,7 +35,7 @@ use rustream_server::hls::{Error, Hls, Link, Movie, Reason, Source};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::playback::{any_language_key, language_tag};
+use crate::playback::{any_language_key, language_tag, skip_ranges};
 use crate::settings::{Settings, SUBTITLES_OFF};
 use crate::streams::{self, Quality};
 use crate::{addons, bridge, cast, downloads, embedded_subs, i18n, next_source, preload, related};
@@ -775,10 +775,18 @@ async fn open(State(api): Shared, Path(id): Path<String>) -> Response {
             out["codecs"] = movie.codecs(usize::MAX).into();
             out["audio"] = audio.into();
             out["subtitles"] = file_subtitles(&movie);
+            out["skips"] = skips(&movie);
             out["durations"] = movie.durations().into();
             Json(out).into_response()
         }
     }
+}
+
+/// La intro, el resumen y los créditos, si el archivo trae capítulos con esos nombres.
+fn skips(movie: &Movie) -> Value {
+    let ranges = skip_ranges(&movie.chapters).into_iter();
+    let ranges = ranges.map(|(kind, start, end)| json!({"kind": kind, "start": start, "end": end}));
+    ranges.collect()
 }
 
 fn file_subtitles(movie: &Movie) -> Value {

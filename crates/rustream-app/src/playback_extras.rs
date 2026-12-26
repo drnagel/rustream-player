@@ -111,6 +111,21 @@ fn skip_at(chapters: &[Chapter], time: f64) -> Option<(Skip, f64)> {
     (end - chapters[index].start <= MAX_SKIP && end - time > 1.0).then_some((kind, end))
 }
 
+/// Los tramos que se pueden saltar de un archivo, para la página web: qué es cada uno, desde qué
+/// segundo y hasta cuál.
+pub fn skip_ranges(chapters: &[(f64, String)]) -> Vec<(&'static str, f64, f64)> {
+    let ranges = chapters.windows(2).filter_map(|pair| {
+        let (start, end) = (pair[0].0, pair[1].0);
+        let kind = match skip_kind(&pair[0].1)? {
+            Skip::Recap => "recap",
+            Skip::Intro => "intro",
+            Skip::Credits => "credits",
+        };
+        (end > start && end - start <= MAX_SKIP).then_some((kind, start, end))
+    });
+    ranges.collect()
+}
+
 /// Cada cuántos segundos hay una miniatura.
 fn thumb_step(duration: f64) -> f64 {
     (duration / 300.0).max(2.0)
@@ -613,6 +628,8 @@ mod tests {
         assert_eq!(skip_at(&chapters, 149.5), None);
         // Los créditos son lo último: no hay a dónde saltar.
         assert_eq!(skip_at(&chapters, 1510.0), None);
+        let listed = chapters.map(|c| (c.start, c.title));
+        assert_eq!(skip_ranges(&listed), [("intro", 60.0, 150.0)]);
         // Un "Opening" de media hora es parte de la película.
         let long = [chapter("Opening", 0.0), chapter("Middle", 1800.0)];
         assert_eq!(skip_at(&long, 10.0), None);

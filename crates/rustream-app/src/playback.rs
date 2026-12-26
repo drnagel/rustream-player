@@ -31,6 +31,7 @@ use crate::i18n::{tr, tr_error, trf};
 mod cast_ui;
 #[path = "playback_extras.rs"]
 mod extras;
+pub use extras::skip_ranges;
 #[path = "playback_tools.rs"]
 mod tools;
 use crate::settings::{limit_bytes, Settings, SUBTITLES_OFF, SUB_BACKGROUNDS, SUB_COLORS};

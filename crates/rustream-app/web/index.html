@@ -40,6 +40,9 @@
   <div id="bar">
     <button id="close" data-label="back">‹</button>
     <div id="playing"></div>
+    <button id="full" data-label="full" hidden>
+      <svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
+    </button>
     <label class="tool">
       <svg viewBox="0 0 24 24"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M6.5 11h4M13.5 11h4M6.5 15h7M16.5 15h1"/></svg>
       <span data-text="subtitles"></span>
@@ -61,6 +64,7 @@
   </div>
   <video id="video" controls playsinline></video>
   <div id="notice" role="status"></div>
+  <button id="jump" class="jump" hidden></button>
   <div id="next" hidden>
     <p id="next-title"></p>
     <div>
@@ -80,6 +84,7 @@
         <button id="remote-now" class="main" data-text="now"></button>
         <button id="remote-cancel" data-text="cancel"></button>
       </div>
+      <button id="remote-jump" class="jump" hidden></button>
       <div id="remote-live">
         <input id="remote-time" type="range" min="0" step="1" data-label="position">
         <div class="clock"><span id="remote-at"></span><span id="remote-length"></span></div>
