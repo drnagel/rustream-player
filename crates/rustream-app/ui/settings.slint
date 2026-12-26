@@ -101,6 +101,26 @@ export global WebAccess {
     in property <bool> windows;
     callback toggle(bool);
     callback renew-pin();
+    /// Encendida y con red: hay algo para mostrar.
+    out property <bool> ready: self.on && self.address != "";
+}
+
+// El lugar del código QR cuando no hay uno: solo sus tres esquinas, así se entiende qué va ahí.
+component EmptyCode inherits Rectangle {
+    background: #ffffff0f;
+    for corner in [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }]: Rectangle {
+        x: 18px + corner.x * (root.width - 74px);
+        y: 18px + corner.y * (root.height - 74px);
+        width: 38px;
+        height: 38px;
+        border-width: 6px;
+        border-color: #ffffff24;
+        Rectangle {
+            width: 14px;
+            height: 14px;
+            background: #ffffff24;
+        }
+    }
 }
 
 export component SettingsPage inherits ScrollPage {
@@ -331,14 +351,9 @@ export component SettingsPage inherits ScrollPage {
                     toggled(on) => { WebAccess.toggle(on); }
                 }
                 if root.status-at == "web" && root.status != "": StatusText { text: root.status; error: root.status-error; }
-                if WebAccess.on: Divider { }
-                if WebAccess.on && WebAccess.address == "": Text {
-                    text: @tr("This computer isn't connected to a network.");
-                    color: Theme.text-2;
-                    font-size: 13px;
-                    wrap: word-wrap;
-                }
-                if WebAccess.on && WebAccess.address != "": HorizontalLayout {
+                Divider { }
+                // Siempre a la vista, aunque esté apagada: así se entiende para qué es.
+                HorizontalLayout {
                     spacing: 22px;
                     VerticalLayout {
                         alignment: start;
@@ -347,9 +362,10 @@ export component SettingsPage inherits ScrollPage {
                             width: 168px;
                             height: 168px;
                             border-radius: 12px;
-                            background: white;
+                            background: WebAccess.ready ? white : transparent;
                             clip: true;
-                            Image {
+                            if !WebAccess.ready: EmptyCode { }
+                            if WebAccess.ready: Image {
                                 width: 100%;
                                 height: 100%;
                                 source: WebAccess.code;
@@ -364,14 +380,18 @@ export component SettingsPage inherits ScrollPage {
                         spacing: 10px;
                         alignment: center;
                         Text {
-                            text: @tr("Scan the code with the other device's camera, or type this address in its browser:");
+                            text: WebAccess.ready
+                                ? @tr("Scan the code with the other device's camera, or type this address in its browser:")
+                                : WebAccess.on
+                                ? @tr("This computer isn't connected to a network.")
+                                : @tr("Turn it on to get the QR code, the address and the PIN to open it on the other device.");
                             color: Theme.muted;
                             font-size: 12px;
                             wrap: word-wrap;
                         }
                         Text {
-                            text: WebAccess.address;
-                            color: Theme.text;
+                            text: WebAccess.ready ? WebAccess.address : "http://–––.–––.–––.–––";
+                            color: WebAccess.ready ? Theme.text : #ffffff40;
                             font-size: 18px;
                             font-weight: 700;
                         }
@@ -379,8 +399,8 @@ export component SettingsPage inherits ScrollPage {
                             spacing: 14px;
                             alignment: start;
                             Text {
-                                text: "PIN  " + WebAccess.pin;
-                                color: Theme.text;
+                                text: "PIN  " + (WebAccess.ready ? WebAccess.pin : "––– –––");
+                                color: WebAccess.ready ? Theme.text : #ffffff40;
                                 font-size: 18px;
                                 font-weight: 700;
                                 vertical-alignment: center;
@@ -388,6 +408,7 @@ export component SettingsPage inherits ScrollPage {
                             PillButton {
                                 label: @tr("New PIN");
                                 primary: false;
+                                enabled: WebAccess.ready;
                                 clicked => { WebAccess.renew-pin(); }
                             }
                         }

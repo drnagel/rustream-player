@@ -52,8 +52,10 @@ export component PillButton inherits Rectangle {
     in property <string> label;
     in property <string> icon;
     in property <bool> primary: true;
+    in property <bool> enabled: true;
     callback clicked;
     height: 42px;
+    opacity: enabled ? 1 : 0.4;
     width: txt.preferred-width + 44px + (icon != "" ? 26px : 0px);
     border-radius: 21px;
     background: primary
@@ -77,6 +79,7 @@ export component PillButton inherits Rectangle {
         }
     }
     ta := TouchArea {
+        enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }

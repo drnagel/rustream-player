@@ -1524,6 +1524,9 @@ msgid_plural "Your {n} downloads are moved to the new folder the next time you o
 msgstr[0] "Elijas lo que elijas, tu descarga ({n}) pasa a la carpeta nueva la próxima vez que abras Rustream."
 msgstr[1] "Elijas lo que elijas, tus {n} descargas pasan a la carpeta nueva la próxima vez que abras Rustream."
 
+msgid "Turn it on to get the QR code, the address and the PIN to open it on the other device."
+msgstr "Activala para tener el código QR, la dirección y el PIN con los que se abre en el otro dispositivo."
+
 msgid "Watch on another device"
 msgstr "Ver en otro dispositivo"
 
