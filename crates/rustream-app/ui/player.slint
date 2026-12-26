@@ -752,14 +752,18 @@ export component PlayerPage inherits Rectangle {
     if PlayerState.toast != "": Rectangle {
         x: (parent.width - self.width) / 2;
         y: root.mini ? 16px : 100px;
-        width: toast-text.preferred-width + 32px;
-        height: 36px;
+        // Un aviso largo (un error) sigue en otra línea en vez de salirse de la ventana.
+        width: min(toast-text.preferred-width + 32px, min(720px, parent.width - 48px));
+        height: max(36px, toast-text.preferred-height + 18px);
         border-radius: 18px;
         background: #000000b0;
         toast-text := Text {
+            width: parent.width - 32px;
             text: PlayerState.toast;
             color: white;
             font-size: 13px;
+            wrap: word-wrap;
+            horizontal-alignment: center;
         }
     }
 

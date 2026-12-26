@@ -721,8 +721,8 @@ msgstr "el Chromecast cerró la transmisión"
 msgid "the Chromecast switched to another app"
 msgstr "el Chromecast pasó a otra app"
 
-msgid "the connection to the Chromecast was lost: {}"
-msgstr "se cortó la conexión con el Chromecast: {}"
+msgid "the connection to the Chromecast was lost"
+msgstr "se cortó la conexión con el Chromecast"
 
 msgid "the download responded {}"
 msgstr "la descarga respondió {}"
@@ -1190,8 +1190,8 @@ msgstr "este sistema no puede reproducir el video"
 msgid "the player failed"
 msgstr "falló el reproductor"
 
-msgid "The video is HEVC (H.265). Only the 4K models can play it."
-msgstr "El video es HEVC (H.265). Solo lo reproducen los modelos 4K."
+msgid "The video is HEVC (H.265). The 4K models and the ones with Google TV can play it; older ones can't."
+msgstr "El video es HEVC (H.265). Lo reproducen los modelos 4K y los que tienen Google TV; los más viejos, no."
 
 msgid "The video is VP9. Only some Chromecast models can play it."
 msgstr "El video es VP9. Solo lo reproducen algunos modelos de Chromecast."

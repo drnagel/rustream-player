@@ -27,6 +27,10 @@ const NS_RECEIVER: &str = "urn:x-cast:com.google.cast.receiver";
 const NS_MEDIA: &str = "urn:x-cast:com.google.cast.media";
 /// Default Media Receiver de Google.
 const MEDIA_APP: &str = "CC1AD845";
+/// Cuánto se espera el saludo TLS: por Wi-Fi, o recién despierto, un Chromecast puede tardar.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Cuánto espera cada lectura una vez conectado (mientras tanto no se atienden órdenes).
+const READ_TIMEOUT: Duration = Duration::from_millis(200);
 
 /// Un Chromecast (o TV con Google Cast) encontrado en la red.
 #[derive(Clone, Debug, PartialEq)]
@@ -213,12 +217,18 @@ struct Message {
 }
 
 impl Connection {
-    fn open(device: &Device) -> Result<Self, String> {
+    fn open(device: &Device, handshake: Duration) -> Result<Self, String> {
+        let failed = |e: std::io::Error| {
+            eprintln!("[cast] {}: {e}", device.name);
+            if is_timeout(&e) {
+                trf("{} didn't respond in time", &[&device.name])
+            } else {
+                trf("couldn't connect to {}: {}", &[&device.name, &e])
+            }
+        };
         let address = SocketAddr::from((device.ip, device.port));
-        let tcp = TcpStream::connect_timeout(&address, Duration::from_secs(5))
-            .map_err(|e| trf("couldn't connect to {}: {}", &[&device.name, &e]))?;
-        tcp.set_read_timeout(Some(Duration::from_millis(200)))
-            .map_err(|e| e.to_string())?;
+        let mut tcp =
+            TcpStream::connect_timeout(&address, Duration::from_secs(5)).map_err(failed)?;
         let _ = tcp.set_nodelay(true);
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let config = rustls::ClientConfig::builder_with_provider(provider.clone())
@@ -229,8 +239,22 @@ impl Connection {
             .with_custom_certificate_verifier(Arc::new(AcceptAnyCertificate(provider)))
             .with_no_client_auth();
         let name = rustls::pki_types::ServerName::IpAddress(IpAddr::V4(device.ip).into());
-        let client =
+        let mut client =
             rustls::ClientConnection::new(Arc::new(config), name).map_err(|e| e.to_string())?;
+        // El saludo se completa acá, con su propia espera: si queda para el primer mensaje, usa
+        // la de las lecturas y se corta con cualquier Chromecast que tarde más de 200 ms.
+        let deadline = Instant::now() + handshake;
+        while client.is_handshaking() {
+            let left = deadline
+                .checked_duration_since(Instant::now())
+                .filter(|left| !left.is_zero())
+                .ok_or_else(|| failed(ErrorKind::TimedOut.into()))?;
+            tcp.set_read_timeout(Some(left))
+                .map_err(|e| e.to_string())?;
+            client.complete_io(&mut tcp).map_err(failed)?;
+        }
+        tcp.set_read_timeout(Some(READ_TIMEOUT))
+            .map_err(|e| e.to_string())?;
         Ok(Connection {
             tls: rustls::StreamOwned::new(client, tcp),
             buffer: Vec::new(),
@@ -248,7 +272,7 @@ impl Connection {
         self.tls
             .write_all(&frame)
             .and_then(|()| self.tls.flush())
-            .map_err(|e| trf("the connection to the Chromecast was lost: {}", &[&e]))
+            .map_err(lost)
     }
 
     /// Lee lo que haya llegado (espera hasta 200 ms) y devuelve los mensajes completos.
@@ -257,8 +281,8 @@ impl Connection {
         match self.tls.read(&mut chunk) {
             Ok(0) => return Err(tr("the Chromecast closed the connection").into()),
             Ok(n) => self.buffer.extend_from_slice(&chunk[..n]),
-            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
-            Err(e) => return Err(trf("the connection to the Chromecast was lost: {}", &[&e])),
+            Err(e) if is_timeout(&e) => {}
+            Err(e) => return Err(lost(e)),
         }
         let mut messages = Vec::new();
         while self.buffer.len() >= 4 {
@@ -284,6 +308,18 @@ impl Connection {
     }
 }
 
+/// Se acabó la espera (según el sistema, uno u otro).
+fn is_timeout(error: &std::io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
+}
+
+/// El aviso de que se cortó la conexión. El detalle del sistema es largo y no ayuda a quien
+/// mira: queda en el registro.
+fn lost(error: std::io::Error) -> String {
+    eprintln!("[cast] conexión cortada: {error}");
+    tr("the connection to the Chromecast was lost").into()
+}
+
 /// La sesión: conectar, abrir la app de medios, mandar el video y después seguir el estado.
 fn run(
     device: &Device,
@@ -292,7 +328,15 @@ fn run(
     events: &dyn Fn(Event),
 ) -> Result<(), String> {
     let mut media = media.clone();
-    let mut conn = Connection::open(device)?;
+    let mut conn = Connection::open(device, HANDSHAKE_TIMEOUT)?;
+    // Lo que se pidió mientras conectaba: si se canceló, no se abre nada en la TV.
+    while let Ok(command) = commands.try_recv() {
+        match command {
+            Command::Stop => return Ok(()),
+            Command::AddSubtitle(track) => media.text_track = Some(track),
+            _ => {}
+        }
+    }
     conn.send(RECEIVER, NS_CONNECTION, &json!({"type": "CONNECT"}))?;
     let id = conn.next_id();
     conn.send(
@@ -563,9 +607,14 @@ pub fn warnings(
     let mut out = vec![];
     match video {
         None | Some("h264" | "vp8") => {}
-        Some("hevc" | "vp9") if ["ultra", "google tv"].iter().any(|m| model.contains(m)) => {}
+        Some("hevc" | "vp9")
+            if ["ultra", "google tv", "chromecast hd"]
+                .iter()
+                .any(|m| model.contains(m)) => {}
+        // Un Chromecast con Google TV también puede anunciarse como "Chromecast" a secas, igual
+        // que los viejos: el texto tiene que valer para los dos.
         Some("hevc") => out.push(tr(
-            "The video is HEVC (H.265). Only the 4K models can play it.",
+            "The video is HEVC (H.265). The 4K models and the ones with Google TV can play it; older ones can't.",
         )),
         Some("vp9") => out.push(tr(
             "The video is VP9. Only some Chromecast models can play it.",
@@ -792,12 +841,31 @@ mod tests {
         assert_eq!(content_type("https://x/stream"), "video/mp4");
     }
 
+    /// Un Chromecast que acepta la conexión y no contesta: se espera todo el plazo del saludo,
+    /// no los 200 ms de las lecturas (así se cortaba con los que tardaban un poco).
+    #[test]
+    fn waits_for_a_slow_handshake() {
+        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let device = Device {
+            name: "Living".into(),
+            model: String::new(),
+            ip: Ipv4Addr::LOCALHOST,
+            port: listener.local_addr().unwrap().port(),
+        };
+        let wait = READ_TIMEOUT * 4;
+        let started = Instant::now();
+        let error = Connection::open(&device, wait).err().unwrap();
+        assert!(started.elapsed() >= READ_TIMEOUT * 3, "{error}");
+        assert_eq!(error, trf("{} didn't respond in time", &[&"Living"]));
+    }
+
     #[test]
     fn warns_about_formats() {
         let count = |model, file, video, audio| warnings(model, file, Some(video), audio).len();
         assert_eq!(count("Chromecast", "a.mp4", "h264", Some("aac")), 0);
         assert_eq!(count("Chromecast", "a.mkv", "hevc", Some("dts")), 3);
         assert_eq!(count("Chromecast Ultra", "a.mkv", "hevc", Some("eac3")), 0);
+        assert_eq!(count("Chromecast HD", "a.mkv", "hevc", Some("eac3")), 0);
         assert_eq!(
             count("Chromecast Ultra", "a.mkv", "h264", Some("truehd")),
             1
