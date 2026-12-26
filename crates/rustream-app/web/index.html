@@ -40,9 +40,6 @@
   <div id="bar">
     <button id="close" data-label="back">‹</button>
     <div id="playing"></div>
-    <button id="full" data-label="full" hidden>
-      <svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
-    </button>
     <label class="tool">
       <svg viewBox="0 0 24 24"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M6.5 11h4M13.5 11h4M6.5 15h7M16.5 15h1"/></svg>
       <span data-text="subtitles"></span>
@@ -62,7 +59,26 @@
       <span data-text="following"></span>
     </button>
   </div>
-  <video id="video" controls playsinline></video>
+  <video id="video" playsinline></video>
+  <div id="spinner" hidden></div>
+  <div id="controls">
+    <button id="toggle" data-label="playPause"><svg viewBox="0 0 24 24" class="solid"><path id="toggle-icon"/></svg></button>
+    <button id="less" class="hop">−10</button>
+    <button id="more" class="hop">+10</button>
+    <span id="at">0:00</span>
+    <input id="seek" type="range" min="0" max="1" step="1" value="0" data-label="position">
+    <span id="length"></span>
+    <button id="mute" data-label="volume">
+      <svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path id="mute-icon"/></svg>
+    </button>
+    <input id="volume" type="range" min="0" max="1" step="0.02" value="1" data-label="volume">
+    <button id="airplay" aria-label="AirPlay" hidden>
+      <svg viewBox="0 0 24 24"><path d="M6 17H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-1M12 14l5 6H7z"/></svg>
+    </button>
+    <button id="full" data-label="full" hidden>
+      <svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
+    </button>
+  </div>
   <div id="notice" role="status"></div>
   <button id="jump" class="jump" hidden></button>
   <div id="next" hidden>

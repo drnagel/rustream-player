@@ -2,7 +2,7 @@
 
 const TEXTS = {
   en: {
-    full: 'Full screen', skips: {intro: 'Skip intro', recap: 'Skip recap', credits: 'Skip credits'},
+    columns: ['Size', 'Seeders', 'Source'], full: 'Full screen', skips: {intro: 'Skip intro', recap: 'Skip recap', credits: 'Skip credits'},
     toTv: 'Watch on the TV', tv: 'TV', whichTv: 'Which TV?', searchingTv: 'Looking for Chromecasts on your network…', stillSearching: 'Looking for more…',
     noTv: 'No Chromecast was found. Check that the TV is on and on the same network as the computer.',
     sending: name => `Opening on ${name}…`, onTv: name => `On ${name}`, warned: 'It may not play well', anyway: 'Send it anyway',
@@ -30,7 +30,7 @@ const TEXTS = {
     choose: 'Choose a source for the next episode.', add: 'Add to my library', added: '✓ In my library',
   },
   es: {
-    full: 'Pantalla completa', skips: {intro: 'Saltar intro', recap: 'Saltar resumen', credits: 'Saltar créditos'},
+    columns: ['Tamaño', 'Semillas', 'Origen'], full: 'Pantalla completa', skips: {intro: 'Saltar intro', recap: 'Saltar resumen', credits: 'Saltar créditos'},
     toTv: 'Ver en la TV', tv: 'TV', whichTv: '¿En qué TV?', searchingTv: 'Buscando Chromecast en tu red…', stillSearching: 'Buscando más…',
     noTv: 'No se encontró ningún Chromecast. Fijate que la TV esté prendida y en la misma red que la computadora.',
     sending: name => `Abriendo en ${name}…`, onTv: name => `En ${name}`, warned: 'Puede que no se vea bien', anyway: 'Enviar igual',
@@ -423,7 +423,7 @@ function sources(title, about, current) {
     all.push(...found);
     const good = found.filter(source => source.guess !== 'no');
     const bad = found.filter(source => source.guess === 'no');
-    const list = el('div', {class: 'list'}, good.map(source => row(source, about, all)));
+    const list = el('div', {class: 'list'}, good.length ? columns() : null, good.map(source => row(source, about, all)));
     const more = bad.length ? el('button', {onclick: () => { more.remove(); list.append(...bad.map(source => row(source, about, all))); }}, text.more(bad.length)) : null;
     const others = strays.length ? el('button', {onclick: () => { others.remove(); list.append(...strays.map(source => row(source, about, all))); }}, text.strays(strays.length)) : null;
     const name = {downloaded: text.downloaded, last: text.last}[addon.id] || addon.name;
@@ -436,6 +436,24 @@ function sources(title, about, current) {
   });
   return box;
 }
+
+/** Tamaño, semillas y origen, con los colores de la computadora. */
+function figures(source) {
+  const {size, seeders, origin} = source;
+  const shared = seeders === null ? el('span') : el('span', {class: 'seeds' + (seeders >= 50 ? ' many' : seeders >= 10 ? ' some' : ''), title: text.people(seeders), 'aria-label': text.people(seeders)}, person(), String(seeders));
+  return el('span', {class: 'figures'}, el('span', {class: source.huge && 'huge'}, size || ''), shared, el('span', {class: 'origin'}, origin || ''));
+}
+
+function person() {
+  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const shape = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  icon.setAttribute('viewBox', '0 0 24 24');
+  shape.setAttribute('d', 'M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM4.5 21c0-4.5 3-7 7.5-7s7.5 2.5 7.5 7');
+  icon.append(shape);
+  return icon;
+}
+
+const columns = () => el('div', {class: 'columns', 'aria-hidden': 'true'}, text.columns.map(name => el('span', {}, name)));
 
 function row(source, about, all) {
   const tags = [
@@ -453,7 +471,7 @@ function row(source, about, all) {
     el('span', {}, el('b', {}, source.title || about.name),
       el('span', {class: heard ? 'heard' : 'heard unsaid'}, heard || text.unsaid),
       el('span', {class: 'tags'}, tags)),
-    el('span', {class: 'end'}, [source.size, source.seeders !== null && text.people(source.seeders)].filter(Boolean).join(' · ')),
+    figures(source),
     part(source.watched));
 }
 
@@ -515,15 +533,76 @@ const layout = () => $('player').classList.toggle('over', lying.matches || docum
 lying.addEventListener('change', layout);
 document.addEventListener('fullscreenchange', layout);
 layout();
-$('full').hidden = !document.fullscreenEnabled || !$('player').requestFullscreen;
+const whole = document.fullscreenEnabled && $('player').requestFullscreen;
+// El iPhone solo sabe agrandar el video, con sus propios controles.
+$('full').hidden = !whole && !video.webkitEnterFullscreen;
 $('full').onclick = async () => {
   if (document.fullscreenElement) return document.exitFullscreen();
+  if (!whole) return video.webkitEnterFullscreen();
   try {
     await $('player').requestFullscreen({navigationUI: 'hide'});
     // En el celular, además, lo acuesta. En los que no se puede, no pasa nada.
     await screen.orientation.lock('landscape');
   } catch { /* sigue como estaba */ }
 };
+
+const clock = seconds => {
+  const [h, m, s] = [seconds / 3600, seconds / 60 % 60, seconds % 60].map(Math.floor);
+  return (h ? [h, String(m).padStart(2, '0')] : [m]).concat(String(s).padStart(2, '0')).join(':');
+};
+
+// Los controles son propios: los del navegador, en pantalla completa, taparían "Saltar intro".
+const step = seconds => { if (video.duration) video.currentTime = Math.min(video.duration - 0.5, Math.max(0, video.currentTime + seconds)); };
+const toggle = () => { if (video.paused) video.play().catch(() => {}); else video.pause(); };
+$('toggle').onclick = toggle;
+$('less').onclick = () => step(-10);
+$('more').onclick = () => step(10);
+const seek = $('seek');
+const showTime = () => {
+  const known = Number.isFinite(video.duration) && video.duration > 0;
+  seek.max = known ? Math.floor(video.duration) : 1;
+  seek.disabled = !known;
+  if (!seek.held) { seek.value = video.currentTime; $('at').textContent = clock(video.currentTime); }
+  $('length').textContent = known ? clock(video.duration) : '';
+};
+seek.oninput = () => { seek.held = true; $('at').textContent = clock(Number(seek.value)); awake(); };
+seek.onchange = () => { seek.held = false; video.currentTime = Number(seek.value); seek.blur(); };
+const showPlaying = () => $('toggle-icon').setAttribute('d', video.paused ? 'M8 5v14l11-7z' : 'M7 5h4v14H7zM13 5h4v14h-4z');
+const showVolume = () => {
+  $('volume').value = video.muted ? 0 : video.volume;
+  $('mute-icon').setAttribute('d', video.muted || !video.volume ? 'M16 9.5l5 5M21 9.5l-5 5' : 'M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11');
+};
+$('volume').oninput = () => { video.muted = false; video.volume = Number($('volume').value); };
+$('volume').onchange = () => { localStorage.setItem('volume', video.volume); $('volume').blur(); };
+$('mute').onclick = () => { video.muted = !video.muted; };
+video.volume = Number(localStorage.getItem('volume') ?? 1);
+for (const name of ['timeupdate', 'durationchange', 'emptied', 'seeking']) video.addEventListener(name, showTime);
+for (const name of ['play', 'pause', 'ended', 'emptied']) video.addEventListener(name, showPlaying);
+video.addEventListener('volumechange', showVolume);
+for (const name of ['waiting', 'seeking']) video.addEventListener(name, () => { $('spinner').hidden = false; });
+for (const name of ['playing', 'canplay', 'seeked', 'emptied', 'error', 'ended']) video.addEventListener(name, () => { $('spinner').hidden = true; });
+showTime(); showPlaying(); showVolume();
+if (video.webkitShowPlaybackTargetPicker) {
+  video.addEventListener('webkitplaybacktargetavailabilitychanged', event => { $('airplay').hidden = event.availability !== 'available'; });
+  $('airplay').onclick = () => video.webkitShowPlaybackTargetPicker();
+}
+// Con el dedo, tocar el video muestra o esconde los controles; con el mouse, pausa.
+let tap = {};
+$('player').addEventListener('pointerdown', event => { tap = {finger: event.pointerType !== 'mouse', hidden: $('player').matches('.over.idle')}; }, true);
+video.onclick = () => {
+  if (!tap.finger || !$('player').classList.contains('over')) return toggle();
+  if (!tap.hidden && !video.paused) { clearTimeout(resting); $('player').classList.add('idle'); }
+};
+video.ondblclick = () => { if (!tap.finger) $('full').click(); };
+addEventListener('keydown', event => {
+  if ($('player').hidden || $('devices').open || event.metaKey || event.ctrlKey || event.altKey || event.target.matches('select, input')) return;
+  const run = {' ': toggle, k: toggle, ArrowLeft: () => step(-10), ArrowRight: () => step(10), f: () => $('full').click(), m: () => $('mute').click(), i: () => { if (!$('jump').hidden) $('jump').click(); }}[event.key];
+  // La barra espaciadora ya aprieta el botón que tenga el foco.
+  if (!run || event.key === ' ' && event.target.matches('button')) return;
+  event.preventDefault();
+  awake();
+  run();
+});
 
 /** Con el celular acostado la barra se esconde a los 3 segundos; vuelve al tocar o al pausar. */
 let resting = 0;
@@ -633,10 +712,6 @@ function spoken(code) {
 }
 const sameLanguage = (a, b) => Boolean(a && b) && a.split('-')[0] === b.split('-')[0];
 
-const clock = seconds => {
-  const [h, m, s] = [seconds / 3600, seconds / 60 % 60, seconds % 60].map(Math.floor);
-  return (h ? [h, String(m).padStart(2, '0')] : [m]).concat(String(s).padStart(2, '0')).join(':');
-};
 
 /** Ya se ve: desde acá se guarda el avance, y se ofrecen subtítulos y el episodio siguiente. */
 function started(mine, source, info) {
