@@ -2,7 +2,7 @@
 
 const TEXTS = {
   en: {
-    toTv: 'Watch on the TV', whichTv: 'Which TV?', searchingTv: 'Looking for Chromecasts on your network…', stillSearching: 'Looking for more…',
+    toTv: 'Watch on the TV', tv: 'TV', whichTv: 'Which TV?', searchingTv: 'Looking for Chromecasts on your network…', stillSearching: 'Looking for more…',
     noTv: 'No Chromecast was found. Check that the TV is on and on the same network as the computer.',
     sending: name => `Opening on ${name}…`, onTv: name => `On ${name}`, warned: 'It may not play well', anyway: 'Send it anyway',
     sendFailed: 'It couldn’t be opened on the TV.', sendFormat: 'That video couldn’t be opened. Try another source.', position: 'Position', playPause: 'Play or pause',
@@ -29,7 +29,7 @@ const TEXTS = {
     choose: 'Choose a source for the next episode.', add: 'Add to my library', added: '✓ In my library',
   },
   es: {
-    toTv: 'Ver en la TV', whichTv: '¿En qué TV?', searchingTv: 'Buscando Chromecast en tu red…', stillSearching: 'Buscando más…',
+    toTv: 'Ver en la TV', tv: 'TV', whichTv: '¿En qué TV?', searchingTv: 'Buscando Chromecast en tu red…', stillSearching: 'Buscando más…',
     noTv: 'No se encontró ningún Chromecast. Fijate que la TV esté prendida y en la misma red que la computadora.',
     sending: name => `Abriendo en ${name}…`, onTv: name => `En ${name}`, warned: 'Puede que no se vea bien', anyway: 'Enviar igual',
     sendFailed: 'No se pudo abrir en la TV.', sendFormat: 'Ese video no se pudo abrir. Probá con otra fuente.', position: 'Posición', playPause: 'Reproducir o pausar',
@@ -315,6 +315,7 @@ function episodes(title) {
 // --- Fuentes --------------------------------------------------------------------------------
 
 const video = $('video');
+for (const name of ['play', 'pause', 'ended']) video.addEventListener(name, () => awake());
 const Media = window.MediaSource || window.ManagedMediaSource;
 const supports = codecs => {
   const type = `video/mp4; codecs="${codecs}"`;
@@ -420,6 +421,16 @@ function closePlayer() {
   setTimeout(() => { if (mine === visit && !session && !$('app').hidden) route(); }, 600);
 }
 $('close').onclick = closePlayer;
+
+/** Con el celular acostado la barra se esconde a los 3 segundos; vuelve al tocar o al pausar. */
+let resting = 0;
+function awake() {
+  clearTimeout(resting);
+  $('player').classList.remove('idle');
+  if (!video.paused) resting = setTimeout(() => $('player').classList.add('idle'), 3000);
+}
+for (const name of ['pointerdown', 'pointermove', 'change']) $('player').addEventListener(name, awake);
+for (const id of ['audio', 'subtitles']) $(id).addEventListener('change', event => event.target.blur());
 addEventListener('keydown', event => { if (event.key === 'Escape' && !document.fullscreenElement) closePlayer(); });
 
 /** Las fuentes parecidas a una que no anduvo: mismo idioma y después la calidad más cercana. */
