@@ -350,7 +350,7 @@ mod tests {
             )
         };
         for current in &first {
-            let next = pick(current, &second, None, Some((1, 2))).map(&show);
+            let next = pick(current, &second, None, Some((1, 2))).map(show);
             println!(
                 "{}\n   -> {}\n",
                 show(current),

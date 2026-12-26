@@ -754,7 +754,7 @@ fn resume_position(context: &PlayContext) -> Option<f64> {
         };
         let near_end = state.duration > 0 && state.time_offset * 100 >= state.duration * 95;
         (same_video && state.time_offset > 30_000 && !near_end)
-            .then(|| state.time_offset as f64 / 1000.0)
+            .then_some(state.time_offset as f64 / 1000.0)
     })
     .flatten()
 }
