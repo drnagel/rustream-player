@@ -97,7 +97,12 @@ struct Connection {
 impl Connection {
     fn check(&mut self, cx: &mut Context<'_>) -> io::Result<()> {
         match self.stopped.as_mut().poll(cx) {
-            Poll::Ready(()) => Err(io::ErrorKind::ConnectionAborted.into()),
+            Poll::Ready(()) => {
+                // Sin despedida: en Windows, si no, el puerto sigue ocupado hasta que el otro
+                // equipo cierre su lado, y no se podría volver a abrir enseguida.
+                let _ = self.stream.set_zero_linger();
+                Err(io::ErrorKind::ConnectionAborted.into())
+            }
             Poll::Pending => Ok(()),
         }
     }
@@ -175,11 +180,19 @@ mod tests {
             match client.read(&mut data) {
                 Ok(0) => break,
                 Ok(_) => assert!(started.elapsed() < Duration::from_secs(4), "sigue mandando"),
-                Err(e) if e.kind() == io::ErrorKind::ConnectionReset => break,
-                Err(e) => panic!("{e}"),
+                Err(e) => {
+                    use io::ErrorKind::{ConnectionAborted, ConnectionReset};
+                    let cut = matches!(e.kind(), ConnectionReset | ConnectionAborted);
+                    assert!(cut, "{e}");
+                    break;
+                }
             }
         }
-        // Y el puerto queda libre.
-        TcpListener::bind(address).unwrap();
+        // Y el puerto queda libre, aunque el otro lado no haya cerrado el suyo.
+        while let Err(error) = TcpListener::bind(address) {
+            assert!(started.elapsed() < Duration::from_secs(4), "{error}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        drop(client);
     }
 }
