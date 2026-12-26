@@ -174,6 +174,7 @@ async function route() {
   const mine = ++visit;
   const [page = '', ...rest] = hash.slice(2).split('/').map(decodeURIComponent);
   const name = PAGES[page] ? page : '';
+  if (name !== 'title') picked = {};
   for (const tab of document.querySelectorAll('nav a')) {
     if (tab.dataset.page === (name || 'home')) tab.setAttribute('aria-current', 'page');
     else tab.removeAttribute('aria-current');
@@ -214,6 +215,8 @@ function poster(item) {
 const strip = (title, items) => el('section', {class: 'row'}, el('h2', {}, title), el('div', {class: 'strip'}, items));
 
 let query = '';
+/** La temporada elegida, mientras no se salga de esa serie. */
+let picked = {};
 const PAGES = {
   async ''(current) {
     for (let tries = 0; ; tries++) {
@@ -260,7 +263,9 @@ const PAGES = {
     const people = (label, names) => names.length ? el('p', {class: 'facts'}, `${label}: ${names.join(', ')}`) : null;
     const chosen = title.episodes.find(episode => episode.id === video);
     // Una serie empezada abre la lista, con el episodio que sigue a mano.
-    const going = title.episodes.find(episode => episode.id === title.current && !episode.watched) || title.current && upNext(title);
+    const going = title.episodes.find(episode => episode.id === title.next && !episode.watched);
+    if (chosen) picked = {id, season: chosen.season};
+    else if (picked.id !== id) picked = {};
     const hero = el('section', {class: 'hero'}, el('div', {},
       el('h1', {}, title.name),
       facts && el('p', {class: 'facts'}, facts),
@@ -291,20 +296,13 @@ function saved(title) {
   return button;
 }
 
-/** El que sigue al último que se vio, si ya salió. */
-function upNext(title) {
-  const at = title.episodes.findIndex(episode => episode.id === title.current);
-  return title.episodes.slice(at + 1).find(episode => !episode.watched && !episode.upcoming && episode.season > 0);
-}
-
 function episodes(title) {
   const seasons = [...new Set(title.episodes.map(episode => episode.season))];
-  const going = title.episodes.find(episode => episode.id === title.current) || title.episodes.find(episode => !episode.watched && !episode.upcoming);
+  const going = title.episodes.find(episode => episode.id === title.next);
   const list = el('div', {class: 'list'});
   const pick = el('select', {'aria-label': text.season(1)}, seasons.map(season => el('option', {value: season}, text.season(season))));
-  const key = 'season:' + title.id;
   const fill = () => {
-    sessionStorage.setItem(key, pick.value);
+    picked = {id: title.id, season: pick.value};
     list.replaceChildren(...title.episodes.filter(episode => episode.season === Number(pick.value)).map(episode => {
       const date = episode.released && new Date(episode.released).toLocaleDateString(language);
       return el('a', {class: 'item episode' + (episode.upcoming ? ' later' : ''), href: link('title', title.kind, title.id, episode.id)},
@@ -314,7 +312,7 @@ function episodes(title) {
           episode.overview && el('p', {}, episode.overview)));
     }));
   };
-  pick.value = sessionStorage.getItem(key) || (going ? going.season : seasons[0]);
+  pick.value = picked.season ?? (going ? going.season : seasons[0]);
   if (pick.selectedIndex < 0) pick.selectedIndex = 0;
   pick.onchange = fill;
   fill();

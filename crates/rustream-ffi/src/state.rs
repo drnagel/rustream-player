@@ -576,8 +576,25 @@ pub fn details_state(
                 .collect();
             // La temporada 0 (especiales) va al final.
             episodes.sort_by_key(|e| (e.season == 0, e.season, e.episode));
-            state.current_video_id = started
-                .map(|(id, _)| id.to_string())
+            let now = <rustream_env::DesktopEnv as rustream_env::stremio_core::runtime::Env>::now();
+            let seen: Vec<rustream_env::Seen> = episodes
+                .iter()
+                .map(|e| rustream_env::Seen {
+                    id: &e.video_id,
+                    season: e.season,
+                    episode: e.episode,
+                    watched: e.watched,
+                    aired: meta
+                        .videos
+                        .iter()
+                        .find(|v| v.id == e.video_id)
+                        .and_then(|v| v.released)
+                        .is_none_or(|date| date <= now),
+                })
+                .collect();
+            // Si el último que se abrió ya está visto, el que sigue sin ver.
+            state.current_video_id = rustream_env::up_next(&seen, started.map(|(id, _)| id))
+                .map(str::to_string)
                 // Sin empezar la serie, el que se bajó para ver.
                 .or_else(|| crate::preload::waiting_video(id))
                 .filter(|id| episodes.iter().any(|e| e.video_id == *id));

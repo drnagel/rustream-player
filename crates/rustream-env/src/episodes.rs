@@ -1,5 +1,32 @@
-//! Fuentes de otro episodio: algunos complementos, al pedir un episodio, mandan también otros de
+//! Por qué episodio va una serie, y fuentes de otro episodio: algunos complementos, al pedir un episodio, mandan también otros de
 //! la misma temporada.
+
+/// Un episodio, para saber por dónde seguir.
+#[derive(Clone, Copy, Debug)]
+pub struct Seen<'a> {
+    pub id: &'a str,
+    pub season: u32,
+    pub episode: u32,
+    pub watched: bool,
+    /// Ya salió.
+    pub aired: bool,
+}
+
+/// El episodio para seguir una serie: el último que se abrió (`current`), si no se terminó; si ya
+/// está visto, el primero sin ver después de lo último visto. `None` si no se empezó.
+pub fn up_next<'a>(episodes: &[Seen<'a>], current: Option<&str>) -> Option<&'a str> {
+    let opened = episodes.iter().find(|e| Some(e.id) == current);
+    if let Some(opened) = opened.filter(|e| !e.watched) {
+        return Some(opened.id);
+    }
+    // Los especiales (temporada 0) no cuentan.
+    let mut regular: Vec<_> = episodes.iter().filter(|e| e.season > 0).collect();
+    regular.sort_by_key(|e| (e.season, e.episode));
+    let after = regular.iter().rposition(|e| e.watched).map(|at| at + 1);
+    let pending = |from: usize| regular[from..].iter().find(|e| !e.watched && e.aired);
+    let next = after.and_then(|at| pending(at).or_else(|| pending(0)));
+    next.copied().or(opened).map(|e| e.id)
+}
 
 /// Los episodios que nombra un archivo ("S03E01", "s3 e1"): temporada, primero y último.
 fn named(file: &str) -> Vec<(u32, u32, u32)> {
@@ -55,7 +82,34 @@ pub fn other_episode(file: &str, season: u32, episode: u32) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::other_episode;
+    use super::{other_episode, up_next, Seen};
+
+    #[test]
+    fn continues_with_the_first_unwatched() {
+        let ids = ["0:1", "1:1", "1:2", "2:1", "2:2", "2:3"];
+        let next = |watched: &[&str], current| {
+            let episodes = ids.map(|id| Seen {
+                id,
+                season: id[..1].parse().unwrap(),
+                episode: id[2..].parse().unwrap(),
+                watched: watched.contains(&id),
+                aired: id != "2:3",
+            });
+            up_next(&episodes, current)
+        };
+        assert_eq!(next(&[], None), None);
+        // A medio ver, o abierto sin ver.
+        assert_eq!(next(&["1:1"], Some("1:2")), Some("1:2"));
+        // Se volvió a abrir uno viejo ya visto.
+        assert_eq!(next(&["1:1", "1:2"], Some("1:1")), Some("2:1"));
+        assert_eq!(next(&["1:2"], None), Some("2:1"));
+        // Al día: queda uno salteado, o nada.
+        assert_eq!(next(&["1:1", "2:1", "2:2"], Some("2:2")), Some("1:2"));
+        assert_eq!(
+            next(&["1:1", "1:2", "2:1", "2:2"], Some("2:2")),
+            Some("2:2")
+        );
+    }
 
     #[test]
     fn finds_other_episodes() {

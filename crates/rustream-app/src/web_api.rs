@@ -519,6 +519,11 @@ async fn title(State(api): Shared, Path((kind, id)): Path<(String, String)>) -> 
         "episodes": episodes,
         "sources": sources,
         "current": current,
+        "next": bridge::up_next(
+            &meta.videos,
+            |id| seen.as_ref().is_some_and(|seen| seen.get_video(id)),
+            current.as_deref(),
+        ),
         "progress": part,
         "watched": kind == "movie" && state.is_some_and(|s| s.times_watched > 0),
         "inLibrary": item.as_ref().is_some_and(|i| !i.removed && !i.temp),

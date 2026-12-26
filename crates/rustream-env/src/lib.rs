@@ -10,7 +10,7 @@ mod episodes;
 pub mod model;
 
 pub use env::{DesktopEnv, InitError, Recovered};
-pub use episodes::other_episode;
+pub use episodes::{other_episode, up_next, Seen};
 
 /// Versión del crate.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

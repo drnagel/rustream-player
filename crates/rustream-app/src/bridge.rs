@@ -1175,12 +1175,17 @@ impl Bridge {
             Some((video, progress))
         });
         if seasons != self.seasons {
-            // Si ya hay un episodio elegido, se muestra su temporada; si no, la del episodio
-            // que se está viendo.
+            // Si ya hay un episodio elegido, se muestra su temporada; si no, la del que sigue.
+            let current = in_progress.as_ref().map(|(video, _)| video.as_str());
+            let next = up_next(
+                videos,
+                |id| details.watched.as_ref().is_some_and(|w| w.get_video(id)),
+                current,
+            );
             self.selected_season = stream_video
-                .as_ref()
-                .or(in_progress.as_ref().map(|(video, _)| video))
-                .and_then(|vid| videos.iter().find(|v| &v.id == vid))
+                .as_deref()
+                .or(next.as_deref())
+                .and_then(|vid| videos.iter().find(|v| v.id == vid))
                 .and_then(|v| v.series_info.as_ref())
                 .and_then(|info| seasons.iter().position(|s| *s == info.season))
                 .unwrap_or(0);
@@ -1834,6 +1839,29 @@ fn quality_of(stream: &StreamSource) -> Quality {
 }
 
 /// Convierte una fuente de stremio-core en una fila de la interfaz.
+/// El episodio para seguir una serie (ver `rustream_env::up_next`).
+pub fn up_next(
+    videos: &[Video],
+    watched: impl Fn(&str) -> bool,
+    current: Option<&str>,
+) -> Option<String> {
+    let now = chrono::Utc::now();
+    let episodes: Vec<rustream_env::Seen> = videos
+        .iter()
+        .filter_map(|v| {
+            let info = v.series_info.as_ref()?;
+            Some(rustream_env::Seen {
+                id: &v.id,
+                season: info.season,
+                episode: info.episode,
+                watched: watched(&v.id),
+                aired: v.released.is_none_or(|date| date <= now),
+            })
+        })
+        .collect();
+    rustream_env::up_next(&episodes, current).map(str::to_string)
+}
+
 fn stream_source(addon: &str, stream: &Stream) -> StreamSource {
     let name = stream.name.clone().unwrap_or_default();
     let description = stream.description.clone().unwrap_or_default();
