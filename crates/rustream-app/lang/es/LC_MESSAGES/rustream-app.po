@@ -1523,3 +1523,33 @@ msgid "Your {n} download is moved to the new folder the next time you open Rustr
 msgid_plural "Your {n} downloads are moved to the new folder the next time you open Rustream, whatever you choose."
 msgstr[0] "Elijas lo que elijas, tu descarga ({n}) pasa a la carpeta nueva la próxima vez que abras Rustream."
 msgstr[1] "Elijas lo que elijas, tus {n} descargas pasan a la carpeta nueva la próxima vez que abras Rustream."
+
+msgid "Watch on another device"
+msgstr "Ver en otro dispositivo"
+
+msgid "Watch from a browser"
+msgstr "Ver desde un navegador"
+
+msgid "Opens Rustream in the browser of a tablet or phone on your home network, without installing anything on it. This computer has to stay on, with Rustream open."
+msgstr "Abre Rustream en el navegador de una tablet o un teléfono de tu red, sin instalarle nada. Esta computadora tiene que quedar prendida, con Rustream abierto."
+
+msgid "This computer isn't connected to a network."
+msgstr "Esta computadora no está conectada a ninguna red."
+
+msgid "QR code to open Rustream on the other device"
+msgstr "Código QR para abrir Rustream en el otro dispositivo"
+
+msgid "Scan the code with the other device's camera, or type this address in its browser:"
+msgstr "Escaneá el código con la cámara del otro dispositivo, o escribí esta dirección en su navegador:"
+
+msgid "New PIN"
+msgstr "PIN nuevo"
+
+msgid "A new PIN signs out every device. Use this only on a network you trust."
+msgstr "Un PIN nuevo cierra la sesión en todos los dispositivos. Usalo solo en una red de confianza."
+
+msgid "If Windows asks, allow access on private networks. If the page doesn't open, look for Rustream Player in \"Allow an app through Windows Firewall\"."
+msgstr "Si Windows pregunta, permití el acceso en redes privadas. Si la página no abre, buscá Rustream Player en \"Permitir una aplicación a través de Firewall de Windows\"."
+
+msgid "Couldn't turn it on: {}"
+msgstr "No se pudo activar: {}"

@@ -1710,7 +1710,12 @@ fn type_label(kind: &str) -> &str {
     }
 }
 
-fn catalog_title(addon: Option<&Descriptor>, id: &str, kind: &str, search: bool) -> String {
+pub(crate) fn catalog_title(
+    addon: Option<&Descriptor>,
+    id: &str,
+    kind: &str,
+    search: bool,
+) -> String {
     let kind_label = match kind {
         "movie" => tr("Movies"),
         "series" => tr("Series"),

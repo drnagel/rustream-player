@@ -9,7 +9,15 @@ pub struct Awake {
 impl Awake {
     pub fn new() -> Option<Awake> {
         Some(Awake {
-            _platform: platform::hold()?,
+            _platform: platform::hold(true)?,
+        })
+    }
+
+    /// Solo que no se suspenda: la pantalla se puede apagar. Es para cuando se mira desde otro
+    /// dispositivo.
+    pub fn computer_only() -> Option<Awake> {
+        Some(Awake {
+            _platform: platform::hold(false)?,
         })
     }
 }
@@ -34,9 +42,13 @@ mod platform {
 
     pub struct Hold(u32);
 
-    pub fn hold() -> Option<Hold> {
+    pub fn hold(screen: bool) -> Option<Hold> {
         // NSString y CFString son intercambiables ("toll-free bridged").
-        let kind = NSString::from_str("PreventUserIdleDisplaySleep");
+        let kind = NSString::from_str(if screen {
+            "PreventUserIdleDisplaySleep"
+        } else {
+            "PreventUserIdleSystemSleep"
+        });
         let name = NSString::from_str("Rustream Player: video");
         let as_cf = |s: &NSString| s as *const NSString as *const c_void;
         let mut id = 0;
@@ -56,6 +68,9 @@ mod platform {
 
 #[cfg(target_os = "windows")]
 mod platform {
+    use std::cell::Cell;
+    use std::marker::PhantomData;
+
     #[link(name = "kernel32")]
     extern "system" {
         fn SetThreadExecutionState(flags: u32) -> u32;
@@ -64,20 +79,44 @@ mod platform {
     const SYSTEM_REQUIRED: u32 = 1;
     const DISPLAY_REQUIRED: u32 = 2;
 
-    /// El pedido es del hilo que lo hace: siempre el de la interfaz (por eso no es `Send`).
-    pub struct Hold(std::marker::PhantomData<*const ()>);
+    thread_local! {
+        /// Cuántos pedidos hay en pie: todos y los que incluyen la pantalla. Windows guarda uno
+        /// solo por hilo, así que soltar uno no puede borrar los demás.
+        static HOLDS: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
+    }
 
-    pub fn hold() -> Option<Hold> {
+    /// El pedido es del hilo que lo hace: siempre el de la interfaz (por eso no es `Send`).
+    pub struct Hold {
+        screen: bool,
+        _thread: PhantomData<*const ()>,
+    }
+
+    fn apply() -> bool {
+        let flags = match HOLDS.get() {
+            (0, _) => CONTINUOUS,
+            (_, 0) => CONTINUOUS | SYSTEM_REQUIRED,
+            _ => CONTINUOUS | SYSTEM_REQUIRED | DISPLAY_REQUIRED,
+        };
         // SAFETY: solo cambia un indicador del hilo actual.
-        let result =
-            unsafe { SetThreadExecutionState(CONTINUOUS | SYSTEM_REQUIRED | DISPLAY_REQUIRED) };
-        (result != 0).then_some(Hold(std::marker::PhantomData))
+        unsafe { SetThreadExecutionState(flags) != 0 }
+    }
+
+    pub fn hold(screen: bool) -> Option<Hold> {
+        let (all, screens) = HOLDS.get();
+        HOLDS.set((all + 1, screens + u32::from(screen)));
+        // Si falla, al soltarlo se descuenta.
+        let hold = Hold {
+            screen,
+            _thread: PhantomData,
+        };
+        apply().then_some(hold)
     }
 
     impl Drop for Hold {
         fn drop(&mut self) {
-            // SAFETY: igual que arriba.
-            unsafe { SetThreadExecutionState(CONTINUOUS) };
+            let (all, screens) = HOLDS.get();
+            HOLDS.set((all - 1, screens - u32::from(self.screen)));
+            apply();
         }
     }
 }
@@ -90,7 +129,7 @@ mod platform {
     /// olvida el pedido cuando se desconecta quien lo hizo.
     pub struct Hold(#[allow(dead_code)] Sender<()>);
 
-    pub fn hold() -> Option<Hold> {
+    pub fn hold(_screen: bool) -> Option<Hold> {
         let (tx, rx) = channel::<()>();
         // En otro hilo: si no hay un escritorio que responda, la interfaz no espera.
         std::thread::spawn(move || {

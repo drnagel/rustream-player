@@ -47,6 +47,8 @@ pub struct DesktopModel {
     pub discover: CatalogWithFilters<MetaItemPreview>,
     pub meta_details: MetaDetails,
     pub player: Player,
+    /// Lo que se mira desde un navegador: aparte, para no pisar lo que se ve en la ventana.
+    pub web_player: Player,
 }
 
 /// Runtime de stremio-core con nuestro entorno y modelo.
@@ -157,6 +159,7 @@ async fn load_model() -> Result<DesktopModel, EnvError> {
         discover,
         meta_details: Default::default(),
         player: Default::default(),
+        web_player: Default::default(),
     })
 }
 
@@ -264,6 +267,21 @@ pub mod actions {
     pub fn player(action: ActionPlayer) -> RuntimeAction<DesktopEnv, DesktopModel> {
         RuntimeAction {
             field: Some(DesktopModelField::Player),
+            action: Action::Player(action),
+        }
+    }
+
+    /// Lo mismo que [`load_player`], para lo que se mira desde un navegador.
+    pub fn load_web_player(selected: player::Selected) -> RuntimeAction<DesktopEnv, DesktopModel> {
+        load(
+            DesktopModelField::WebPlayer,
+            ActionLoad::Player(Box::new(selected)),
+        )
+    }
+
+    pub fn web_player(action: ActionPlayer) -> RuntimeAction<DesktopEnv, DesktopModel> {
+        RuntimeAction {
+            field: Some(DesktopModelField::WebPlayer),
             action: Action::Player(action),
         }
     }

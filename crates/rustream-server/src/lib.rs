@@ -16,8 +16,11 @@
 //! red local, con una clave al azar en las rutas (ver `lan.rs`).
 
 mod files;
+pub mod hls;
+mod home;
 mod http;
 mod lan;
+mod remote;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -274,6 +277,11 @@ impl Server {
         Ok(lan.as_ref().map(|l| l.base.clone()).unwrap_or_default())
     }
 
+    /// Los videos listos para un navegador, y el puerto para mostrarlos.
+    pub fn hls(&self) -> hls::Hls {
+        hls::Hls::new(self.state.clone(), self.runtime.clone())
+    }
+
     /// Detiene el servidor y espera (un rato) a que se cierre.
     pub fn stop(mut self) {
         self.shutdown_now();
@@ -451,6 +459,8 @@ pub(crate) struct State {
     downloads: Mutex<HashMap<(Id20, Option<usize>), Download>>,
     /// Los torrents que no se borran al vaciar ni al recortar la caché.
     keep: Mutex<HashSet<String>>,
+    /// Los videos que se abrieron para el navegador.
+    movies: hls::Movies,
 }
 
 /// Una descarga sin reproducción.
@@ -545,6 +555,7 @@ impl State {
         Ok(Arc::new(Self {
             session,
             keep: Mutex::new(config.keep.clone()),
+            movies: hls::Movies::default(),
             downloads: Mutex::new(HashMap::new()),
             config,
             addr,
@@ -792,7 +803,7 @@ impl State {
                 Err(e) => eprintln!("[server] no se pudieron usar los datos guardados: {e:#}"),
             }
         }
-        let magnet = format!("magnet:?xt=urn:btih:{}", hash.as_string());
+        let magnet = magnet(hash, &trackers);
         let handle = self
             .add_from(AddTorrent::from_url(magnet), &folder, trackers)
             .await?;
@@ -942,6 +953,16 @@ fn save_torrent(cache_dir: &Path, bytes: &[u8]) -> anyhow::Result<(String, Optio
     Ok((hash, name))
 }
 
+/// El magnet, con los trackers adentro: librqbit no mira los de las opciones con un magnet.
+fn magnet(hash: Id20, trackers: &[String]) -> String {
+    let mut out = format!("magnet:?xt=urn:btih:{}", hash.as_string());
+    for tracker in trackers {
+        out.push_str("&tr=");
+        out.extend(url::form_urlencoded::byte_serialize(tracker.as_bytes()));
+    }
+    out
+}
+
 /// Convierte un infoHash en hexadecimal (40 caracteres).
 pub(crate) fn parse_hash(text: &str) -> Option<Id20> {
     (text.len() == 40)
@@ -952,6 +973,15 @@ pub(crate) fn parse_hash(text: &str) -> Option<Id20> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn magnets_carry_the_trackers() {
+        let hash = parse_hash("08ada5a7a6183aae1e09d831df6748d566095a10").unwrap();
+        let trackers = ["udp://a.b:80/announce", "http://c/announce?k=1&z=2"].map(String::from);
+        let magnet = librqbit::Magnet::parse(&magnet(hash, &trackers)).unwrap();
+        assert_eq!(magnet.as_id20(), Some(hash));
+        assert_eq!(magnet.trackers, trackers);
+    }
 
     #[test]
     fn hashes() {

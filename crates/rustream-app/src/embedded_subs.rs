@@ -167,6 +167,15 @@ fn is_entity(text: &str) -> bool {
         .any(|entity| text.starts_with(entity))
 }
 
+/// El texto de una línea tal como está en un MKV, listo para mostrar.
+pub fn line_text(text: &str, ass: bool) -> String {
+    if !ass {
+        return clean(text);
+    }
+    // ReadOrder, Layer, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+    ass_text(text.splitn(9, ',').nth(8).unwrap_or_default())
+}
+
 /// El texto de una línea de ASS, sin estilos ni dibujos.
 fn ass_text(text: &str) -> String {
     // `{\p1}` empieza un dibujo vectorial: no es texto.
@@ -467,11 +476,7 @@ mod mkv {
             Some(Line {
                 start: self.ms(start),
                 end: duration.map(|d| self.ms(start.saturating_add(d))),
-                text: match self.format {
-                    Format::Text => clean(&text),
-                    // ReadOrder, Layer, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-                    Format::Ass => ass_text(text.splitn(9, ',').nth(8).unwrap_or_default()),
-                },
+                text: line_text(&text, self.format == Format::Ass),
             })
         }
 

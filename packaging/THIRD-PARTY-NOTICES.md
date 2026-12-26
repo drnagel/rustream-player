@@ -5,6 +5,7 @@ Rustream Player is distributed under the MIT License (see `LICENSE`). It include
 - **stremio-core** (https://github.com/Stremio/stremio-core): MIT License. Copyright (c) Smart Code OOD.
 - **Slint** (https://slint.dev): Slint Royalty-free License. Made with Slint.
 - **librqbit** (https://github.com/ikatson/rqbit): Apache-2.0 License. Rustream includes a modified copy of `librqbit-dht` (see `vendor/README.md` in the repository). License text: https://www.apache.org/licenses/LICENSE-2.0
+- **qrcodegen** (https://www.nayuki.io/page/qr-code-generator-library): MIT License, Copyright © Project Nayuki. License text: https://opensource.org/license/mit
 - **mpv / libmpv** (https://mpv.io) and its dependencies (FFmpeg, libass, libplacebo and others): GPL-2.0-or-later or LGPL-2.1-or-later, depending on how they were built. The Linux and macOS builds use libmpv from the distribution or Homebrew (GPL); the Windows build uses the LGPL build from https://github.com/zhongfly/mpv-winbuild. The mpv source code is at https://github.com/mpv-player/mpv and Rustream's at https://github.com/drnagel/rustream-player.
 - **Vulkan Loader** (https://github.com/KhronosGroup/Vulkan-Loader): Apache-2.0 License. The Windows build includes `vulkan-1.dll`, built from the official source. License text: https://www.apache.org/licenses/LICENSE-2.0
 - **mdns-sd** (https://github.com/keepsimple1/mdns-sd): MIT or Apache-2.0 License. Finds Chromecast devices on the local network.

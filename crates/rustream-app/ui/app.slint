@@ -4,7 +4,7 @@ import { Theme, Icons, Icon } from "theme.slint";
 import { PillButton, ScrollMemory } from "widgets.slint";
 import { Title, CatalogRow, LangFlag, StreamSource, StreamGroup, Episode, AddonInfo, TrackItem, SubLanguage, SubOption, CalendarDay, CalendarEpisode, Suggestion } from "types.slint";
 import { AddonsPage } from "addons.slint";
-import { SettingsPage } from "settings.slint";
+import { SettingsPage, WebAccess } from "settings.slint";
 import { AboutPage } from "about.slint";
 import { Sidebar } from "sidebar.slint";
 import { HomePage, SearchPage, DetailPage, LibraryPage, DiscoverPage } from "pages.slint";
@@ -18,7 +18,7 @@ import "fonts/PlusJakartaSans-SemiBold.ttf";
 import "fonts/PlusJakartaSans-Bold.ttf";
 import "fonts/PlusJakartaSans-ExtraBold.ttf";
 
-export { Title, CatalogRow, LangFlag, StreamSource, StreamGroup, Episode, AddonInfo, TrackItem, SubLanguage, SubOption, CalendarDay, CalendarEpisode, Suggestion, PlayerState, ScrollMemory }
+export { Title, CatalogRow, LangFlag, StreamSource, StreamGroup, Episode, AddonInfo, TrackItem, SubLanguage, SubOption, CalendarDay, CalendarEpisode, Suggestion, PlayerState, ScrollMemory, WebAccess }
 
 component SearchBox inherits Rectangle {
     in-out property <string> text <=> input.text;

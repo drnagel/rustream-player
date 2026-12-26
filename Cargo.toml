@@ -13,6 +13,7 @@ rust-version = "1.87"
 [workspace.dependencies]
 rustream-env = { path = "crates/rustream-env" }
 rustream-player = { path = "crates/rustream-player" }
+rustream-remux = { path = "crates/rustream-remux" }
 rustream-server = { path = "crates/rustream-server" }
 slint = "1.19"
 slint-build = "1.19"

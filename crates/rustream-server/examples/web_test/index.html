@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Prueba de video</title>
+<style>
+:root{color-scheme:dark}
+body{margin:0;background:#0f0c18;color:#fff;font:16px/1.45 system-ui,sans-serif}
+main{max-width:900px;margin:auto;padding:16px}
+video{width:100%;aspect-ratio:16/9;background:#000;border-radius:14px;display:block}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}
+button{font:inherit;min-height:48px;padding:0 18px;border:1px solid #3a3156;border-radius:12px;background:#201a33;color:#fff}
+button.on{background:#4b3a86}
+.card{border:1px solid #2b2440;border-radius:14px;padding:12px 14px;margin:10px 0;background:#171226}
+.card h2{font-size:16px;margin:0 0 8px}
+.ok{color:#7ddc9a}.bad{color:#ff9a8f}
+#log{white-space:pre-wrap;color:#b8b0cc;font-size:14px}
+</style>
+<main>
+<h1 style="font-size:22px">Prueba de video</h1>
+<p id="how"></p>
+<video id="v" controls playsinline></video>
+<p id="log">Elegí un video.</p>
+<div class="row"><button id="all">Probar todos</button><button id="mode"></button></div>
+<div id="list"></div>
+</main>
+<script>
+const v = document.getElementById('v'), $ = id => document.getElementById(id);
+const native = v.canPlayType('application/vnd.apple.mpegurl') !== '';
+let useMse = !native, stop = () => {}, videos = [];
+const log = t => $('log').textContent = t;
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const until = async (ok, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (ok()) return true; await wait(100); } return false; };
+
+// Para los navegadores que no abren HLS por su cuenta (Firefox): se bajan los mismos segmentos.
+function mse(base, info) {
+  const type = `video/mp4; codecs="${info.codecs}"`;
+  if (!window.MediaSource) throw Error('sin MediaSource');
+  if (!MediaSource.isTypeSupported(type)) throw Error('formato no compatible: ' + info.codecs);
+  const starts = []; let total = 0;
+  for (const d of info.durations) { starts.push(total); total += d; }
+  const ms = new MediaSource(), done = new Set(); let alive = true, abort = new AbortController();
+  v.src = URL.createObjectURL(ms);
+  ms.onsourceopen = async () => {
+    URL.revokeObjectURL(v.src);
+    ms.duration = total;
+    const sb = ms.addSourceBuffer(type);
+    const idle = () => sb.updating ? new Promise(r => sb.addEventListener('updateend', r, {once: true})) : null;
+    const add = async data => { await idle(); sb.appendBuffer(data); await idle(); };
+    v.onseeking = () => { abort.abort(); abort = new AbortController(); };
+    try {
+      await add(await (await fetch(base + 'init.mp4')).arrayBuffer());
+      while (alive) {
+        const t = v.currentTime, has = n => { const m = starts[n] + info.durations[n] / 2; for (let i = 0; i < sb.buffered.length; i++) if (sb.buffered.start(i) <= m && m < sb.buffered.end(i)) return true; return false; };
+        let n = starts.findLastIndex(s => s <= t + 0.05); if (n < 0) n = 0;
+        while (n < starts.length && starts[n] < t + 30 && has(n)) n++;
+        if (n >= starts.length || starts[n] >= t + 30) { await wait(250); continue; }
+        try {
+          const r = await fetch(base + n + '.m4s', {signal: abort.signal});
+          if (!r.ok) throw Error(await r.text());
+          const data = await r.arrayBuffer();
+          if (t > 40) { await idle(); sb.remove(0, t - 30); }
+          await add(data);
+        } catch (e) { if (e.name !== 'AbortError') throw e; }
+      }
+    } catch (e) { if (alive) { v.dispatchEvent(new CustomEvent('falla', {detail: e.message})); } }
+  };
+  return () => { alive = false; abort.abort(); };
+}
+
+async function open(item, audio = 0) {
+  stop(); stop = () => {}; v.onseeking = null;
+  v.removeAttribute('src'); v.load();
+  if (item.direct) { v.src = item.path + 'direct'; return; }
+  const base = `${item.path}${audio}/`;
+  // Siempre primero: con un torrent puede tardar, y Safari se cansa de esperar una lista.
+  const r = await fetch(item.path + 'info?audio=' + audio);
+  if (!r.ok) throw Error(await r.text());
+  if (!useMse) { v.src = base + 'master.m3u8'; return; }
+  stop = mse(base, await r.json());
+}
+
+async function test(item, audio = 0) {
+  const t0 = performance.now(); let failure = ''; const out = {video: item.name, audio, modo: item.direct ? 'directo' : useMse ? 'MSE' : 'nativo'};
+  const onFail = e => failure = e.detail || (v.error && `${v.error.code} ${v.error.message}`) || 'error';
+  v.addEventListener('error', onFail); v.addEventListener('falla', onFail);
+  log('Probando ' + item.name + '…');
+  try {
+    v.muted = true;
+    await open(item, audio);
+    v.play().catch(() => {});
+    const moving = from => until(() => failure || v.currentTime > from + 1, 25000);
+    await moving(0);
+    if (!failure && v.currentTime > 1) {
+      out.arranque = +((performance.now() - t0) / 1000 - v.currentTime).toFixed(1);
+      out.tamano = `${v.videoWidth}x${v.videoHeight}`; out.duracion = +v.duration.toFixed(1);
+      const target = v.duration * 0.6, t1 = performance.now();
+      v.currentTime = target;
+      await moving(target);
+      out.salto = !failure && v.currentTime > target + 1 ? +((performance.now() - t1) / 1000 - 1).toFixed(1) : 'NO';
+      const q = v.getVideoPlaybackQuality && v.getVideoPlaybackQuality(); if (q) out.perdidos = `${q.droppedVideoFrames}/${q.totalVideoFrames}`;
+      if ('webkitAudioDecodedByteCount' in v) out.bytesAudio = v.webkitAudioDecodedByteCount;
+      if (v.audioTracks) out.pistasAudio = v.audioTracks.length;
+    } else if (!failure) failure = 'no arrancó';
+  } catch (e) { failure = e.message; }
+  v.removeEventListener('error', onFail); v.removeEventListener('falla', onFail);
+  if (failure) out.error = failure;
+  out.bien = !failure && out.salto !== 'NO'; v.pause(); v.muted = false;
+  fetch('report', {method: 'POST', body: JSON.stringify(out)});
+  return out;
+}
+
+const show = (item, r) => { const p = document.createElement('div'); p.className = r.bien ? 'ok' : 'bad'; const {bien, video, ...rest} = r; p.textContent = (bien ? '✓ ' : '✗ ') + JSON.stringify(rest); item.el.append(p); };
+function draw() {
+  $('how').textContent = 'Este navegador ' + (native ? 'abre HLS por su cuenta.' : 'necesita la segunda forma (MSE).');
+  $('mode').textContent = 'Modo: ' + (useMse ? 'MSE' : 'nativo');
+}
+$('mode').onclick = () => { useMse = !useMse; draw(); };
+async function all() { for (const item of videos) for (let a = 0; a < Math.max(1, item.audio); a++) show(item, await test(item, a)); log('Listo.'); fetch('report', {method: 'POST', body: JSON.stringify({fin: navigator.userAgent})}); }
+$('all').onclick = all;
+(async () => {
+  draw();
+  videos = await (await fetch('videos')).json();
+  for (const item of videos) {
+    item.el = document.createElement('div'); item.el.className = 'card';
+    const h = document.createElement('h2'); h.textContent = item.name; item.el.append(h);
+    for (let a = 0; a < Math.max(1, item.audio); a++) {
+      const b = document.createElement('button'); b.textContent = item.audio > 1 ? 'Ver (audio ' + (a + 1) + ')' : 'Ver'; b.style.marginRight = '8px';
+      b.onclick = async () => { log(item.name); try { await open(item, a); v.play(); } catch (e) { log('No se pudo: ' + e.message); } v.scrollIntoView({behavior: 'smooth'}); };
+      item.el.append(b);
+    }
+    $('list').append(item.el);
+  }
+  if (location.hash.includes('mse')) { useMse = true; draw(); }
+  if (location.hash.includes('auto')) all();
+})();
+</script>
+</html>

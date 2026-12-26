@@ -2140,6 +2140,26 @@ fn display_language(saved: &str) -> String {
     language_key(saved).map_or(saved.to_string(), |key| tr(key).to_string())
 }
 
+/// La clave en inglés de un idioma dicho de cualquier forma: la clave, su nombre o un código.
+pub fn any_language_key(text: &str) -> Option<&'static str> {
+    let code = text.to_ascii_lowercase();
+    language_key(text).or_else(|| {
+        let mut languages = LANGUAGES.iter();
+        let found = languages.find(|(_, codes)| !code.is_empty() && codes.contains(&code.as_str()));
+        found.map(|(key, _)| *key)
+    })
+}
+
+/// El código con el que un navegador nombra un idioma ("es", "pt-br"). Si no se conoce, queda como
+/// está.
+pub fn language_tag(text: &str) -> String {
+    let codes = any_language_key(text)
+        .map(language_codes)
+        .unwrap_or_default();
+    let short = codes.iter().find(|c| c.len() == 2 || c.contains('-'));
+    short.map_or_else(|| text.to_ascii_lowercase(), |code| code.to_string())
+}
+
 /// Los códigos de un idioma, para mpv (`slang`).
 fn language_codes(name: &str) -> Vec<&'static str> {
     let Some(key) = language_key(name) else {

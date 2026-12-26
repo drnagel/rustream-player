@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f0c18">
+<meta name="apple-mobile-web-app-title" content="Rustream">
+<title>Rustream</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<main id="enter" class="center" hidden>
+  <form id="form">
+    <h1>Rustream</h1>
+    <label for="pin" data-text="pin"></label>
+    <input id="pin" name="pin" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="7" required>
+    <button class="main" data-text="enter"></button>
+    <p id="message" role="alert"></p>
+  </form>
+</main>
+<main id="lost" class="center" hidden>
+  <h1>Rustream</h1>
+  <p data-text="lost"></p>
+  <button id="retry" class="main" data-text="retry"></button>
+</main>
+<div id="app" hidden>
+  <header>
+    <nav>
+      <a href="#/" data-page="home" data-text="home"></a>
+      <a href="#/search" data-page="search" data-text="search"></a>
+      <a href="#/library" data-page="library" data-text="library"></a>
+    </nav>
+    <button id="leave" data-text="leave"></button>
+  </header>
+  <main id="page" tabindex="-1"></main>
+  <button id="on-tv" hidden></button>
+</div>
+<section id="player" hidden>
+  <div id="bar">
+    <button id="close" data-label="back">‹</button>
+    <div id="playing"></div>
+    <select id="subtitles" data-label="subtitles" hidden></select>
+    <select id="audio" data-label="audio" hidden></select>
+    <button id="cast" data-label="toTv" hidden>
+      <svg viewBox="0 0 24 24"><path d="M3 9V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5M3 13a7 7 0 0 1 7 7M3 17a3 3 0 0 1 3 3"/></svg>
+    </button>
+    <button id="skip" data-text="following" hidden></button>
+  </div>
+  <video id="video" controls playsinline></video>
+  <div id="notice" role="status"></div>
+  <div id="next" hidden>
+    <p id="next-title"></p>
+    <div>
+      <button id="next-now" class="main" data-text="now"></button>
+      <button id="next-cancel" data-text="cancel"></button>
+    </div>
+  </div>
+</section>
+<section id="remote" hidden>
+  <div class="top"><button id="remote-close" data-label="back">‹</button><div id="remote-device"></div></div>
+  <div class="body">
+    <img id="remote-poster" alt="" hidden>
+    <div class="controls">
+      <div><h1 id="remote-title"></h1><p id="remote-episode"></p></div>
+      <p id="remote-message" role="status"></p>
+      <div id="remote-next" class="buttons" hidden>
+        <button id="remote-now" class="main" data-text="now"></button>
+        <button id="remote-cancel" data-text="cancel"></button>
+      </div>
+      <div id="remote-live">
+        <input id="remote-time" type="range" min="0" step="1" data-label="position">
+        <div class="clock"><span id="remote-at"></span><span id="remote-length"></span></div>
+        <div class="keys">
+          <button id="remote-less">−10 s</button>
+          <button id="remote-play" class="main" data-label="playPause">
+            <svg viewBox="0 0 24 24" class="solid"><path id="remote-icon"/></svg>
+          </button>
+          <button id="remote-more">+10 s</button>
+        </div>
+        <label>
+          <span data-text="volume"></span>
+          <input id="remote-volume" type="range" min="0" max="1" step="0.02">
+        </label>
+        <select id="remote-subtitles" data-label="subtitles" hidden></select>
+      </div>
+      <div class="buttons">
+        <button id="remote-skip" data-text="nextEpisode" hidden></button>
+        <button id="remote-here" data-text="here"></button>
+        <button id="remote-stop" data-text="stopTv"></button>
+      </div>
+    </div>
+  </div>
+</section>
+<dialog id="devices">
+  <h2 id="devices-title"></h2>
+  <div id="devices-list" class="list"></div>
+  <p id="devices-status" role="status"></p>
+  <div class="buttons">
+    <button id="devices-force" class="main" data-text="anyway" hidden></button>
+    <button id="devices-cancel" data-text="cancel"></button>
+  </div>
+</dialog>
+</body>
+</html>

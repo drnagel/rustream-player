@@ -30,6 +30,9 @@ mod streams;
 mod suggest;
 mod title_prefs;
 mod updates;
+mod web;
+mod web_api;
+mod web_auth;
 mod window_size;
 mod zoom;
 
@@ -216,6 +219,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     history::install(&app);
     scroll_memory::connect(&app);
     mouse::install(&app);
+    web::init(&app, server.as_ref().map(|s| s.hls()), &data_dir);
     let _playback_timer = playback::init(&app, player.clone(), server, settings.clone());
     preload::resume();
     // Busca una versión nueva un rato después de abrir (no retrasa el inicio).

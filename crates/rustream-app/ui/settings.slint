@@ -91,6 +91,18 @@ component Divider inherits Rectangle {
     background: #ffffff0f;
 }
 
+/// Ver Rustream desde el navegador de otro equipo (lo llena `web.rs`).
+export global WebAccess {
+    in property <bool> on;
+    /// "" = esta computadora no está en ninguna red.
+    in property <string> address;
+    in property <string> pin;
+    in property <image> code;
+    in property <bool> windows;
+    callback toggle(bool);
+    callback renew-pin();
+}
+
 export component SettingsPage inherits ScrollPage {
     place: "5";
     in property <string> version;
@@ -304,6 +316,95 @@ export component SettingsPage inherits ScrollPage {
                     select(i) => { root.select-watched-percent(i); }
                 }
                 if root.status-at == "player" && root.status != "": StatusText { text: root.status; error: root.status-error; }
+            }
+        }
+
+        SectionTitle { text: @tr("Watch on another device"); }
+        Card {
+            VerticalLayout {
+                padding: 18px;
+                spacing: 16px;
+                SwitchRow {
+                    title: @tr("Watch from a browser");
+                    description: @tr("Opens Rustream in the browser of a tablet or phone on your home network, without installing anything on it. This computer has to stay on, with Rustream open.");
+                    checked: WebAccess.on;
+                    toggled(on) => { WebAccess.toggle(on); }
+                }
+                if root.status-at == "web" && root.status != "": StatusText { text: root.status; error: root.status-error; }
+                if WebAccess.on: Divider { }
+                if WebAccess.on && WebAccess.address == "": Text {
+                    text: @tr("This computer isn't connected to a network.");
+                    color: Theme.text-2;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                if WebAccess.on && WebAccess.address != "": HorizontalLayout {
+                    spacing: 22px;
+                    VerticalLayout {
+                        alignment: start;
+                        horizontal-stretch: 0;
+                        Rectangle {
+                            width: 168px;
+                            height: 168px;
+                            border-radius: 12px;
+                            background: white;
+                            clip: true;
+                            Image {
+                                width: 100%;
+                                height: 100%;
+                                source: WebAccess.code;
+                                image-rendering: pixelated;
+                                accessible-role: image;
+                                accessible-label: @tr("QR code to open Rustream on the other device");
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 10px;
+                        alignment: center;
+                        Text {
+                            text: @tr("Scan the code with the other device's camera, or type this address in its browser:");
+                            color: Theme.muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: WebAccess.address;
+                            color: Theme.text;
+                            font-size: 18px;
+                            font-weight: 700;
+                        }
+                        HorizontalLayout {
+                            spacing: 14px;
+                            alignment: start;
+                            Text {
+                                text: "PIN  " + WebAccess.pin;
+                                color: Theme.text;
+                                font-size: 18px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                            PillButton {
+                                label: @tr("New PIN");
+                                primary: false;
+                                clicked => { WebAccess.renew-pin(); }
+                            }
+                        }
+                        Text {
+                            text: @tr("A new PIN signs out every device. Use this only on a network you trust.");
+                            color: Theme.muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                        if WebAccess.windows: Text {
+                            text: @tr("If Windows asks, allow access on private networks. If the page doesn't open, look for Rustream Player in \"Allow an app through Windows Firewall\".");
+                            color: Theme.muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
             }
         }
 

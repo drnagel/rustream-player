@@ -138,6 +138,12 @@ pub enum Command {
     Volume(f64),
     /// Vuelve a cargar el video, desde donde va, con este subtítulo (URL, idioma y nombre).
     AddSubtitle((String, String, String)),
+    /// Pasa a otro video (o al mismo, con otro subtítulo) sin cerrar la app del Chromecast.
+    /// `play` en `false` lo deja en pausa.
+    Load {
+        media: Box<Media>,
+        play: bool,
+    },
     /// Deja de transmitir (cierra la app del Chromecast).
     Stop,
 }
@@ -334,6 +340,7 @@ fn run(
         match command {
             Command::Stop => return Ok(()),
             Command::AddSubtitle(track) => media.text_track = Some(track),
+            Command::Load { media: other, .. } => media = *other,
             _ => {}
         }
     }
@@ -349,6 +356,8 @@ fn run(
     let mut transport: Option<String> = None;
     let mut app_session: Option<String> = None;
     let mut media_session: Option<i64> = None;
+    // El video anterior: lo que todavía llegue de ese no cuenta para el nuevo.
+    let mut replaced: Option<i64> = None;
     let mut loaded = false;
     // El último pedido de carga: si uno nuevo reemplaza a otro, el viejo se avisa como cancelado.
     let mut last_load = 0;
@@ -360,9 +369,31 @@ fn run(
     loop {
         // Órdenes de la interfaz.
         while let Ok(command) = commands.try_recv() {
+            if let Command::Load { media: other, play } = command {
+                media = *other;
+                if let Some(transport) = &transport {
+                    replaced = media_session.take().or(replaced);
+                    last_status.time = media.start;
+                    last_status.duration = 0.0;
+                    last_status.finished = false;
+                    last_load = conn.next_id();
+                    let request = load_request(&media, last_load, play);
+                    conn.send(transport, NS_MEDIA, &request)?;
+                    events(Event::Loading);
+                }
+                continue;
+            }
             let (Some(transport), Some(session)) = (transport.clone(), media_session) else {
                 match command {
-                    Command::Stop => return Ok(()),
+                    Command::Stop => {
+                        // La app ya está abierta aunque el video no haya empezado.
+                        if let Some(app) = &app_session {
+                            let id = conn.next_id();
+                            let stop = json!({"type": "STOP", "sessionId": app, "requestId": id});
+                            let _ = conn.send(RECEIVER, NS_RECEIVER, &stop);
+                        }
+                        return Ok(());
+                    }
                     // Todavía no se mandó el video, o el Chromecast no contestó: si ya se mandó,
                     // se manda otra vez con el subtítulo.
                     Command::AddSubtitle(track) => {
@@ -418,6 +449,7 @@ fn run(
                     }
                     return Ok(());
                 }
+                Command::Load { .. } => {}
             }
         }
 
@@ -488,7 +520,11 @@ fn run(
                     else {
                         continue;
                     };
-                    if let Some(id) = entry["mediaSessionId"].as_i64() {
+                    let id = entry["mediaSessionId"].as_i64();
+                    if id.is_some() && id == replaced {
+                        continue;
+                    }
+                    if let Some(id) = id {
                         media_session = Some(id);
                         loaded = true;
                     }

@@ -1,0 +1,12 @@
+[package]
+name = "rustream-remux"
+description = "Cambia el envase de un MKV a HLS (fMP4) sin recomprimir, para verlo en el navegador"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# Subtítulos comprimidos dentro del MKV.
+flate2 = "1"

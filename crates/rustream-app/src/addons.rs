@@ -9,6 +9,7 @@
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use rustream_env::stremio_core::runtime::msg::{Action, ActionCtx};
 use rustream_env::stremio_core::runtime::RuntimeAction;
@@ -111,6 +112,7 @@ pub fn init(data_dir: &Path) {
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
+    share_order(&saved);
     STORE.with(|s| *s.borrow_mut() = Store { file, saved });
 }
 
@@ -124,6 +126,7 @@ fn edit<T>(change: impl FnOnce(&mut Saved) -> T) -> Option<T> {
         let temp = store.file.with_extension("tmp");
         std::fs::write(&temp, serde_json::to_vec_pretty(&saved)?)?;
         std::fs::rename(&temp, &store.file)?;
+        share_order(&saved);
         store.saved = saved;
         Ok(result)
     });
@@ -135,6 +138,17 @@ fn edit<T>(change: impl FnOnce(&mut Saved) -> T) -> Option<T> {
 /// El lugar de un addon en la lista, para ordenar lo que viene de cada uno.
 pub fn rank(url: &Url) -> usize {
     STORE.with(|s| s.borrow().saved.rank(url.as_str()))
+}
+
+/// El orden elegido, para los hilos que no son el de la interfaz (la página web).
+static ORDER: Mutex<Vec<String>> = Mutex::new(vec![]);
+
+pub fn order() -> Vec<String> {
+    ORDER.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn share_order(saved: &Saved) {
+    *ORDER.lock().unwrap_or_else(|e| e.into_inner()) = saved.order.clone();
 }
 
 /// Cambia si hay que volver a mostrar la lista.

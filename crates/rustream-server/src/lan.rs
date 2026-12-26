@@ -6,6 +6,7 @@
 //! - `GET /{clave}/{infoHash}/{fileIdx}`: lo mismo que la ruta del servidor principal.
 //! - `GET /{clave}/sub/{nombre}`: un subtítulo WebVTT que registró la app.
 //! - `GET /{clave}/file/{número}`: un archivo de esta computadora que registró la app.
+//! - `GET /{clave}/video/{número}`: un video que registró [`Share`](crate::hls::Share).
 //!
 //! Sin la clave no se sirve nada. Las respuestas llevan CORS abierto, que el receptor del
 //! Chromecast exige para los subtítulos. Se cierra al dejar de transmitir.
@@ -27,10 +28,15 @@ use axum::{
     Router,
 };
 
-use crate::{http, State};
+use crate::{
+    hls::{Hls, Source},
+    http, State,
+};
 
 type Subtitles = Arc<Mutex<HashMap<String, Vec<u8>>>>;
 type Files = Arc<Mutex<Vec<PathBuf>>>;
+/// Cada video con su tipo de contenido.
+type Videos = Arc<Mutex<Vec<(Source, &'static str)>>>;
 
 /// El puerto abierto en la red local.
 pub(crate) struct Lan {
@@ -38,6 +44,7 @@ pub(crate) struct Lan {
     pub(crate) base: String,
     pub(crate) subtitles: Subtitles,
     pub(crate) files: Files,
+    pub(crate) videos: Videos,
     shutdown: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
@@ -55,6 +62,7 @@ struct LanState {
     token: Arc<str>,
     subtitles: Subtitles,
     files: Files,
+    videos: Videos,
 }
 
 /// Abre el puerto en `ip` (uno libre) dentro del runtime del servidor.
@@ -69,15 +77,18 @@ pub(crate) fn open(
     let token = random_token();
     let subtitles: Subtitles = Arc::default();
     let files: Files = Arc::default();
+    let videos: Videos = Arc::default();
     let lan_state = LanState {
         state,
         token: token.as_str().into(),
         subtitles: subtitles.clone(),
         files: files.clone(),
+        videos: videos.clone(),
     };
     let app = Router::new()
         .route("/{token}/sub/{name}", get(subtitle))
         .route("/{token}/file/{index}", get(local_file))
+        .route("/{token}/video/{index}", get(video))
         .route("/{token}/{hash}/{file}", get(stream))
         .route("/{token}/{hash}/{file}/{*name}", get(stream_named))
         .fallback(fallback)
@@ -104,6 +115,7 @@ pub(crate) fn open(
         base: format!("http://{ip}:{port}/{token}/"),
         subtitles,
         files,
+        videos,
         shutdown: Some(tx),
     })
 }
@@ -180,6 +192,26 @@ async fn local_file(
         Some(path) => http::serve_local(&path, &headers).await,
         None => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+async fn video(
+    AxumState(lan): AxumState<LanState>,
+    Path((token, index)): Path<(String, usize)>,
+    headers: HeaderMap,
+) -> Response {
+    if *token != *lan.token {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Some((source, mime)) = lan.videos.lock().unwrap().get(index).cloned() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let hls = Hls::new(lan.state, tokio::runtime::Handle::current());
+    let mut response = hls.direct(&source, headers).await;
+    if response.status().is_success() {
+        let mime = HeaderValue::from_static(mime);
+        response.headers_mut().insert(header::CONTENT_TYPE, mime);
+    }
+    response
 }
 
 async fn subtitle(

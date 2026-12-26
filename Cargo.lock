@@ -5329,6 +5329,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
+name = "qrcodegen"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
+
+[[package]]
 name = "quanta"
 version = "0.12.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5693,12 +5699,14 @@ dependencies = [
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
+ "tokio-util",
  "tower",
  "tower-http",
  "tower-service",
  "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "wasm-streams 0.4.2",
  "web-sys",
  "webpki-roots",
 ]
@@ -5739,7 +5747,7 @@ dependencies = [
  "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
- "wasm-streams",
+ "wasm-streams 0.5.0",
  "web-sys",
 ]
 
@@ -5991,14 +5999,17 @@ name = "rustream-app"
 version = "1.0.0"
 dependencies = [
  "arboard",
+ "axum",
  "chrono",
  "dirs",
  "flate2",
  "futures",
+ "getrandom 0.3.4",
  "image",
  "mdns-sd",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
+ "qrcodegen",
  "reqwest 0.12.28",
  "rfd",
  "rustls",
@@ -6061,13 +6072,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustream-remux"
+version = "1.0.0"
+dependencies = [
+ "flate2",
+]
+
+[[package]]
 name = "rustream-server"
 version = "1.0.0"
 dependencies = [
  "anyhow",
  "axum",
+ "futures-util",
  "getrandom 0.3.4",
  "librqbit",
+ "reqwest 0.12.28",
+ "rustream-remux",
  "serde",
  "serde_json",
  "tokio",
@@ -7991,6 +8012,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "wasm-streams"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "15053d8d85c7eccdbefef60f06769760a563c7f0a9d6902a13d35c7800b0ad65"
+dependencies = [
+ "futures-util",
+ "js-sys",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

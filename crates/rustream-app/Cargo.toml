@@ -33,6 +33,10 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 # Elegir la carpeta de la caché en Ajustes. En Linux, por el portal de escritorio (sin GTK).
 rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
 sha2 = "0.10"
+# Ver Rustream desde un navegador (web/): rutas, PIN al azar y código QR.
+axum = "0.8"
+getrandom = "0.3"
+qrcodegen = "1.8"
 # Subtítulos comprimidos dentro de un MKV (embedded_subs.rs).
 flate2 = "1"
 # Copiar el enlace del stream, el magnet o el infoHash desde el reproductor.

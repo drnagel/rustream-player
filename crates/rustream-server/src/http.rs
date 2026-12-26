@@ -71,7 +71,7 @@ async fn save_settings() -> Json<Value> {
 }
 
 /// Parámetros de la URL: `tr` (trackers) y `f` (texto que debe tener el nombre).
-fn query_params(query: Option<String>) -> (Vec<String>, Vec<String>) {
+pub(crate) fn query_params(query: Option<String>) -> (Vec<String>, Vec<String>) {
     let mut trackers = Vec::new();
     let mut must_include = Vec::new();
     for (key, value) in url::form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
