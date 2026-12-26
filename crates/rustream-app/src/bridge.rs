@@ -1276,8 +1276,20 @@ impl Bridge {
         // original de stremio-core de cada fila, para reproducirla.
         let mut groups: Vec<(String, Vec<StreamSource>)> = vec![];
         let mut items: Vec<PlayItem> = vec![];
+        let place = videos
+            .iter()
+            .find(|v| v.id == video_key)
+            .and_then(|v| v.series_info.as_ref())
+            .map(|info| (info.season, info.episode));
         let mut register = |addon: &str, stream: &Stream, request: Option<&ResourceRequest>| {
+            let file = stream.behavior_hints.filename.as_deref();
+            let other = place.and_then(|(s, e)| rustream_env::other_episode(file?, s, e));
             let mut row = stream_source(addon, stream);
+            if let Some(code) = other {
+                row.other_episode = true;
+                let tags = [code.into()].into_iter().chain(row.tags.iter());
+                row.tags = ModelRc::new(VecModel::from(tags.collect::<Vec<SharedString>>()));
+            }
             if last_used.as_ref() == Some(stream) {
                 row.last_used = true;
                 row.watched = watched_part;
@@ -1337,6 +1349,11 @@ impl Bridge {
                     )
                 }),
             }
+        }
+
+        // Algunos addons mandan también otros episodios: van al final.
+        for (_, streams) in &mut groups {
+            streams.sort_by_key(|s| s.other_episode);
         }
 
         // La fuente de la última vez va primera en su grupo, con cualquier orden.

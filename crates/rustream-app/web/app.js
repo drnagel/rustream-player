@@ -20,7 +20,7 @@ const TEXTS = {
     episode: n => `Episode ${n}`, sources: 'Sources', searching: 'Looking for sources…',
     noSources: 'No sources were found.', noAddons: 'No addon has sources for this title. You can add one in Rustream, on your computer.',
     noneWorks: 'None of these sources can be played in this browser.',
-    more: n => `Show ${n} that this browser can’t play`, compatible: 'Compatible', instant: 'Instant', downloaded: 'Downloaded', partly: n => `${n}% downloaded`, last: 'Keep watching with', best: 'Recommended', choosing: 'Choosing the best one for this device…', latin: 'Latin American Spanish', dual: 'Dual audio', multi: 'Multi audio', unsaid: 'Language not stated', seen: n => `${n}% watched`,
+    more: n => `Show ${n} that this browser can’t play`, compatible: 'Compatible', instant: 'Instant', downloaded: 'Downloaded', partly: n => `${n}% downloaded`, last: 'Keep watching with', best: 'Recommended', strays: n => `Show ${n} from other episodes`, resumeAt: name => `Continue with ${name}`, choosing: 'Choosing the best one for this device…', latin: 'Latin American Spanish', dual: 'Dual audio', multi: 'Multi audio', unsaid: 'Language not stated', seen: n => `${n}% watched`,
     people: n => `${n} seeds`, watched: 'Watched', cast: 'Cast', directors: 'Director', all: 'All episodes', soon: 'Coming soon',
     opening: 'Opening…', openingLong: 'Still opening. It depends on how many people share it…',
     next: 'That source can’t be played here. Trying a similar one…', noMore: 'It couldn’t be played. Go back and choose another source.',
@@ -48,7 +48,7 @@ const TEXTS = {
     episode: n => `Episodio ${n}`, sources: 'Fuentes', searching: 'Buscando fuentes…',
     noSources: 'No se encontraron fuentes.', noAddons: 'Ningún complemento tiene fuentes para este título. Podés agregar uno en Rustream, en tu computadora.',
     noneWorks: 'Este navegador no puede reproducir ninguna de estas fuentes.',
-    more: n => `Mostrar ${n} que este navegador no puede reproducir`, compatible: 'Compatible', instant: 'Al instante', downloaded: 'Descargado', partly: n => `${n} % descargado`, last: 'Seguí con la última que usaste', best: 'Recomendada', choosing: 'Eligiendo la mejor para este dispositivo…', latin: 'Latino', dual: 'Audio dual', multi: 'Varios audios', unsaid: 'No dice el idioma', seen: n => `${n} % visto`,
+    more: n => `Mostrar ${n} que este navegador no puede reproducir`, compatible: 'Compatible', instant: 'Al instante', downloaded: 'Descargado', partly: n => `${n} % descargado`, last: 'Seguí con la última que usaste', best: 'Recomendada', strays: n => `Mostrar ${n} de otros episodios`, resumeAt: name => `Seguir con ${name}`, choosing: 'Eligiendo la mejor para este dispositivo…', latin: 'Latino', dual: 'Audio dual', multi: 'Varios audios', unsaid: 'No dice el idioma', seen: n => `${n} % visto`,
     people: n => `${n} semillas`, watched: 'Vista', cast: 'Reparto', directors: 'Dirección', all: 'Todos los episodios', soon: 'Próximamente',
     opening: 'Abriendo…', openingLong: 'Sigue abriendo. Depende de cuánta gente lo comparta…',
     next: 'Esa fuente no se puede reproducir acá. Probando una parecida…', noMore: 'No se pudo reproducir. Volvé y elegí otra fuente.',
@@ -205,17 +205,13 @@ const part = value => value > 0.01 ? (() => {
   return el('div', {class: 'part'}, fill);
 })() : null;
 
-function poster(item, target) {
-  return el('a', {class: 'poster', href: target || link('title', item.kind, item.id)},
+function poster(item) {
+  return el('a', {class: 'poster', href: link('title', item.kind, item.id)},
     el('div', {class: 'art'}, picture(item.poster), part(item.progress), item.watched && el('span', {class: 'seen', title: text.watched}, '✓')),
     el('div', {}, el('div', {class: 'name'}, item.name), item.year && el('small', {}, item.year)));
 }
 
 const strip = (title, items) => el('section', {class: 'row'}, el('h2', {}, title), el('div', {class: 'strip'}, items));
-
-/** Un título empezado se abre donde se dejó. */
-const resume = item => item.kind === 'series' && item.video && item.video !== item.id
-  ? link('title', item.kind, item.id, item.video) : undefined;
 
 let query = '';
 const PAGES = {
@@ -224,7 +220,7 @@ const PAGES = {
       const home = await load('home');
       if (!home || !current()) return home === undefined ? note(text.failed) : null;
       const rows = home.rows.map(row => strip(row.title, row.items.map(item => poster(item))));
-      if (home.watching.length) rows.unshift(strip(text.watching, home.watching.map(item => poster(item, resume(item)))));
+      if (home.watching.length) rows.unshift(strip(text.watching, home.watching.map(item => poster(item))));
       // Con la app recién abierta los catálogos todavía están llegando.
       if (rows.length || !home.loading || tries > 20) return rows.length ? rows : note(text.emptyHome);
       await sleep(700);
@@ -235,7 +231,7 @@ const PAGES = {
     const items = await load('library');
     if (!items) return items === undefined ? note(text.failed) : null;
     if (!items.length) return note(text.emptyLibrary);
-    return el('div', {class: 'grid'}, items.map(item => poster(item, resume(item))));
+    return el('div', {class: 'grid'}, items.map(item => poster(item)));
   },
 
   async search(current) {
@@ -263,13 +259,15 @@ const PAGES = {
     const facts = [title.year, title.runtime].filter(Boolean).join(' · ');
     const people = (label, names) => names.length ? el('p', {class: 'facts'}, `${label}: ${names.join(', ')}`) : null;
     const chosen = title.episodes.find(episode => episode.id === video);
+    // Una serie empezada abre la lista, con el episodio que sigue a mano.
+    const going = title.episodes.find(episode => episode.id === title.current && !episode.watched) || title.current && upNext(title);
     const hero = el('section', {class: 'hero'}, el('div', {},
       el('h1', {}, title.name),
       facts && el('p', {class: 'facts'}, facts),
       chosen ? el('p', {}, chosen.overview || '') : title.description && el('p', {}, title.description),
       !chosen && people(text.directors, title.directors),
       !chosen && people(text.cast, title.cast),
-      !chosen && el('div', {}, saved(title))));
+      !chosen && el('div', {class: 'buttons'}, going && el('a', {href: link('title', kind, id, going.id)}, el('button', {class: 'main', tabindex: -1}, text.resumeAt(named(going)))), saved(title))));
     if (title.background) hero.style.backgroundImage = `url(${JSON.stringify(title.background)})`;
     if (title.episodes.length && !chosen) return [hero, episodes(title)];
     const heading = chosen ? named(chosen) : '';
@@ -293,6 +291,12 @@ function saved(title) {
   return button;
 }
 
+/** El que sigue al último que se vio, si ya salió. */
+function upNext(title) {
+  const at = title.episodes.findIndex(episode => episode.id === title.current);
+  return title.episodes.slice(at + 1).find(episode => !episode.watched && !episode.upcoming && episode.season > 0);
+}
+
 function episodes(title) {
   const seasons = [...new Set(title.episodes.map(episode => episode.season))];
   const going = title.episodes.find(episode => episode.id === title.current) || title.episodes.find(episode => !episode.watched && !episode.upcoming);
@@ -306,7 +310,8 @@ function episodes(title) {
       return el('a', {class: 'item episode' + (episode.upcoming ? ' later' : ''), href: link('title', title.kind, title.id, episode.id)},
         el('div', {class: 'art'}, picture(episode.thumbnail), part(episode.progress), episode.watched && el('span', {class: 'seen', title: text.watched}, '✓')),
         el('div', {}, el('b', {}, `${episode.episode}. ${episode.title || text.episode(episode.episode)}`),
-          el('small', {}, episode.upcoming ? [text.soon, date].filter(Boolean).join(' · ') : date || '')));
+          el('small', {}, episode.upcoming ? [text.soon, date].filter(Boolean).join(' · ') : date || ''),
+          episode.overview && el('p', {}, episode.overview)));
     }));
   };
   pick.value = sessionStorage.getItem(key) || (going ? going.season : seasons[0]);
@@ -391,7 +396,7 @@ function sources(title, about, current) {
     ...groups.filter(({addon}) => addon.id !== 'last').map(group => group.node), status);
   const recommend = () => {
     if (best.hidden || best.done || !current()) return;
-    const found = all.filter(source => source.guess !== 'no').sort((a, b) => lacks(a, wanted) - lacks(b, wanted))[0];
+    const found = all.filter(source => source.guess !== 'no' && !source.other).sort((a, b) => lacks(a, wanted) - lacks(b, wanted))[0];
     if (!found) return;
     best.done = true;
     best.lastChild.replaceWith(row(found, about, all));
@@ -414,13 +419,17 @@ function sources(title, about, current) {
       found = found.filter(source => source.id !== used);
     }
     if (!found.length || !current()) return;
+    // Los de otros episodios se apartan, salvo que no haya ninguno del pedido.
+    const strays = found.some(source => !source.other) ? found.filter(source => source.other) : [];
+    found = found.filter(source => !strays.includes(source));
     all.push(...found);
     const good = found.filter(source => source.guess !== 'no');
     const bad = found.filter(source => source.guess === 'no');
     const list = el('div', {class: 'list'}, good.map(source => row(source, about, all)));
     const more = bad.length ? el('button', {onclick: () => { more.remove(); list.append(...bad.map(source => row(source, about, all))); }}, text.more(bad.length)) : null;
+    const others = strays.length ? el('button', {onclick: () => { others.remove(); list.append(...strays.map(source => row(source, about, all))); }}, text.strays(strays.length)) : null;
     const name = {downloaded: text.downloaded, last: text.last}[addon.id] || addon.name;
-    node.append(...[name && el('h2', {}, name), !good.length && note(text.noneWorks), list, more].filter(Boolean));
+    node.append(...[name && el('h2', {}, name), !good.length && note(text.noneWorks), list, more, others].filter(Boolean));
   })).then(() => {
     if (!groups.length) return;
     recommend();
@@ -437,6 +446,7 @@ function row(source, about, all) {
     source.downloaded >= 0.995 && el('span', {class: 'good'}, text.downloaded),
     source.downloaded > 0.005 && source.downloaded < 0.995 && el('span', {class: 'some'}, text.partly(Math.floor(source.downloaded * 100))),
     source.instant && el('span', {class: 'good'}, text.instant),
+    source.other && el('span', {class: 'some'}, source.other),
     ...source.tags.map(tag => el('span', {}, tag)),
   ];
   const heard = spokenIn(source);

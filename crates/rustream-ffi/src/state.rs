@@ -619,18 +619,34 @@ pub fn details_state(
             (s.time_offset as f32 / s.duration as f32).clamp(0.0, 1.0)
         });
     let mut originals = vec![];
+    let place = state
+        .episodes
+        .iter()
+        .find(|e| e.video_id == video_key)
+        .map(|e| (e.season, e.episode));
     for list in lists {
         if let Some(Loadable::Ready(streams)) = &list.content {
             let addon = addon_name(addons, &list.request.base);
+            // Algunos complementos mandan también otros episodios: van al final.
+            let mut others = vec![];
             for stream in streams {
                 let is_last_used = last_used.as_ref() == Some(stream);
-                let info = crate::stream_info::parse(
+                let file = stream.behavior_hints.filename.as_deref();
+                let other = place.and_then(|(s, e)| rustream_env::other_episode(file?, s, e));
+                let mut info = crate::stream_info::parse(
                     stream.name.as_deref().unwrap_or_default(),
                     stream.description.as_deref().unwrap_or_default(),
                     stream.behavior_hints.filename.as_deref(),
                     stream.behavior_hints.video_size,
                 );
-                state.streams.push(StreamItem {
+                let rows = match other {
+                    Some(code) => {
+                        info.tags.insert(0, code);
+                        &mut others
+                    }
+                    None => &mut state.streams,
+                };
+                rows.push(StreamItem {
                     index: originals.len() as u32,
                     addon: addon.clone(),
                     title: stream_title(stream),
@@ -655,6 +671,7 @@ pub fn details_state(
                     meta_request: meta_request.clone(),
                 });
             }
+            state.streams.append(&mut others);
         }
     }
     (state, originals)

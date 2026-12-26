@@ -6,9 +6,11 @@
 
 mod catalog_cache;
 mod env;
+mod episodes;
 pub mod model;
 
 pub use env::{DesktopEnv, InitError, Recovered};
+pub use episodes::other_episode;
 
 /// Versión del crate.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

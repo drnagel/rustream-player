@@ -80,6 +80,8 @@ export struct StreamSource {
     // Posición en la lista interna de fuentes (para reproducirla con stremio-core).
     index: int,
     // La que se usó la última vez para este video.
+    // Es de otro episodio: va al final.
+    other-episode: bool,
     last-used: bool,
     // Cuánto se vio con esta fuente (0 a 1; 0 si nada o no es la última usada).
     watched: float,

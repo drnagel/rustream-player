@@ -562,13 +562,25 @@ async fn streams_of(
     let Some(found) = found else {
         return StatusCode::BAD_GATEWAY.into_response();
     };
+    let meta = api.meta(&kind, &title).await;
+    let current = meta.iter().flat_map(|m| &m.videos).find(|v| v.id == video);
+    let episode = current.and_then(|v| v.series_info.clone());
     let place = Place {
         addon: from,
         kind,
         title,
         video,
     };
-    Json(rows(&api, &found, &place)).into_response()
+    let mut rows = rows(&api, &found, &place);
+    // Algunos complementos mandan también otros episodios: la página los aparta.
+    for row in rows.as_array_mut().into_iter().flatten() {
+        let file = row["file"].as_str().unwrap_or_default();
+        let other = episode
+            .as_ref()
+            .and_then(|e| rustream_env::other_episode(file, e.season, e.episode));
+        row["other"] = other.into();
+    }
+    Json(rows).into_response()
 }
 
 /// De dónde salen unas fuentes y para qué video son.
@@ -640,6 +652,7 @@ fn row(api: &Api, stream: &Stream, place: &Place) -> Option<(Order, Value)> {
             video: place.video.clone(),
         }),
         "title": title,
+        "file": file,
         "quality": (quality != Quality::Other).then(|| quality.label()),
         "size": details.size,
         "seeders": details.seeders,

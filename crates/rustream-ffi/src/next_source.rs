@@ -100,7 +100,11 @@ pub fn pick<'a>(
         );
         // Un archivo mucho más chico que no nombra el episodio es un extra del torrent.
         let extra = !named && size > 0 && size < reference / 4;
-        if extra || !(same_pack || speaks(&current, &source, playing)) {
+        // Algunos complementos mandan también fuentes de otros episodios.
+        let other = !same_pack
+            && episode
+                .is_some_and(|(s, e)| rustream_env::other_episode(&source.file, s, e).is_some());
+        if extra || other || !(same_pack || speaks(&current, &source, playing)) {
             continue;
         }
         let group = source.same_group(&current);
