@@ -19,7 +19,7 @@ const TEXTS = {
     episode: n => `Episode ${n}`, sources: 'Sources', searching: 'Looking for sources…',
     noSources: 'No sources were found.', noAddons: 'No addon has sources for this title. You can add one in Rustream, on your computer.',
     noneWorks: 'None of these sources can be played in this browser.',
-    more: n => `Show ${n} that this browser can’t play`, compatible: 'Compatible', instant: 'Instant', downloaded: 'Downloaded', partly: n => `${n}% downloaded`, last: 'Keep watching with', seen: n => `${n}% watched`,
+    more: n => `Show ${n} that this browser can’t play`, compatible: 'Compatible', instant: 'Instant', downloaded: 'Downloaded', partly: n => `${n}% downloaded`, last: 'Keep watching with', best: 'Recommended', choosing: 'Choosing the best one for this device…', latin: 'Latin American Spanish', dual: 'Dual audio', multi: 'Multi audio', unsaid: 'Language not stated', seen: n => `${n}% watched`,
     people: n => `${n} seeds`, watched: 'Watched', cast: 'Cast', directors: 'Director', all: 'All episodes', soon: 'Coming soon',
     opening: 'Opening…', openingLong: 'Still opening. It depends on how many people share it…',
     next: 'That source can’t be played here. Trying a similar one…', noMore: 'It couldn’t be played. Go back and choose another source.',
@@ -46,7 +46,7 @@ const TEXTS = {
     episode: n => `Episodio ${n}`, sources: 'Fuentes', searching: 'Buscando fuentes…',
     noSources: 'No se encontraron fuentes.', noAddons: 'Ningún complemento tiene fuentes para este título. Podés agregar uno en Rustream, en tu computadora.',
     noneWorks: 'Este navegador no puede reproducir ninguna de estas fuentes.',
-    more: n => `Mostrar ${n} que este navegador no puede reproducir`, compatible: 'Compatible', instant: 'Al instante', downloaded: 'Descargado', partly: n => `${n} % descargado`, last: 'Seguí con la última que usaste', seen: n => `${n} % visto`,
+    more: n => `Mostrar ${n} que este navegador no puede reproducir`, compatible: 'Compatible', instant: 'Al instante', downloaded: 'Descargado', partly: n => `${n} % descargado`, last: 'Seguí con la última que usaste', best: 'Recomendada', choosing: 'Eligiendo la mejor para este dispositivo…', latin: 'Latino', dual: 'Audio dual', multi: 'Varios audios', unsaid: 'No dice el idioma', seen: n => `${n} % visto`,
     people: n => `${n} semillas`, watched: 'Vista', cast: 'Reparto', directors: 'Dirección', all: 'Todos los episodios', soon: 'Próximamente',
     opening: 'Abriendo…', openingLong: 'Sigue abriendo. Depende de cuánta gente lo comparta…',
     next: 'Esa fuente no se puede reproducir acá. Probando una parecida…', noMore: 'No se pudo reproducir. Volvé y elegí otra fuente.',
@@ -62,11 +62,13 @@ document.documentElement.lang = language;
 for (const node of document.querySelectorAll('[data-text]')) node.textContent = text[node.dataset.text];
 for (const node of document.querySelectorAll('[data-label]')) node.setAttribute('aria-label', text[node.dataset.label]);
 
-const FLAGS = {
-  English: '🇬🇧', Spanish: '🇪🇸', 'Spanish (Latin America)': '🇲🇽', French: '🇫🇷', German: '🇩🇪', Italian: '🇮🇹', Portuguese: '🇵🇹',
-  'Portuguese (Brazil)': '🇧🇷', Russian: '🇷🇺', Ukrainian: '🇺🇦', Polish: '🇵🇱', Dutch: '🇳🇱', Japanese: '🇯🇵', Korean: '🇰🇷', Chinese: '🇨🇳',
-  Hindi: '🇮🇳', Turkish: '🇹🇷', Swedish: '🇸🇪', Norwegian: '🇳🇴', Danish: '🇩🇰', Finnish: '🇫🇮', Greek: '🇬🇷', Hungarian: '🇭🇺', Czech: '🇨🇿',
-  Romanian: '🇷🇴', Hebrew: '🇮🇱', Arabic: '🇸🇦', Thai: '🇹🇭', Vietnamese: '🇻🇳', Indonesian: '🇮🇩',
+/** Bandera y código de cada idioma. */
+const LANGUAGES = {
+  English: ['🇬🇧', 'en'], Spanish: ['🇪🇸', 'es'], 'Spanish (Latin America)': ['🇲🇽', 'es-419'], French: ['🇫🇷', 'fr'], German: ['🇩🇪', 'de'], Italian: ['🇮🇹', 'it'],
+  Portuguese: ['🇵🇹', 'pt'], 'Portuguese (Brazil)': ['🇧🇷', 'pt-BR'], Russian: ['🇷🇺', 'ru'], Ukrainian: ['🇺🇦', 'uk'], Polish: ['🇵🇱', 'pl'], Dutch: ['🇳🇱', 'nl'],
+  Japanese: ['🇯🇵', 'ja'], Korean: ['🇰🇷', 'ko'], Chinese: ['🇨🇳', 'zh'], Hindi: ['🇮🇳', 'hi'], Turkish: ['🇹🇷', 'tr'], Swedish: ['🇸🇪', 'sv'], Norwegian: ['🇳🇴', 'no'],
+  Danish: ['🇩🇰', 'da'], Finnish: ['🇫🇮', 'fi'], Greek: ['🇬🇷', 'el'], Hungarian: ['🇭🇺', 'hu'], Czech: ['🇨🇿', 'cs'], Romanian: ['🇷🇴', 'ro'], Hebrew: ['🇮🇱', 'he'],
+  Arabic: ['🇸🇦', 'ar'], Thai: ['🇹🇭', 'th'], Vietnamese: ['🇻🇳', 'vi'], Indonesian: ['🇮🇩', 'id'],
 };
 
 const $ = id => document.getElementById(id);
@@ -338,15 +340,66 @@ function guess(source) {
   return 'maybe';
 }
 
+/** Qué tan cerca está un idioma del elegido en Ajustes o, si no, del de este equipo: 0 es el mismo. */
+function distance(name, wanted) {
+  const code = (LANGUAGES[name] || [])[1];
+  const own = (wanted || navigator.language).toLowerCase();
+  if (!code) return 9;
+  // Fuera de España, el español que se busca es el latino.
+  const exact = own.startsWith('es') && own !== 'es' && own !== 'es-es' ? 'es-419' : own;
+  if (code.toLowerCase() === exact) return 0;
+  return sameLanguage(code, own) ? 1 : 9;
+}
+
+/** Los idiomas de una fuente, con nombre. Ya vienen ordenados: inglés, español, latino y el resto. */
+function spokenIn(source) {
+  const mixed = {'Dual audio': text.dual, 'Multi audio': text.multi};
+  const extra = source.languages.filter(name => mixed[name]).map(name => mixed[name]);
+  const known = source.languages.filter(name => LANGUAGES[name]);
+  const named = known.slice(0, 3).map(name => `${LANGUAGES[name][0]} ${name === 'Spanish (Latin America)' ? text.latin : spoken(LANGUAGES[name][1]) || name}`);
+  if (known.length > 3) named.push(`+${known.length - 3}`);
+  return [...extra, ...named].join(' · ');
+}
+
+/** Cuánto le falta a una fuente para ser la ideal en este equipo (menos es mejor). */
+function lacks(source, wanted) {
+  const near = Math.min(9, ...source.languages.map(name => distance(name, wanted)));
+  const mixed = source.languages.some(name => name === 'Dual audio' || name === 'Multi audio');
+  const {seeders} = source;
+  const has = tag => source.tags.includes(tag);
+  return (source.guess === 'yes' ? 0 : 30)
+    + (near < 9 ? near * 3 : mixed || !source.languages.length ? 15 : 25)
+    + (source.instant || source.downloaded >= 0.995 ? -10 : seeders === null ? 5 : seeders >= 20 ? 0 : seeders >= 5 ? 10 : 40)
+    // Dolby Vision solo no se ve en cualquier equipo; con HDR al lado, casi siempre.
+    + (has('Dolby Vision') ? has('HDR') ? 12 : 35 : has('HDR') ? 4 : 0) + (has('CAM') ? 60 : 0)
+    + ({'1080p': 0, '720p': 6, '4K': 8, SD: 20}[source.quality] ?? 25)
+    // Con los demás datos iguales, la que comparte más gente.
+    - Math.min(seeders || 0, 500) / 1000;
+}
+
 function sources(title, about, current) {
   const box = el('div', {class: 'row'});
   const status = note(title.sources.length ? text.searching : text.noAddons);
   const all = [];
+  const wanted = title.audioLanguage;
   const groups = title.sources.map(addon => ({addon, node: el('div', {class: 'row'})}));
-  box.append(...groups.map(group => group.node), status);
+  // El lugar de la recomendada se guarda desde el principio, así la lista no salta al tocarla.
+  const best = el('div', {class: 'row best', hidden: true}, el('h2', {}, text.best), note(text.choosing));
+  box.append(...groups.filter(({addon}) => addon.id === 'last').map(group => group.node), best,
+    ...groups.filter(({addon}) => addon.id !== 'last').map(group => group.node), status);
+  const recommend = () => {
+    if (best.hidden || best.done || !current()) return;
+    const found = all.filter(source => source.guess !== 'no').sort((a, b) => lacks(a, wanted) - lacks(b, wanted))[0];
+    if (!found) return;
+    best.done = true;
+    best.lastChild.replaceWith(row(found, about, all));
+  };
   // La última usada la sabe la computadora: aparece enseguida, y no se repite más abajo.
   let done;
   const last = title.sources.some(addon => addon.id === 'last') ? new Promise(next => { done = next; }) : null;
+  Promise.resolve(last).then(used => { best.hidden = Boolean(used) || !groups.length; });
+  // Algunos complementos tardan mucho: se elige entre lo que haya.
+  setTimeout(recommend, 6000);
   Promise.all(groups.map(async ({addon, node}) => {
     const path = [addon.id, about.kind, about.id, about.video].map(encodeURIComponent).join('/');
     const answer = await call('streams/' + path);
@@ -368,13 +421,14 @@ function sources(title, about, current) {
     node.append(...[name && el('h2', {}, name), !good.length && note(text.noneWorks), list, more].filter(Boolean));
   })).then(() => {
     if (!groups.length) return;
+    recommend();
+    if (!best.done) best.hidden = true;
     if (all.length) status.remove(); else status.textContent = text.noSources;
   });
   return box;
 }
 
 function row(source, about, all) {
-  const flags = source.languages.map(name => FLAGS[name]).filter(Boolean).slice(0, 10).join(' ');
   const tags = [
     source.guess === 'yes' && el('span', {class: 'good'}, text.compatible),
     source.watched > 0.01 && el('span', {class: 'on'}, text.seen(Math.round(source.watched * 100))),
@@ -382,11 +436,13 @@ function row(source, about, all) {
     source.downloaded > 0.005 && source.downloaded < 0.995 && el('span', {class: 'some'}, text.partly(Math.floor(source.downloaded * 100))),
     source.instant && el('span', {class: 'good'}, text.instant),
     ...source.tags.map(tag => el('span', {}, tag)),
-    flags && el('span', {}, flags),
   ];
+  const heard = spokenIn(source);
   return el('button', {class: `item source ${source.guess}${source.watched === undefined ? '' : ' last'}`, onclick: () => play(source, about, all)},
     el('span', {class: 'quality'}, source.quality || '—'),
-    el('span', {}, el('b', {}, source.title || about.name), el('span', {class: 'tags'}, tags)),
+    el('span', {}, el('b', {}, source.title || about.name),
+      el('span', {class: heard ? 'heard' : 'heard unsaid'}, heard || text.unsaid),
+      el('span', {class: 'tags'}, tags)),
     el('span', {class: 'end'}, [source.size, source.seeders !== null && text.people(source.seeders)].filter(Boolean).join(' · ')),
     part(source.watched));
 }

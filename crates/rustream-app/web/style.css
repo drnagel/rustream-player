@@ -180,3 +180,10 @@ label.tool > svg, label.tool > span, #cast span { display: none; }
 .source.last { border: 1px solid #a596e680; background: var(--card-2); }
 .tags .on { color: var(--text); border-color: #a596e680; }
 .tags .some { color: #9cc9f5; border-color: #9cc9f555; }
+.heard { display: block; margin-top: 3px; font-size: 14px; color: var(--text); }
+.heard.unsaid { color: var(--muted); }
+.tags:empty { display: none; }
+/* El nombre del archivo puede ocupar media pantalla. */
+.source b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.best .source { border: 1px solid #a596e680; background: var(--card-2); }
+.best > p { padding: 20px 16px; border-radius: 14px; background: var(--card); }

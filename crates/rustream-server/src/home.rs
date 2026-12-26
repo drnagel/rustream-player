@@ -99,7 +99,9 @@ impl Connection {
         match self.stopped.as_mut().poll(cx) {
             Poll::Ready(()) => {
                 // Sin despedida: en Windows, si no, el puerto sigue ocupado hasta que el otro
-                // equipo cierre su lado, y no se podría volver a abrir enseguida.
+                // equipo cierre su lado, y no se podría volver a abrir enseguida. En los demás no
+                // hace falta, y en macOS a veces el otro lado no se entera del corte.
+                #[cfg(windows)]
                 let _ = self.stream.set_zero_linger();
                 Err(io::ErrorKind::ConnectionAborted.into())
             }

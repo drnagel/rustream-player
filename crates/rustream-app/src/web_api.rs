@@ -509,6 +509,7 @@ async fn title(State(api): Shared, Path((kind, id)): Path<(String, String)>) -> 
         sources.insert(0, json!({"id": LAST, "name": ""}));
     }
     let extra = json!({
+        "audioLanguage": api.settings().audio_language.as_deref().map(language_tag),
         "background": meta.preview.background,
         "logo": meta.preview.logo,
         "description": meta.preview.description,

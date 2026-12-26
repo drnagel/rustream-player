@@ -195,6 +195,13 @@ fn flags(text: &str) -> Vec<String> {
             found.push(country.into());
         }
     }
+    // Primero los que más se buscan (inglés, español y latino); el resto, como lo dio el addon.
+    found.sort_by_key(|country| match country.as_str() {
+        "GB" | "US" | "AU" | "CA" => 0,
+        "ES" => 1,
+        "MX" | "AR" | "CO" | "CL" | "PE" => 2,
+        _ => 3,
+    });
     found
 }
 
@@ -315,6 +322,10 @@ mod tests {
         assert_eq!(i.flags, ["MX"]);
         let i = parse("Addon", "Show Castellano", Some("show.ts"), None);
         assert_eq!(i.flags, ["ES"]);
+        assert_eq!(
+            flags("🇫🇷 / 🇩🇪 / 🇲🇽 / 🇪🇸 / 🇮🇹 / 🇬🇧"),
+            ["GB", "ES", "MX", "FR", "DE", "IT"]
+        );
         assert!(i.tags.is_empty());
         assert_eq!(parse("Addon", "Movie TS 720p", None, None).tags, ["CAM"]);
     }

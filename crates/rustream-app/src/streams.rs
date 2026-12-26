@@ -246,6 +246,13 @@ fn languages(text: &str) -> Vec<&'static str> {
     } else if lower.contains("dual audio") || lower.contains("dual-audio") {
         push("Dual audio");
     }
+    // Primero los que más se buscan; el resto queda en el orden del addon.
+    found.sort_by_key(|name| match *name {
+        "English" => 0,
+        "Spanish" => 1,
+        "Spanish (Latin America)" => 2,
+        _ => 3,
+    });
     found
 }
 
@@ -404,6 +411,19 @@ mod tests {
         let of = |text: &str| parse("Addon", text, None, None).languages;
         assert_eq!(of("Show 1080p-Dual-Lat"), ["Spanish (Latin America)"]);
         assert_eq!(of("Show [Castellano]"), ["Spanish"]);
+        // Inglés, español y latino primero; el resto como venía.
+        assert_eq!(
+            of("Multi Audio / 🇫🇷 / 🇩🇪 / 🇲🇽 / 🇪🇸 / 🇮🇹 / 🇬🇧"),
+            [
+                "English",
+                "Spanish",
+                "Spanish (Latin America)",
+                "French",
+                "German",
+                "Italian",
+                "Multi audio"
+            ]
+        );
         assert!(of("Show LAT Latin Kings platinum").is_empty());
     }
 
