@@ -5,9 +5,9 @@
 //! `rustream-downloads.json` (un número por infoHash y archivo). Si la carpeta del torrent ya
 //! no está en la caché (se liberó espacio), el dato no se muestra.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 const FILE: &str = "rustream-downloads.json";
@@ -28,8 +28,11 @@ struct Downloads {
     saved_at: Option<Instant>,
 }
 
-thread_local! {
-    static DOWNLOADS: RefCell<Downloads> = RefCell::new(Downloads::default());
+/// Lo usan la interfaz y la página web, que corre en otros hilos.
+static DOWNLOADS: LazyLock<Mutex<Downloads>> = LazyLock::new(Mutex::default);
+
+fn with<T>(f: impl FnOnce(&mut Downloads) -> T) -> T {
+    f(&mut DOWNLOADS.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
 /// La clave de un archivo de un torrent: `infoHash/índice` (`-` si el addon no dijo el archivo).
@@ -49,8 +52,7 @@ pub fn parse_key(key: &str) -> Option<(String, Option<usize>)> {
 /// Si hay otros archivos bajados del mismo torrent.
 pub fn has_others(hash: &str, file: Option<usize>) -> bool {
     let own = key(hash, file);
-    DOWNLOADS.with(|d| {
-        let d = d.borrow();
+    with(|d| {
         let mut all = d.progress.iter();
         all.any(|(key, part)| *key != own && key.starts_with(hash) && *part > 0.0)
     })
@@ -58,22 +60,21 @@ pub fn has_others(hash: &str, file: Option<usize>) -> bool {
 
 /// Olvida lo bajado de un archivo, que se borró.
 pub fn forget(key: &str) {
-    DOWNLOADS.with(|d| {
-        let mut d = d.borrow_mut();
+    with(|d| {
         d.progress.remove(key);
-        save(&mut d);
+        save(d);
     });
 }
 
 /// Olvida los torrents que ya no están en la caché. Hay que llamarla cada vez que se vacía: si
 /// el torrent se abre de nuevo su carpeta vuelve a existir, y se mostraría lo bajado antes.
 pub fn forget_missing() {
-    DOWNLOADS.with(|d| save(&mut d.borrow_mut()));
+    with(save);
 }
 
 /// Terminó de pasarse lo de la carpeta anterior de la caché: lo que no pasó se olvida.
 pub fn moved() {
-    DOWNLOADS.with(|d| d.borrow_mut().moving_from = None);
+    with(|d| d.moving_from = None);
     forget_missing();
 }
 
@@ -88,8 +89,8 @@ pub fn init(data_dir: PathBuf, torrent_dir: PathBuf, moving_from: Option<PathBuf
     let (away, progress) = saved.into_iter().partition(|(key, _)| {
         away && !parse_key(key).is_some_and(|(hash, _)| torrent_dir.join(hash).is_dir())
     });
-    DOWNLOADS.with(|d| {
-        *d.borrow_mut() = Downloads {
+    with(|d| {
+        *d = Downloads {
             file,
             torrent_dir,
             moving_from,
@@ -103,8 +104,7 @@ pub fn init(data_dir: PathBuf, torrent_dir: PathBuf, moving_from: Option<PathBuf
 
 /// Anota el avance (0 a 1) del archivo que se está bajando.
 pub fn record(hash: &str, file: Option<usize>, progress: f64) {
-    DOWNLOADS.with(|d| {
-        let mut d = d.borrow_mut();
+    with(|d| {
         let progress = progress.clamp(0.0, 1.0) as f32;
         let entry = d.progress.entry(key(hash, file)).or_insert(0.0);
         // Una vez completo, un torrent reabierto empieza en 0 % mientras revisa las piezas:
@@ -114,17 +114,16 @@ pub fn record(hash: &str, file: Option<usize>, progress: f64) {
             d.dirty = true;
         }
         if d.dirty && d.saved_at.is_none_or(|t| t.elapsed() >= SAVE_EVERY) {
-            save(&mut d);
+            save(d);
         }
     });
 }
 
 /// Guarda lo pendiente (al dejar de reproducir).
 pub fn flush() {
-    DOWNLOADS.with(|d| {
-        let mut d = d.borrow_mut();
+    with(|d| {
         if d.dirty {
-            save(&mut d);
+            save(d);
         }
     });
 }
@@ -149,8 +148,7 @@ fn save(d: &mut Downloads) {
 /// Lo bajado de un archivo, si se anotó y su carpeta sigue en la caché (o en la anterior,
 /// mientras se pasa).
 pub fn get(hash: &str, file: Option<usize>) -> Option<f32> {
-    DOWNLOADS.with(|d| {
-        let d = d.borrow();
+    with(|d| {
         let progress = *d.progress.get(&key(hash, file))?;
         let hash = hash.to_ascii_lowercase();
         let mut dirs = [Some(&d.torrent_dir), d.moving_from.as_ref()]

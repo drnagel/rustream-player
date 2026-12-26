@@ -19,7 +19,7 @@ const TEXTS = {
     episode: n => `Episode ${n}`, sources: 'Sources', searching: 'Looking for sources…',
     noSources: 'No sources were found.', noAddons: 'No addon has sources for this title. You can add one in Rustream, on your computer.',
     noneWorks: 'None of these sources can be played in this browser.',
-    more: n => `Show ${n} that this browser can’t play`, compatible: 'Compatible', instant: 'Instant', downloaded: 'Downloaded',
+    more: n => `Show ${n} that this browser can’t play`, compatible: 'Compatible', instant: 'Instant', downloaded: 'Downloaded', partly: n => `${n}% downloaded`, last: 'Keep watching with', seen: n => `${n}% watched`,
     people: n => `${n} seeds`, watched: 'Watched', cast: 'Cast', directors: 'Director', all: 'All episodes', soon: 'Coming soon',
     opening: 'Opening…', openingLong: 'Still opening. It depends on how many people share it…',
     next: 'That source can’t be played here. Trying a similar one…', noMore: 'It couldn’t be played. Go back and choose another source.',
@@ -46,7 +46,7 @@ const TEXTS = {
     episode: n => `Episodio ${n}`, sources: 'Fuentes', searching: 'Buscando fuentes…',
     noSources: 'No se encontraron fuentes.', noAddons: 'Ningún complemento tiene fuentes para este título. Podés agregar uno en Rustream, en tu computadora.',
     noneWorks: 'Este navegador no puede reproducir ninguna de estas fuentes.',
-    more: n => `Mostrar ${n} que este navegador no puede reproducir`, compatible: 'Compatible', instant: 'Al instante', downloaded: 'Descargado',
+    more: n => `Mostrar ${n} que este navegador no puede reproducir`, compatible: 'Compatible', instant: 'Al instante', downloaded: 'Descargado', partly: n => `${n} % descargado`, last: 'Seguí con la última que usaste', seen: n => `${n} % visto`,
     people: n => `${n} semillas`, watched: 'Vista', cast: 'Reparto', directors: 'Dirección', all: 'Todos los episodios', soon: 'Próximamente',
     opening: 'Abriendo…', openingLong: 'Sigue abriendo. Depende de cuánta gente lo comparta…',
     next: 'Esa fuente no se puede reproducir acá. Probando una parecida…', noMore: 'No se pudo reproducir. Volvé y elegí otra fuente.',
@@ -344,18 +344,27 @@ function sources(title, about, current) {
   const all = [];
   const groups = title.sources.map(addon => ({addon, node: el('div', {class: 'row'})}));
   box.append(...groups.map(group => group.node), status);
+  // La última usada la sabe la computadora: aparece enseguida, y no se repite más abajo.
+  let done;
+  const last = title.sources.some(addon => addon.id === 'last') ? new Promise(next => { done = next; }) : null;
   Promise.all(groups.map(async ({addon, node}) => {
     const path = [addon.id, about.kind, about.id, about.video].map(encodeURIComponent).join('/');
     const answer = await call('streams/' + path);
-    if (!answer || !answer.ok || !current()) return;
-    const found = (await answer.json()).map(source => ({...source, guess: guess(source)}));
-    if (!found.length) return;
+    let found = answer && answer.ok ? (await answer.json()).map(source => ({...source, guess: guess(source)})) : [];
+    if (addon.id === 'last') {
+      found = found.filter(source => source.guess !== 'no');
+      done(found[0] && found[0].id);
+    } else {
+      const used = await last;
+      found = found.filter(source => source.id !== used);
+    }
+    if (!found.length || !current()) return;
     all.push(...found);
     const good = found.filter(source => source.guess !== 'no');
     const bad = found.filter(source => source.guess === 'no');
     const list = el('div', {class: 'list'}, good.map(source => row(source, about, all)));
     const more = bad.length ? el('button', {onclick: () => { more.remove(); list.append(...bad.map(source => row(source, about, all))); }}, text.more(bad.length)) : null;
-    const name = addon.id === 'downloaded' ? text.downloaded : addon.name;
+    const name = {downloaded: text.downloaded, last: text.last}[addon.id] || addon.name;
     node.append(...[name && el('h2', {}, name), !good.length && note(text.noneWorks), list, more].filter(Boolean));
   })).then(() => {
     if (!groups.length) return;
@@ -368,15 +377,18 @@ function row(source, about, all) {
   const flags = source.languages.map(name => FLAGS[name]).filter(Boolean).slice(0, 10).join(' ');
   const tags = [
     source.guess === 'yes' && el('span', {class: 'good'}, text.compatible),
-    source.downloaded && el('span', {class: 'good'}, text.downloaded),
+    source.watched > 0.01 && el('span', {class: 'on'}, text.seen(Math.round(source.watched * 100))),
+    source.downloaded >= 0.995 && el('span', {class: 'good'}, text.downloaded),
+    source.downloaded > 0.005 && source.downloaded < 0.995 && el('span', {class: 'some'}, text.partly(Math.floor(source.downloaded * 100))),
     source.instant && el('span', {class: 'good'}, text.instant),
     ...source.tags.map(tag => el('span', {}, tag)),
     flags && el('span', {}, flags),
   ];
-  return el('button', {class: 'item source ' + source.guess, onclick: () => play(source, about, all)},
+  return el('button', {class: `item source ${source.guess}${source.watched === undefined ? '' : ' last'}`, onclick: () => play(source, about, all)},
     el('span', {class: 'quality'}, source.quality || '—'),
     el('span', {}, el('b', {}, source.title || about.name), el('span', {class: 'tags'}, tags)),
-    el('span', {class: 'end'}, [source.size, source.seeders !== null && text.people(source.seeders)].filter(Boolean).join(' · ')));
+    el('span', {class: 'end'}, [source.size, source.seeders !== null && text.people(source.seeders)].filter(Boolean).join(' · ')),
+    part(source.watched));
 }
 
 // --- Reproductor ----------------------------------------------------------------------------

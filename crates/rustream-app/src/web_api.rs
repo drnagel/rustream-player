@@ -29,6 +29,7 @@ use rustream_env::stremio_core::types::library::LibraryItem;
 use rustream_env::stremio_core::types::resource::{
     MetaItem, MetaItemPreview, Stream, StreamSource, Video,
 };
+use rustream_env::stremio_core::types::streams::StreamsItemKey;
 use rustream_env::DesktopEnv;
 use rustream_server::hls::{Error, Hls, Link, Movie, Reason, Source};
 use serde_json::{json, Value};
@@ -37,7 +38,7 @@ use sha2::{Digest, Sha256};
 use crate::playback::{any_language_key, language_tag};
 use crate::settings::{Settings, SUBTITLES_OFF};
 use crate::streams::{self, Quality};
-use crate::{addons, bridge, cast, embedded_subs, i18n, next_source, preload, related};
+use crate::{addons, bridge, cast, downloads, embedded_subs, i18n, next_source, preload, related};
 
 mod tv;
 
@@ -48,6 +49,8 @@ const MAX_SOURCES: usize = 4000;
 const MAX_METAS: usize = 20;
 /// En la lista de complementos, lo que ya está bajado en la computadora.
 const DOWNLOADED: &str = "downloaded";
+/// Y la fuente con la que se vio la última vez, aunque su complemento todavía no contestó.
+const LAST: &str = "last";
 /// Lo que se espera a un complemento. Los que juntan torrents pueden tardar bastante.
 const ADDON_TIMEOUT: Duration = Duration::from_secs(30);
 /// Lo que se espera para abrir un video: un torrent sin gente que lo comparta no abre nunca.
@@ -321,6 +324,37 @@ impl Api {
         }
     }
 
+    /// La fuente con la que se vio un video la última vez, y cuánto se vio.
+    fn last_used(&self, title: String, video: String) -> Option<Value> {
+        let key = StreamsItemKey {
+            meta_id: title,
+            video_id: video,
+        };
+        let used = self
+            .runtime
+            .model()
+            .ok()?
+            .ctx
+            .streams
+            .items
+            .get(&key)
+            .cloned()?;
+        let StreamsItemKey { meta_id, video_id } = key;
+        let watched = self.library_item(&meta_id).filter(|item| {
+            let current = item.state.video_id.as_ref();
+            current == Some(&video_id) || current.is_none() && video_id == meta_id
+        });
+        let place = Place {
+            addon: Some(used.stream_transport_url),
+            kind: used.r#type,
+            title: meta_id,
+            video: video_id,
+        };
+        let (_, mut row) = row(self, &used.stream, &place)?;
+        row["watched"] = watched.as_ref().map_or(0.0, progress).into();
+        Some(row)
+    }
+
     fn library_item(&self, id: &str) -> Option<LibraryItem> {
         let model = self.runtime.model().ok()?;
         model.ctx.library.items.get(id).cloned()
@@ -467,6 +501,13 @@ async fn title(State(api): Shared, Path((kind, id)): Path<(String, String)>) -> 
     if meta.videos.iter().any(|v| !v.streams.is_empty()) {
         sources.insert(0, json!({"id": "meta", "name": ""}));
     }
+    let used = api.runtime.model().is_ok_and(|model| {
+        let mut keys = model.ctx.streams.items.keys();
+        keys.any(|key| key.meta_id == id)
+    });
+    if used {
+        sources.insert(0, json!({"id": LAST, "name": ""}));
+    }
     let extra = json!({
         "background": meta.preview.background,
         "logo": meta.preview.logo,
@@ -505,6 +546,9 @@ async fn streams_of(
             Some(row(&api, &item.stream?, &place)?.1)
         });
         return Json(rows.collect::<Value>()).into_response();
+    }
+    if addon == LAST {
+        return Json(api.last_used(title, video).into_iter().collect::<Value>()).into_response();
     }
     if addon != "meta" {
         let mut addons = api.addons().into_iter();
@@ -550,12 +594,15 @@ type Order = (
 /// Una fuente para la lista, si es de las que se pueden abrir, y su lugar.
 fn row(api: &Api, stream: &Stream, place: &Place) -> Option<(Order, Value)> {
     let mut source = source_of(stream)?;
-    let mut downloaded = false;
+    // La parte ya bajada en la computadora.
+    let mut downloaded = None;
     if let Source::Torrent { hash, file, .. } = &source {
+        note_download(api, &source);
+        downloaded = downloads::get(hash, *file);
         // Lo ya bajado se lee del disco, sin abrir el torrent.
         if let Some(path) = preload::shared_file(hash, *file) {
             source = Source::File(path);
-            downloaded = true;
+            downloaded = Some(1.0);
         }
     }
     let name = stream.name.as_deref().unwrap_or_default();
@@ -602,6 +649,13 @@ fn row(api: &Api, stream: &Stream, place: &Place) -> Option<(Order, Value)> {
         "formats": formats,
     });
     Some((order, row))
+}
+
+/// Anota cuánto se bajó de un torrent abierto, para mostrarlo en las fuentes.
+fn note_download(api: &Api, source: &Source) {
+    if let (Source::Torrent { hash, file, .. }, Some(part)) = (source, api.hls.downloaded(source)) {
+        downloads::record(hash, *file, part);
+    }
 }
 
 fn source_of(stream: &Stream) -> Option<Source> {
@@ -879,6 +933,7 @@ async fn watch(
 
 /// Guarda en la biblioteca lo que se mira.
 async fn record(api: &Api, entry: &Entry, id: String, report: Report) {
+    note_download(api, &entry.source);
     let same = lock(&api.watching).as_ref().is_some_and(|w| w.source == id);
     if report.event == "stop" {
         // Si mientras tanto se abrió otra cosa, esto es de una página vieja.

@@ -174,3 +174,9 @@ label.tool > svg, label.tool > span, #cast span { display: none; }
   .tool, #close { background: #0009; }
   #next { bottom: 64px; }
 }
+
+/* La última fuente usada, con lo que se vio. */
+.source { position: relative; overflow: hidden; }
+.source.last { border: 1px solid #a596e680; background: var(--card-2); }
+.tags .on { color: var(--text); border-color: #a596e680; }
+.tags .some { color: #9cc9f5; border-color: #9cc9f555; }

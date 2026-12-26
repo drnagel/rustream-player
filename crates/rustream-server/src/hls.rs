@@ -118,6 +118,15 @@ impl Hls {
         }
     }
 
+    /// La parte ya bajada de un torrent abierto (0 a 1).
+    pub fn downloaded(&self, source: &Source) -> Option<f64> {
+        let Source::Torrent { hash, file, .. } = source else {
+            return None;
+        };
+        let status = http::status(&*self.state.get(&parse_hash(hash)?)?, *file);
+        (status.file_length > 0).then_some(status.file_progress)
+    }
+
     /// Qué trae el video. La primera vez lee el encabezado y el índice, que suele estar al
     /// final: con un torrent recién empezado puede tardar.
     pub async fn movie(&self, source: &Source) -> Result<Arc<Movie>, Error> {
