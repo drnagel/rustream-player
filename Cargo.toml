@@ -23,6 +23,11 @@ stremio-core = { git = "https://github.com/Stremio/stremio-core", rev = "feff147
 [patch.crates-io]
 librqbit-dht = { path = "vendor/librqbit-dht" }
 
+# Solo archivo y línea en los errores: la información completa de depuración ocupa muchos GB
+# en `target/debug`. Para usar un depurador paso a paso: `CARGO_PROFILE_DEV_DEBUG=full`.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.release]
 lto = true
 codegen-units = 1
