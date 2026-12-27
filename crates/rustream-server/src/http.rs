@@ -49,7 +49,7 @@ async fn settings(AxumState(state): AxumState<Shared>) -> Json<Value> {
             "serverVersion": VERSION,
             "appPath": "",
             "cacheRoot": state.config.cache_dir,
-            "cacheSize": state.config.cache_limit,
+            "cacheSize": state.cache_limit(),
             "btMaxConnections": 55,
             "btHandshakeTimeout": 20000,
             "btRequestTimeout": 4000,
@@ -120,6 +120,9 @@ pub(crate) async fn stream(
     let (trackers, must_include) = query_params(query);
     let (handle, file, lease) = match state.open(hash, file, trackers, &must_include).await {
         Ok(opened) => opened,
+        Err(err) if err.is::<crate::space::NoSpace>() => {
+            return error(StatusCode::INSUFFICIENT_STORAGE, err)
+        }
         Err(err) => return error(StatusCode::NOT_FOUND, format!("{err:#}")),
     };
     match serve_file(&state, hash, handle, file, lease, &headers).await {
@@ -399,6 +402,7 @@ pub(crate) fn status(handle: &ManagedTorrent, file: Option<usize>) -> TorrentSta
         peers,
         download_speed,
         error: stats.error,
+        no_space: None,
     }
 }
 

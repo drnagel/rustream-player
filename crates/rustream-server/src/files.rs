@@ -109,6 +109,21 @@ pub(crate) fn remove_dir(path: &Path) -> u64 {
     }
 }
 
+/// Borra todos los archivos de una carpeta menos los de `keep`.
+pub(crate) fn remove_others(folder: &Path, keep: &[std::path::PathBuf]) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            remove_others(&path, keep);
+        } else if !keep.contains(&path) {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
 /// Borra un archivo y devuelve cuánto espacio se liberó.
 pub(crate) fn remove_file(path: &Path) -> u64 {
     let size = fs::metadata(path).map_or(0, |meta| disk_size(&meta));
@@ -271,13 +286,13 @@ fn dir_usage(path: &Path) -> (u64, SystemTime) {
 }
 
 #[cfg(unix)]
-fn disk_size(meta: &fs::Metadata) -> u64 {
+pub(crate) fn disk_size(meta: &fs::Metadata) -> u64 {
     use std::os::unix::fs::MetadataExt;
     meta.blocks() * 512
 }
 
 #[cfg(not(unix))]
-fn disk_size(meta: &fs::Metadata) -> u64 {
+pub(crate) fn disk_size(meta: &fs::Metadata) -> u64 {
     meta.len()
 }
 

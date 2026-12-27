@@ -2,6 +2,7 @@
 //!
 //! `cargo run -p rustream-server --example serve -- /carpeta/de/cache`
 //! (`RUSTREAM_IDLE_SECS=10` cierra los torrents inactivos a los 10 segundos;
+//! `RUSTREAM_MIN_FREE_MB=200` deja siempre ese espacio libre, como en RustreamTV;
 //! `RUSTREAM_LAN_IP=192.168.1.5` abre también el puerto de la red local, como para un Chromecast)
 
 fn main() -> anyhow::Result<()> {
@@ -27,6 +28,10 @@ fn main() -> anyhow::Result<()> {
         .ok()
         .and_then(|s| s.parse::<u32>().ok())
         .map(|kbps| kbps * 1024);
+    config.min_free = std::env::var("RUSTREAM_MIN_FREE_MB")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .map_or(0, |mb| mb * 1024 * 1024);
     let server = rustream_server::start(config)?;
     println!("Escuchando en {}", server.url());
     if let Some(ip) = std::env::var("RUSTREAM_LAN_IP")

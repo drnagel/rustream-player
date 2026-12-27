@@ -54,6 +54,17 @@ pub(crate) fn has_others(hash: &str, file: Option<usize>) -> bool {
     .unwrap_or(false)
 }
 
+/// Olvida los archivos de un torrent que se borraron para hacer lugar: todos menos el que se
+/// reproduce.
+pub(crate) fn forget_others(trimmed: &str, playing: &str, file: Option<usize>) {
+    let own = key(playing, file);
+    with(|d| {
+        d.progress
+            .retain(|key, _| *key == own || !key.starts_with(trimmed));
+        save(d);
+    });
+}
+
 /// Olvida lo bajado de un archivo, que se borró.
 pub(crate) fn forget(key: &str) {
     with(|d| {

@@ -21,6 +21,7 @@ mod home;
 mod http;
 mod lan;
 mod remote;
+mod space;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -41,6 +42,8 @@ use librqbit::{
     DhtSessionConfig, ManagedTorrent, Session, SessionOptions,
 };
 use tokio_util::sync::CancellationToken;
+
+pub use space::free_space;
 
 /// Versión del crate.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -87,6 +90,9 @@ pub struct Config {
     /// Los torrents (infoHash en minúsculas) que no se borran al vaciar ni al recortar la caché.
     /// Se cambian después con [`Server::keep`].
     pub keep: HashSet<String>,
+    /// Espacio del disco que nunca se usa, en bytes (0: no se controla, como en el escritorio).
+    /// Ver `space.rs`.
+    pub min_free: u64,
 }
 
 impl Config {
@@ -100,6 +106,7 @@ impl Config {
             download_limit: None,
             upload_limit: None,
             keep: HashSet::new(),
+            min_free: 0,
         }
     }
 }
@@ -119,6 +126,8 @@ pub struct TorrentStatus {
     pub download_speed: f64,
     /// Por qué se cortó, si falló (por ejemplo, el disco lleno).
     pub error: Option<String>,
+    /// No se baja (o se frenó) porque no hay lugar: lo que falta bajar, en bytes.
+    pub no_space: Option<u64>,
 }
 
 /// Servidor en marcha. Al soltarlo se detiene.
@@ -140,8 +149,16 @@ impl Server {
 
     /// Estado de un torrent abierto. `file` en `None` usa el archivo que se está bajando.
     pub fn status(&self, info_hash: &str, file: Option<usize>) -> Option<TorrentStatus> {
-        let handle = self.state.get(&parse_hash(info_hash)?)?;
-        Some(http::status(&handle, file))
+        let hash = parse_hash(info_hash)?;
+        let handle = self.state.get(&hash)?;
+        let mut status = http::status(&handle, file);
+        // ENOSPC: se llenó antes de poder frenar.
+        let full = status
+            .error
+            .as_ref()
+            .is_some_and(|error| error.contains("os error 28") || error.contains("No space left"));
+        status.no_space = self.state.no_space(&hash).or(full.then_some(0));
+        Some(status)
     }
 
     /// La URL para la red local (en la IP `ip`) de una URL de este servidor, por ejemplo
@@ -195,6 +212,17 @@ impl Server {
     /// otros peers. Devuelve el infoHash y el nombre.
     pub fn add_torrent_file(&self, bytes: &[u8]) -> anyhow::Result<(String, Option<String>)> {
         save_torrent(&self.state.config.cache_dir, bytes)
+    }
+
+    /// Cambia el tamaño máximo de la caché, en bytes.
+    pub fn set_cache_limit(&self, bytes: u64) {
+        self.state.cache_limit.store(bytes, Ordering::Relaxed);
+    }
+
+    /// Los torrents (infoHash) a los que se les borraron archivos para hacer lugar, desde la última
+    /// vez que se preguntó.
+    pub fn take_trimmed(&self) -> Vec<String> {
+        std::mem::take(&mut *self.state.trimmed.lock().unwrap())
     }
 
     /// Carpeta de la caché de torrents.
@@ -407,6 +435,7 @@ async fn run(
         let state = state.clone();
         async move {
             state.enforce_cache_limit().await;
+            let _guard = space::watch(&state);
             loop {
                 tokio::time::sleep(Duration::from_secs(15)).await;
                 state.close_idle().await;
@@ -443,6 +472,8 @@ struct Entry {
     /// Reproducciones (respuestas HTTP) abiertas en este momento.
     active: usize,
     last_used: Instant,
+    /// Lo que falta bajar y no entra en el disco, si se frenó por eso.
+    no_space: Option<u64>,
 }
 
 pub(crate) struct State {
@@ -459,6 +490,9 @@ pub(crate) struct State {
     downloads: Mutex<HashMap<(Id20, Option<usize>), Download>>,
     /// Los torrents que no se borran al vaciar ni al recortar la caché.
     keep: Mutex<HashSet<String>>,
+    cache_limit: AtomicU64,
+    /// Torrents a los que se les borraron los otros archivos para hacer lugar.
+    trimmed: Mutex<Vec<String>>,
     /// Los videos que se abrieron para el navegador.
     movies: hls::Movies,
 }
@@ -555,6 +589,8 @@ impl State {
         Ok(Arc::new(Self {
             session,
             keep: Mutex::new(config.keep.clone()),
+            cache_limit: AtomicU64::new(config.cache_limit),
+            trimmed: Mutex::default(),
             movies: hls::Movies::default(),
             downloads: Mutex::new(HashMap::new()),
             config,
@@ -587,15 +623,20 @@ impl State {
         let _guard = lock.lock().await;
 
         let handle = match self.get(&hash) {
+            // Con el espacio controlado, uno que falló se abre de nuevo en vez de dar error.
+            Some(handle) if self.config.min_free > 0 && handle.stats().error.is_some() => {
+                self.reopen(hash, &trackers, None).await?
+            }
             Some(handle) => handle,
             None => {
-                let handle = self.add(hash, trackers).await?;
+                let handle = self.add(hash, trackers.clone()).await?;
                 self.torrents.lock().unwrap().insert(
                     hash,
                     Entry {
                         handle: handle.clone(),
                         active: 0,
                         last_used: Instant::now(),
+                        no_space: None,
                     },
                 );
                 handle
@@ -615,15 +656,21 @@ impl State {
 
         // librqbit no deja cambiar los archivos mientras revisa lo que ya hay en disco.
         handle.wait_until_initialized().await?;
+        let handle = self.reserve(hash, handle, file, &trackers).await?;
         let mut only: HashSet<usize> = handle
             .only_files()
             .unwrap_or_default()
             .into_iter()
             .collect();
+        if self.config.min_free > 0 {
+            // Un episodio que ya no se mira no sigue ocupando lugar.
+            only.retain(|other| *other == file || self.wanted(hash, *other));
+        }
         if only.insert(file) {
             self.session.update_only_files(&handle, &only).await?;
         }
-        if handle.is_paused() {
+        // Si se frenó por falta de espacio se sirve lo que hay; `space::watch` lo reanuda.
+        if handle.is_paused() && !self.out_of_space(&hash) {
             self.session.unpause(&handle).await?;
         }
         Ok((handle, file, lease))
@@ -908,7 +955,10 @@ impl State {
     async fn make_room(&self, bytes: u64) {
         let open = self.protected();
         let dir = self.config.cache_dir.clone();
-        let limit = self.config.cache_limit.saturating_sub(bytes);
+        let limit = self
+            .cache_limit
+            .load(Ordering::Relaxed)
+            .saturating_sub(bytes);
         let result =
             tokio::task::spawn_blocking(move || files::trim_cache(&dir, limit, &open)).await;
         if let Ok(Err(error)) = result {
@@ -1086,6 +1136,42 @@ mod tests {
         server.keep(HashSet::new());
         assert!(clear(tx) > 0);
         assert!(!folder.exists());
+        server.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Con el espacio controlado, lo que no entra no se empieza, y para que entre un episodio se
+    /// borran los otros del mismo torrent (menos si se pidió conservarlo).
+    #[test]
+    fn makes_room_or_refuses() {
+        let dir = std::env::temp_dir().join(format!("rustream-space-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (hash, _) = save_torrent(&dir, &two_files()).unwrap();
+        let first = dir.join(&hash).join("a.mkv");
+        std::fs::write(&first, [b'a'; 16384]).unwrap();
+        let mut config = Config::new(dir.clone());
+        config.port = 0;
+        config.min_free = 1;
+        config.cache_limit = 24 * 1024;
+        config.keep = HashSet::from([hash.clone()]);
+        let server = start(config).unwrap();
+        let id = parse_hash(&hash).unwrap();
+        let open = || {
+            let opened = server.state.open(id, Some(1), vec![], &[]);
+            server.runtime.block_on(opened).map(|(_, file, _)| file)
+        };
+
+        assert!(open().unwrap_err().is::<space::NoSpace>());
+        let status = server.status(&hash, Some(1)).unwrap();
+        assert_eq!((status.no_space, status.file_length), (Some(16384), 16384));
+        assert!(first.is_file());
+
+        server.keep(HashSet::new());
+        assert_eq!(open().unwrap(), 1);
+        assert_eq!(server.status(&hash, Some(1)).unwrap().no_space, None);
+        // librqbit lo vuelve a crear, pero vacío.
+        assert!(!std::fs::read(&first).is_ok_and(|bytes| bytes.contains(&b'a')));
+        assert_eq!(server.take_trimmed(), [hash]);
         server.stop();
         let _ = std::fs::remove_dir_all(dir);
     }

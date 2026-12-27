@@ -1,5 +1,7 @@
 package io.github.drnagel.rustreamtv.ui
 
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -51,8 +54,10 @@ import io.github.drnagel.rustreamtv.ffi.DownloadStatus
 import io.github.drnagel.rustreamtv.ffi.PlaybackStart
 import io.github.drnagel.rustreamtv.ffi.StreamItem
 import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 // Anchos de las columnas, iguales en el encabezado y en cada fila para comparar de un vistazo.
@@ -116,8 +121,9 @@ private fun entriesOf(streams: List<StreamItem>, quality: Int, sort: Int): List<
                 else -> kept
             }
         }
-        // La fuente de la última vez va primera en su grupo, con cualquier orden o filtro.
-        val list = ordered.sortedBy { !it.lastUsed }
+        // La fuente de la última vez va primera en su grupo, con cualquier orden o filtro, y las
+        // que no entran en el disco van al final.
+        val list = ordered.sortedBy { if (it.oversize != null) 2 else if (it.lastUsed) 0 else 1 }
         if (list.isEmpty()) return@forEach
         out += Entry.Header(addon, list.size, "h:$addon")
         // La posición cambia cuando responde otro addon, así que no sirve para saber cuál es cuál.
@@ -133,6 +139,7 @@ private fun entriesOf(streams: List<StreamItem>, quality: Int, sort: Int): List<
 /** Las fuentes de la ficha, a todo el ancho. */
 @Composable
 internal fun StreamList(state: DetailsState, onPlay: (PlaybackStart) -> Unit, modifier: Modifier) {
+    val context = LocalContext.current
     val target = remember { FocusRequester() }
     val streams = state.streams
     val titleKey = "${state.kind}/${state.id}/${state.videoId.orEmpty()}"
@@ -143,7 +150,7 @@ internal fun StreamList(state: DetailsState, onPlay: (PlaybackStart) -> Unit, mo
     // La fuente reproducida recién (al volver del reproductor), si no la última usada, si no la
     // primera de la lista que se pueda reproducir: así el control tiene dónde empezar.
     val sources = entries.filterIsInstance<Entry.Source>()
-    val playable = sources.filter { it.stream.playable }
+    val playable = sources.filter { it.stream.playable && it.stream.oversize == null }
     val played = FocusMemory.playedStreams[titleKey]
     val targetKey = (
         playable.firstOrNull { it.key == played }
@@ -234,7 +241,7 @@ internal fun StreamList(state: DetailsState, onPlay: (PlaybackStart) -> Unit, mo
                         val stream = e.stream
                         val download = stream.downloadKey?.let(downloads::get)
                         val play = {
-                            CoreRepository.play(stream)?.let { start ->
+                            if (stream.oversize != null) showNoRoom(context, stream) else CoreRepository.play(stream)?.let { start ->
                                 FocusMemory.playedStreams[titleKey] = e.key
                                 onPlay(start)
                             }
@@ -258,6 +265,16 @@ internal fun StreamList(state: DetailsState, onPlay: (PlaybackStart) -> Unit, mo
     }
 }
 
+/** Avisa cuánto ocupa una fuente que no entra y cuánto lugar hay. */
+private fun showNoRoom(context: Context, stream: StreamItem) {
+    val needed = stream.oversize ?: return
+    CoroutineScope(Dispatchers.Main).launch {
+        val room = withContext(Dispatchers.IO) { CoreRepository.storageInfo() }?.limit ?: 0uL
+        val text = context.getString(R.string.no_room_to_play, formatSize(needed.toLong()), formatSize(room.toLong()))
+        Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+    }
+}
+
 /** Lo que se puede hacer con una fuente al mantener OK: bajarla antes de verla o borrar lo bajado. */
 @Composable
 private fun StreamMenu(stream: StreamItem, download: DownloadItem?, onPlay: () -> Unit, onClose: () -> Unit) {
@@ -271,12 +288,12 @@ private fun StreamMenu(stream: StreamItem, download: DownloadItem?, onPlay: () -
     // Las opciones son las del momento en que se abrió, aunque la descarga cambie de estado.
     val status = remember { download?.status }
     val options = buildList<Pair<Int, () -> Unit>> {
-        add(R.string.play to onPlay)
+        if (stream.oversize == null) add(R.string.play to onPlay)
         if (key == null) {
             add(R.string.download_only_torrents to {})
         } else {
             when (status) {
-                null, DownloadStatus.NO_SPACE -> add(R.string.download to { CoreRepository.download(stream) })
+                null, DownloadStatus.NO_SPACE -> if (stream.oversize == null) add(R.string.download to { CoreRepository.download(stream) })
                 DownloadStatus.STOPPED -> add(R.string.download_resume to { CoreRepository.download(stream) })
                 DownloadStatus.DONE -> {}
                 else -> add(R.string.download_stop to { CoreRepository.stopDownload(key) })
@@ -378,7 +395,7 @@ private fun StreamRow(
         enabled = stream.playable,
         modifier = modifier
             .fillMaxWidth()
-            .alpha(if (stream.playable) 1f else 0.55f),
+            .alpha(if (stream.playable && stream.oversize == null) 1f else 0.55f),
     ) {
         Box {
             Row(

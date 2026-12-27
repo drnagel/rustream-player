@@ -89,10 +89,12 @@ Read these files in this order to understand the flow before writing the bridge:
 
 The stick has 8 GB in total, so the desktop behavior (unlimited cache, optionally emptied on exit) is not enough:
 
-- A **cache size limit of 4 to 5 GB**, adjustable in Settings within that range, and never more than 80% of the storage that is actually free (raised from 60% on 17 Dec, so the setting has an effect on an 8 GB device) and always leaving 1 GiB free for the system (19 Dec).
-- While playing, **delete the oldest data first** to make room: other torrents first, then parts of the current file that were already played.
+- **Size:** automatic by default, or a size chosen in Settings (applied at once). Never more than 80% of the storage available to the torrents (free space plus what they already take), and always leaving 1 GiB for the system. Worked out in `rustream-ffi/src/torrents.rs` (`limit_for`) every time it's needed, not only when the app starts.
+- **Hard stop** (`Config::min_free`, `rustream-server/src/space.rs`): the free space is measured every 2 seconds, and with less than 800 MB left the download is paused, after deleting what isn't in use. It goes on by itself once there's 256 MB more. A TV with a full disk may not even start again. The desktop app leaves `min_free` at 0, which turns all of this off.
+- **Before playing**, torrents nobody is watching are closed, and deleted if the space is needed: older torrents first, then the other episodes of the same torrent. If the file still doesn't fit, it isn't started: the server answers 507 and the player says the TV ran out of space.
 - **Empty the cache when the app starts and when it has been in the background for a while**, because Android doesn't give a reliable "on exit". What was [downloaded by hand](#downloads) is kept.
-- Files that don't fit in the cache (remuxes of tens of GB) should be shown with a warning in the stream list (decided: warn, don't hide). `streams.rs` already detects quality and size.
+- **Sources that don't fit** go last in their addon's group, dimmed, and can't be played; OK says how much they need. Those with an unknown size are checked when opened. The next episode never picks one of them.
+- **Other disks:** Settings offers the USB drives and cards where Android lets the app write without permissions (`getExternalFilesDirs`), applied on the next start. If the drive is missing, the TV's storage is used. The app can also be moved to a USB drive formatted as internal storage (`installLocation="auto"`).
 
 librqbit doesn't evict pieces of a file that is still being streamed. This needs to be designed in `rustream-server` (the eviction strategy, and how it interacts with librqbit's piece tracking). Direct links and debrid streams don't use the cache and work without these limits.
 

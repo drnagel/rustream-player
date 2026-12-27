@@ -16,7 +16,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -37,10 +36,10 @@ import io.github.drnagel.rustreamtv.R
 import io.github.drnagel.rustreamtv.core.CoreRepository
 import io.github.drnagel.rustreamtv.core.UpdateState
 import io.github.drnagel.rustreamtv.core.Updates
+import io.github.drnagel.rustreamtv.ffi.StorageInfo
 import java.text.NumberFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** El ancho de la columna de ajustes: más ancha, lo elegido queda lejos de su nombre. */
@@ -130,6 +129,7 @@ fun SettingsScreen() {
         }
 
         item { Section(R.string.torrents) }
+        item { TorrentDiskRow() }
         item { CacheSize() }
         item { FreeSpace() }
         item { Downloads() }
@@ -248,48 +248,70 @@ private fun LanguageRow(title: Int, help: Int, selected: String?, onPick: (Strin
     ChoiceRow(stringResource(title), stringResource(help), names, codes.indexOf(selected)) { onPick(codes[it]) }
 }
 
+/** Dónde guardar los torrents; solo aparece si hay un USB o una tarjeta. */
+@Composable
+private fun TorrentDiskRow() {
+    val context = LocalContext.current
+    val disks = remember { CoreRepository.torrentDisks(context) }
+    var chosen by remember { mutableStateOf(CoreRepository.chosenDisk(context)) }
+    // Con el USB elegido desconectado también aparece, para poder volver al del equipo.
+    if (disks.size < 2 && chosen.isEmpty()) return
+    val missing = disks.none { it.id == chosen }
+    ChoiceRow(
+        stringResource(R.string.torrent_disk),
+        stringResource(if (missing) R.string.torrent_disk_missing else R.string.torrent_disk_note),
+        disks.map {
+            stringResource(
+                R.string.torrent_disk_free,
+                it.name ?: stringResource(if (it.id.isEmpty()) R.string.torrent_disk_device else R.string.torrent_disk_usb),
+                gigabytes(it.free),
+            )
+        },
+        disks.indexOfFirst { it.id == chosen },
+    ) {
+        chosen = disks[it].id
+        CoreRepository.setTorrentDisk(context, chosen)
+    }
+}
+
+/** El espacio del disco de los torrents, medido cada tanto mientras se ve la pantalla. */
+@Composable
+private fun rememberStorage(): StorageInfo? {
+    var info by remember { mutableStateOf<StorageInfo?>(null) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            info = withContext(Dispatchers.IO) { CoreRepository.storageInfo() }
+            delay(3_000)
+        }
+    }
+    return info
+}
+
 /** El tamaño máximo de la caché de torrents. */
 @Composable
 private fun CacheSize() {
     val context = LocalContext.current
     val selected by CoreRepository.cacheSizeMb.collectAsStateWithLifecycle()
-    val limit by CoreRepository.cacheLimit.collectAsStateWithLifecycle()
+    val limit = rememberStorage()?.limit
     val sizes = CoreRepository.CACHE_SIZES_MB
     ChoiceRow(
         stringResource(R.string.cache_size),
-        stringResource(R.string.cache_size_note, gigabytes(limit)),
-        sizes.map { gigabytes(it * 1024L * 1024) },
+        limit?.let { stringResource(R.string.cache_size_note, gigabytes(it.toLong())) },
+        sizes.map { if (it == 0) stringResource(R.string.language_default) else gigabytes(it * 1024L * 1024) },
         sizes.indexOf(selected),
     ) { CoreRepository.setCacheSize(context, sizes[it]) }
 }
 
-/** Cuánto ocupa la caché, y OK la vacía (menos lo que se esté usando). */
+/** Cuánto queda libre y cuánto ocupan los torrents; OK los borra (menos lo que se esté usando). */
 @Composable
 private fun FreeSpace() {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var used by remember { mutableStateOf<Long?>(null) }
-    suspend fun measure() {
-        used = withContext(Dispatchers.IO) { CoreRepository.cacheUsed(context) }
-    }
-    // También cambia al borrar las descargas, acá abajo.
-    LaunchedEffect(Unit) {
-        while (true) {
-            measure()
-            delay(3_000)
-        }
-    }
+    val info = rememberStorage()
     SettingRow(
         title = stringResource(R.string.cache_free),
-        help = used?.let { stringResource(R.string.cache_used, gigabytes(it)) },
-        onClick = {
-            CoreRepository.clearTorrentCache()
-            scope.launch {
-                // El servidor borra en segundo plano y no avisa.
-                delay(1_000)
-                measure()
-            }
+        help = info?.let {
+            stringResource(R.string.cache_used, gigabytes(it.free.toLong()), gigabytes(it.used.toLong()))
         },
+        onClick = { CoreRepository.clearTorrentCache() },
     ) {
         Text(
             stringResource(R.string.cache_free_action),

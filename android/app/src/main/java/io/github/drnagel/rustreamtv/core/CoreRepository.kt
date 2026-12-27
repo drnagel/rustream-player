@@ -1,7 +1,8 @@
 package io.github.drnagel.rustreamtv.core
 
 import android.content.Context
-import android.system.Os
+import android.os.Environment
+import android.os.storage.StorageManager
 import android.util.Log
 import io.github.drnagel.rustreamtv.BuildConfig
 import io.github.drnagel.rustreamtv.ffi.AddonInstall
@@ -20,10 +21,12 @@ import io.github.drnagel.rustreamtv.ffi.LoadStatus
 import io.github.drnagel.rustreamtv.ffi.PlaybackStart
 import io.github.drnagel.rustreamtv.ffi.PlayerState
 import io.github.drnagel.rustreamtv.ffi.SettingsState
+import io.github.drnagel.rustreamtv.ffi.StorageInfo
 import io.github.drnagel.rustreamtv.ffi.StreamItem
 import io.github.drnagel.rustreamtv.ffi.TitleCard
 import io.github.drnagel.rustreamtv.ffi.TitlePrefs
 import io.github.drnagel.rustreamtv.ffi.TorrentInfo
+import io.github.drnagel.rustreamtv.ffi.cleanUnusedCache
 import io.github.drnagel.rustreamtv.ffi.clearTorrentCache as coreClearTorrentCache
 import io.github.drnagel.rustreamtv.ffi.deleteAllDownloads as coreDeleteAllDownloads
 import io.github.drnagel.rustreamtv.ffi.deleteDownload as coreDeleteDownload
@@ -58,6 +61,7 @@ import io.github.drnagel.rustreamtv.ffi.search as coreSearch
 import io.github.drnagel.rustreamtv.ffi.seeAll as coreSeeAll
 import io.github.drnagel.rustreamtv.ffi.selectDiscover as coreSelectDiscover
 import io.github.drnagel.rustreamtv.ffi.setAddonEnabled as coreSetAddonEnabled
+import io.github.drnagel.rustreamtv.ffi.setCacheSize as coreSetCacheSize
 import io.github.drnagel.rustreamtv.ffi.setDownloadLimit as coreSetDownloadLimit
 import io.github.drnagel.rustreamtv.ffi.setInLibrary as coreSetInLibrary
 import io.github.drnagel.rustreamtv.ffi.startCore
@@ -65,10 +69,12 @@ import io.github.drnagel.rustreamtv.ffi.startTorrentServer
 import io.github.drnagel.rustreamtv.ffi.stopDownload as coreStopDownload
 import io.github.drnagel.rustreamtv.ffi.userActive as coreUserActive
 import io.github.drnagel.rustreamtv.ffi.stopPlayback as coreStopPlayback
+import io.github.drnagel.rustreamtv.ffi.storageInfo as coreStorageInfo
 import io.github.drnagel.rustreamtv.ffi.torrentStatus as coreTorrentStatus
 import io.github.drnagel.rustreamtv.ffi.uninstallAddon
 import io.github.drnagel.rustreamtv.ffi.updateSettings as coreUpdateSettings
 import java.io.File
+import kotlin.concurrent.thread
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -80,29 +86,20 @@ import kotlinx.coroutines.flow.asStateFlow
 object CoreRepository : CoreListener {
     private const val TAG = "RustreamCore"
 
-    /** Tamaños de caché de torrents que se pueden elegir en Ajustes, en MB. */
-    val CACHE_SIZES_MB = listOf(4096, 4608, 5120)
+    /**
+     * Tamaños de caché de torrents que se pueden elegir en Ajustes, en MB; 0 es automático (todo lo
+     * que permita el espacio libre).
+     */
+    val CACHE_SIZES_MB = listOf(0, 2048, 4096, 5120, 8192, 16384, 32768)
 
-    /** Espacio que la caché nunca toma: lo necesita el sistema (actualizaciones, bases de datos, logs). */
-    private const val RESERVED_FOR_SYSTEM = 1024L * 1024 * 1024
-
-    /** `st_blocks` cuenta siempre bloques de 512 bytes. */
-    private const val STAT_BLOCK = 512L
-
-    /** Lo mínimo que se le deja a la caché aunque el espacio libre sea muy poco. */
-    private const val MIN_CACHE_BYTES = 256L * 1024 * 1024
     private const val PREFS = "rustreamtv"
     private const val PREF_CACHE_MB = "torrent_cache_mb"
+    private const val PREF_TORRENT_DISK = "torrent_disk"
 
     private val cacheSizeState = MutableStateFlow(CACHE_SIZES_MB.first())
 
-    /** El tamaño elegido; el servidor lo toma al arrancar la app. */
+    /** El tamaño elegido. */
     val cacheSizeMb: StateFlow<Int> = cacheSizeState.asStateFlow()
-
-    private val cacheLimitState = MutableStateFlow(0L)
-
-    /** El límite que usa ahora el servidor, en bytes: puede ser menor si falta espacio. */
-    val cacheLimit: StateFlow<Long> = cacheLimitState.asStateFlow()
 
     private val homeState = MutableStateFlow(HomeState(LoadStatus.LOADING, emptyList(), emptyList()))
     val home: StateFlow<HomeState> = homeState.asStateFlow()
@@ -148,43 +145,74 @@ object CoreRepository : CoreListener {
     }
 
     /**
-     * The torrent cache goes to the app's external files folder (not cacheDir, which the
-     * system can clear in the middle of a download), limited to the size chosen in Settings, never more than 80%
-     * of the free space and always leaving [RESERVED_FOR_SYSTEM] free (PLAN.md, Torrent cache). The server empties
-     * it when it starts.
+     * The torrent cache goes to the app's files folder of the chosen disk (not cacheDir, which the
+     * system can clear in the middle of a download). How much it can take is worked out in Rust
+     * from the free space (`torrents.rs`). The server empties it when it starts.
      */
     private fun startTorrents(context: Context) {
-        val dir = torrentDir(context).apply { mkdirs() }
-        val free = dir.usableSpace + cacheUsed(context)
-        cacheSizeState.value = prefs(context).getInt(PREF_CACHE_MB, CACHE_SIZES_MB.first())
-        // Con poco espacio (una caja de 4 GiB) el 80 % no alcanza: el sistema se quedaba sin lugar y
-        // la descarga fallaba con ENOSPC. Se deja siempre una reserva libre.
-        val limit = minOf(cacheSizeState.value * 1024L * 1024, free * 8 / 10, free - RESERVED_FOR_SYSTEM)
-            .coerceAtLeast(MIN_CACHE_BYTES)
-        cacheLimitState.value = limit
+        val disks = torrentDisks(context)
+        val disk = currentDisk(context, disks)
+        val dir = disk.dir.apply { mkdirs() }
+        val saved = prefs(context).getInt(PREF_CACHE_MB, 0)
+        // Uno que ya no está en la lista (4,5 GB) pasa al que sigue.
+        cacheSizeState.value = CACHE_SIZES_MB.firstOrNull { it >= saved } ?: CACHE_SIZES_MB.last()
         try {
-            startTorrentServer(dir.absolutePath, limit.toULong())
+            startTorrentServer(dir.absolutePath, megabytesToBytes(cacheSizeState.value))
         } catch (e: CoreException) {
             // Without the server, torrents show as not playable; direct links still work.
             Log.e(TAG, "Couldn't start the torrent server", e)
         }
+        // Lo que quedó en el disco que se usaba antes no se vaciaría nunca.
+        val others = disks.filter { it.id != disk.id }.map { it.dir.absolutePath }
+        if (others.isNotEmpty()) thread(name = "old-cache") { others.forEach(::cleanUnusedCache) }
     }
 
-    private fun torrentDir(context: Context) =
-        File(context.getExternalFilesDir(null) ?: context.filesDir, "torrents")
+    private fun megabytesToBytes(value: Int): ULong = value.toULong() * 1024uL * 1024uL
+
+    /** Un disco donde se pueden guardar los torrents. [id] vacío es el del equipo; [name], el que da Android. */
+    data class TorrentDisk(val id: String, val name: String?, val dir: File) {
+        val free: Long get() = (dir.parentFile ?: dir).usableSpace
+    }
 
     /**
-     * Lo que ocupa la caché de verdad, en bytes: un archivo a medio bajar ya tiene su tamaño final,
-     * pero con huecos. Recorre la carpeta: no llamar desde el hilo de la interfaz.
+     * El disco del equipo y los USB o tarjetas donde Android deja escribir sin pedir permiso. Un USB
+     * formateado como almacenamiento interno, con la app movida ahí, cuenta como el del equipo.
      */
-    fun cacheUsed(context: Context): Long = torrentDir(context).walkBottomUp().filter { it.isFile }
-        .sumOf { runCatching { Os.lstat(it.path).st_blocks * STAT_BLOCK }.getOrDefault(0L) }
+    fun torrentDisks(context: Context): List<TorrentDisk> {
+        val adopted = context.filesDir.takeIf { it.path.startsWith("/mnt/expand/") }
+        val external = context.getExternalFilesDirs(null).filterNotNull()
+            .filter { Environment.getExternalStorageState(it) == Environment.MEDIA_MOUNTED }
+        val main = adopted ?: context.getExternalFilesDir(null) ?: context.filesDir
+        val storage = context.getSystemService(StorageManager::class.java)
+        val removable = external.filter { it != main && Environment.isExternalStorageRemovable(it) }.map {
+            val volume = storage.getStorageVolume(it)
+            // Sin identificador (raro) sirve la ruta: también cambia de un USB a otro.
+            TorrentDisk(volume?.uuid ?: it.path, volume?.getDescription(context), File(it, "torrents"))
+        }
+        return listOf(TorrentDisk("", null, File(main, "torrents"))) + removable
+    }
+
+    /** El disco elegido, o el del equipo si no está conectado. */
+    private fun currentDisk(context: Context, disks: List<TorrentDisk>): TorrentDisk {
+        val chosen = chosenDisk(context)
+        return disks.firstOrNull { it.id == chosen } ?: disks.first()
+    }
+
+    fun chosenDisk(context: Context): String = prefs(context).getString(PREF_TORRENT_DISK, "").orEmpty()
+
+    /** Se usa la próxima vez que arranque la app. */
+    fun setTorrentDisk(context: Context, id: String) = prefs(context).edit().putString(PREF_TORRENT_DISK, id).apply()
+
+    /** Espacio libre, ocupado y límite. Recorre la caché: no llamar desde el hilo de la interfaz. */
+    fun storageInfo(): StorageInfo? = coreStorageInfo()
 
     internal fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun setCacheSize(context: Context, megabytes: Int) {
         prefs(context).edit().putInt(PREF_CACHE_MB, megabytes).apply()
         cacheSizeState.value = megabytes
+        // Mide el disco y rearma las listas.
+        thread(name = "cache-size") { coreSetCacheSize(megabytesToBytes(megabytes)) }
     }
 
     /** Empties the torrent cache, e.g. after a while in the background. */

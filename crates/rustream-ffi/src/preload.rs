@@ -176,6 +176,11 @@ pub(crate) fn init(data_dir: &Path, torrent_dir: &Path) -> HashSet<String> {
     hashes
 }
 
+/// Los torrents pedidos a mano en otra carpeta de datos.
+pub(crate) fn kept(data_dir: &Path, torrent_dir: &Path) -> HashSet<String> {
+    Store::open(data_dir, torrent_dir).hashes()
+}
+
 /// Sigue con lo que quedó pendiente al cerrar la app.
 pub(crate) fn resume() {
     run(START_DELAY);
@@ -297,7 +302,7 @@ pub fn delete_download(key: String) {
         server.remove(&hash, only, move |freed| {
             log::info!("deleted {key} ({} MB)", freed / 1_000_000);
             downloads::forget(&key);
-            crate::refresh();
+            torrents::storage_changed();
         });
     });
 }
@@ -541,6 +546,10 @@ fn step(item: &Preload, go: bool, watched: bool) -> Update {
             } else {
                 DownloadStatus::Preparing
             });
+        }
+        if status.no_space.is_some() {
+            server.stop_download(&item.hash, item.file);
+            return update(DownloadStatus::NoSpace);
         }
         if status.file_length == 0 {
             return update(DownloadStatus::Preparing);

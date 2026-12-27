@@ -298,7 +298,7 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
         val limiter = DownloadLimiter()
         while (true) {
             val info = withContext(Dispatchers.IO) { CoreRepository.torrentStatus() }
-            if (loading) torrent = info
+            if (loading || info?.noSpace == true) torrent = info
             if (info != null) {
                 // Con el nombre del archivo ya se pueden pedir los subtítulos. Si llegan antes de
                 // que arranque el video, sumarlos no lo corta.
@@ -548,7 +548,7 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
 
         LoadingInfo(
             error = error,
-            torrent = torrent.takeIf { loading },
+            torrent = torrent.takeIf { loading || (error != null && it?.noSpace == true) },
             modifier = Modifier.align(Alignment.Center),
         )
 
@@ -703,6 +703,7 @@ private fun Controls(
 @Composable
 private fun LoadingInfo(error: String?, torrent: TorrentInfo?, modifier: Modifier) {
     val text = when {
+        torrent?.noSpace == true -> stringResource(R.string.no_space_left)
         error != null -> stringResource(R.string.playback_error, error)
         torrent == null -> return
         torrent.searching -> stringResource(R.string.torrent_searching)

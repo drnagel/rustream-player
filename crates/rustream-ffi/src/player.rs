@@ -121,6 +121,9 @@ pub fn play_stream(index: u32) -> Result<PlaybackStart, CoreError> {
             .unwrap_or_default();
         (playable, kind, meta_id, video_id, title)
     };
+    if torrents::oversize(&playable.stream).is_some() {
+        return Err(invalid("this source doesn't fit in the free space"));
+    }
     let url = torrents::stream_url(&playable.stream)?;
     let resume_ms = core
         .runtime
@@ -425,7 +428,7 @@ fn next_stream(player: &Player, playing: Option<&'static str>) -> Option<Stream>
     };
     let playable: Vec<Stream> = streams
         .iter()
-        .filter(|s| torrents::is_playable(s))
+        .filter(|s| torrents::is_playable(s) && torrents::oversize(s).is_none())
         .cloned()
         .collect();
     let episode = episode.map(|i| (i.season, i.episode));
