@@ -2,7 +2,7 @@
 
 const TEXTS = {
   en: {
-    columns: ['Size', 'Seeders', 'Source'], full: 'Full screen', skips: {intro: 'Skip intro', recap: 'Skip recap', credits: 'Skip credits'},
+    columns: ['Size', 'Seeders', 'Source'], quality: 'Quality', any: 'Any', others: 'Other', sort: 'Sort', sorts: ['Recommended', 'Most seeders', 'Smallest', 'Largest'], full: 'Full screen', skips: {intro: 'Skip intro', recap: 'Skip recap', credits: 'Skip credits'},
     toTv: 'Watch on the TV', tv: 'TV', whichTv: 'Which TV?', searchingTv: 'Looking for Chromecasts on your network…', stillSearching: 'Looking for more…',
     noTv: 'No Chromecast was found. Check that the TV is on and on the same network as the computer.',
     sending: name => `Opening on ${name}…`, onTv: name => `On ${name}`, warned: 'It may not play well', anyway: 'Send it anyway',
@@ -30,7 +30,7 @@ const TEXTS = {
     choose: 'Choose a source for the next episode.', add: 'Add to my library', added: '✓ In my library',
   },
   es: {
-    columns: ['Tamaño', 'Semillas', 'Origen'], full: 'Pantalla completa', skips: {intro: 'Saltar intro', recap: 'Saltar resumen', credits: 'Saltar créditos'},
+    columns: ['Tamaño', 'Semillas', 'Origen'], quality: 'Calidad', any: 'Todas', others: 'Otras', sort: 'Ordenar', sorts: ['Recomendado', 'Más semillas', 'Menor tamaño', 'Mayor tamaño'], full: 'Pantalla completa', skips: {intro: 'Saltar intro', recap: 'Saltar resumen', credits: 'Saltar créditos'},
     toTv: 'Ver en la TV', tv: 'TV', whichTv: '¿En qué TV?', searchingTv: 'Buscando Chromecast en tu red…', stillSearching: 'Buscando más…',
     noTv: 'No se encontró ningún Chromecast. Fijate que la TV esté prendida y en la misma red que la computadora.',
     sending: name => `Abriendo en ${name}…`, onTv: name => `En ${name}`, warned: 'Puede que no se vea bien', anyway: 'Enviar igual',
@@ -382,6 +382,29 @@ function lacks(source, wanted) {
     - Math.min(seeders || 0, 500) / 1000;
 }
 
+/** El filtro y el orden elegidos: siguen al pasar a otro título, hasta cerrar la página. */
+const sift = {quality: 'any', sort: 0};
+const QUALITIES = ['4K', '1080p', '720p', 'SD', 'others'];
+const qualityOf = source => QUALITIES.includes(source.quality) ? source.quality : 'others';
+
+/** En cada complemento, como en la computadora. El recomendado es el orden en que llegan. */
+const SORTS = [
+  null,
+  (a, b) => (b.seeders ?? -1) - (a.seeders ?? -1),
+  // Las que no dicen su tamaño, al final.
+  (a, b) => (a.bytes || Number.MAX_VALUE) - (b.bytes || Number.MAX_VALUE),
+  (a, b) => b.bytes - a.bytes,
+];
+
+/** Una fila de opciones de las que se elige una. */
+function choices(label, options, chosen, pick) {
+  const buttons = options.map(([value, name]) => el('button', {'aria-pressed': String(value === chosen), onclick: event => {
+    for (const button of buttons) button.setAttribute('aria-pressed', String(button === event.currentTarget));
+    pick(value);
+  }}, name));
+  return el('div', {class: 'choices', role: 'group', 'aria-label': label}, el('span', {'aria-hidden': 'true'}, label), buttons);
+}
+
 function sources(title, about, current) {
   const box = el('div', {class: 'row'});
   const status = note(title.sources.length ? text.searching : text.noAddons);
@@ -390,7 +413,23 @@ function sources(title, about, current) {
   const groups = title.sources.map(addon => ({addon, node: el('div', {class: 'row'})}));
   // El lugar de la recomendada se guarda desde el principio, así la lista no salta al tocarla.
   const best = el('div', {class: 'row best', hidden: true}, el('h2', {}, text.best), note(text.choosing));
-  box.append(...groups.filter(({addon}) => addon.id === 'last').map(group => group.node), best,
+  const controls = el('div', {class: 'sift', hidden: true});
+  // La calidad elegida en otro título puede no estar en este: ahí se muestran todas.
+  let present = [];
+  const quality = () => present.includes(sift.quality) ? sift.quality : 'any';
+  const redraw = () => { for (const group of groups) if (group.draw) group.draw(); };
+  const showControls = () => {
+    const now = QUALITIES.filter(name => groups.some(group => (group.found || []).some(source => qualityOf(source) === name)));
+    if (!now.length || String(now) === String(present)) return;
+    present = now;
+    const names = [['any', text.any], ...present.map(name => [name, name === 'others' ? text.others : name])];
+    controls.replaceChildren(...[
+      present.length > 1 && choices(text.quality, names, quality(), value => { sift.quality = value; redraw(); }),
+      choices(text.sort, text.sorts.map((name, i) => [i, name]), sift.sort, value => { sift.sort = value; redraw(); }),
+    ].filter(Boolean));
+    controls.hidden = false;
+  };
+  box.append(...groups.filter(({addon}) => addon.id === 'last').map(group => group.node), best, controls,
     ...groups.filter(({addon}) => addon.id !== 'last').map(group => group.node), status);
   const recommend = () => {
     if (best.hidden || best.done || !current()) return;
@@ -405,7 +444,8 @@ function sources(title, about, current) {
   Promise.resolve(last).then(used => { best.hidden = Boolean(used) || !groups.length; });
   // Algunos complementos tardan mucho: se elige entre lo que haya.
   setTimeout(recommend, 6000);
-  Promise.all(groups.map(async ({addon, node}) => {
+  Promise.all(groups.map(async group => {
+    const {addon, node} = group;
     const path = [addon.id, about.kind, about.id, about.video].map(encodeURIComponent).join('/');
     const answer = await call('streams/' + path);
     let found = answer && answer.ok ? (await answer.json()).map(source => ({...source, guess: guess(source)})) : [];
@@ -421,13 +461,34 @@ function sources(title, about, current) {
     const strays = found.some(source => !source.other) ? found.filter(source => source.other) : [];
     found = found.filter(source => !strays.includes(source));
     all.push(...found);
-    const good = found.filter(source => source.guess !== 'no');
-    const bad = found.filter(source => source.guess === 'no');
-    const list = el('div', {class: 'list'}, good.length ? columns() : null, good.map(source => row(source, about, all)));
-    const more = bad.length ? el('button', {onclick: () => { more.remove(); list.append(...bad.map(source => row(source, about, all))); }}, text.more(bad.length)) : null;
-    const others = strays.length ? el('button', {onclick: () => { others.remove(); list.append(...strays.map(source => row(source, about, all))); }}, text.strays(strays.length)) : null;
     const name = {downloaded: text.downloaded, last: text.last}[addon.id] || addon.name;
-    node.append(...[name && el('h2', {}, name), !good.length && note(text.noneWorks), list, more, others].filter(Boolean));
+    // Lo que ya se pidió mostrar sigue a la vista al filtrar u ordenar.
+    const shown = {bad: false, strays: false};
+    group.draw = () => {
+      const own = addon.id === 'last';
+      const pick = list => {
+        const kept = own || quality() === 'any' ? [...list] : list.filter(source => qualityOf(source) === quality());
+        return own || !sift.sort ? kept : kept.sort(SORTS[sift.sort]);
+      };
+      const chosen = pick(found), away = pick(strays);
+      const good = chosen.filter(source => source.guess !== 'no');
+      const bad = chosen.filter(source => source.guess === 'no');
+      const rows = [...good, ...shown.bad ? bad : [], ...shown.strays ? away : []];
+      const reveal = (what, list, label) => list.length && !shown[what] && el('button', {onclick: () => { shown[what] = true; group.draw(); }}, label(list.length));
+      node.replaceChildren(...(chosen.length || away.length ? [
+        name && el('h2', {}, name), !good.length && chosen.length && note(text.noneWorks),
+        rows.length && el('div', {class: 'list'}, columns(), rows.map(source => row(source, about, all))),
+        reveal('bad', bad, text.more), reveal('strays', away, text.strays),
+      ] : []).filter(Boolean));
+    };
+    if (addon.id !== 'last') {
+      group.found = [...found, ...strays];
+      const before = quality();
+      showControls();
+      // Recién ahora apareció la calidad elegida: los demás también se filtran.
+      if (quality() !== before) redraw();
+    }
+    group.draw();
   })).then(() => {
     if (!groups.length) return;
     recommend();
@@ -528,9 +589,9 @@ function offerJump(button, skips, time, go) {
 }
 
 // La pantalla completa del navegador muestra solo el video: esta deja también los botones.
-const lying = matchMedia('(max-height: 500px) and (orientation: landscape)');
-const layout = () => $('player').classList.toggle('over', lying.matches || document.fullscreenElement === $('player'));
-lying.addEventListener('change', layout);
+const standing = matchMedia('(max-width: 600px) and (orientation: portrait)');
+const layout = () => $('player').classList.toggle('over', !standing.matches || document.fullscreenElement === $('player'));
+standing.addEventListener('change', layout);
 document.addEventListener('fullscreenchange', layout);
 layout();
 const whole = document.fullscreenEnabled && $('player').requestFullscreen;
@@ -604,7 +665,7 @@ addEventListener('keydown', event => {
   run();
 });
 
-/** Con el celular acostado la barra se esconde a los 3 segundos; vuelve al tocar o al pausar. */
+/** Las barras que van sobre el video se esconden a los 3 segundos; vuelven al tocar o al pausar. */
 let resting = 0;
 function awake() {
   clearTimeout(resting);
