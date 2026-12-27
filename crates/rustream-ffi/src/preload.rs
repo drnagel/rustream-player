@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use rustream_env::stremio_core::models::common::Loadable;
 use rustream_env::stremio_core::types::resource::{Stream, StreamSource as CoreSource};
 use rustream_env::DesktopEnv;
+use rustream_server::Saved;
 use serde::{Deserialize, Serialize};
 
 use crate::state::{title_card, TitleCard};
@@ -77,6 +78,11 @@ struct Preload {
     status: DownloadStatus,
     /// Dónde quedó el archivo, si ya está completo.
     path: Option<PathBuf>,
+    /// Si está guardado en partes (ver `parts.rs` en el servidor): qué archivo del torrent es. En ese
+    /// caso `path` es la carpeta de las partes.
+    parts: Option<usize>,
+    /// Nombre del archivo.
+    file_name: Option<String>,
     kind: String,
     meta_id: String,
     video_id: String,
@@ -98,6 +104,15 @@ impl Preload {
             DownloadStatus::Done => 1.0,
             _ => downloads::get(&self.hash, self.file).unwrap_or(0.0),
         }
+    }
+
+    fn set_saved(&mut self, saved: Option<Saved>, name: Option<String>) {
+        (self.path, self.parts) = match saved {
+            Some(Saved::File(path)) => (Some(path), None),
+            Some(Saved::Parts { dir, file }) => (Some(dir), Some(file)),
+            None => (None, None),
+        };
+        self.file_name = name;
     }
 
     /// El lugar que hay que reservarle: entero si se va a terminar de bajar.
@@ -135,7 +150,7 @@ impl Store {
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
         items.retain(|item| match item.status {
-            DownloadStatus::Done => item.path.as_ref().is_some_and(|p| p.is_file()),
+            DownloadStatus::Done => item.path.as_ref().is_some_and(|p| p.exists()),
             DownloadStatus::Stopped => torrent_dir.join(&item.hash).is_dir(),
             DownloadStatus::NoSpace => false,
             _ => true,
@@ -148,9 +163,7 @@ impl Store {
     }
 
     fn save(&self) {
-        if let Err(e) = crate::write_json(&self.file, &self.items) {
-            log::warn!("couldn't save the downloads: {e}");
-        }
+        crate::write_later(&self.file, &self.items);
     }
 
     fn find(&mut self, key: &str) -> Option<&mut Preload> {
@@ -343,21 +356,35 @@ pub fn has_downloaded(key: String) -> bool {
             .is_some_and(|status| status.file_progress > 0.0)
 }
 
-/// El archivo ya bajado de una fuente, para reproducirlo sin el servidor.
-pub(crate) fn local_file(hash: &str, file: Option<usize>) -> Option<PathBuf> {
+/// Lo ya bajado de una fuente, para reproducirlo sin abrir el torrent.
+pub(crate) enum Local {
+    File(PathBuf),
+    /// Está en partes: el archivo del torrent y su nombre.
+    Parts(usize, String),
+}
+
+/// No mira el disco: se llama por cada fuente al rearmar la ficha. Que el archivo esté se comprueba
+/// al arrancar, y nada lo borra sin sacarlo de la lista.
+pub(crate) fn local(hash: &str, file: Option<usize>) -> Option<Local> {
     let key = downloads::key(hash, file);
-    let path = with(|store| store.find(&key).and_then(|item| item.path.clone()));
-    path.filter(|p| p.is_file())
+    with(|store| {
+        let item = store.find(&key)?;
+        let path = item.path.clone()?;
+        Some(match item.parts {
+            Some(file) => Local::Parts(file, item.file_name.clone().unwrap_or_default()),
+            None => Local::File(path),
+        })
+    })
 }
 
 /// Una descarga detenida que se terminó de bajar al mirarla.
-pub(crate) fn finished(hash: &str, file: Option<usize>, path: PathBuf) {
+pub(crate) fn finished(hash: &str, file: Option<usize>, saved: Saved, name: Option<String>) {
     let key = downloads::key(hash, file);
     with(|store| {
         let item = store.find(&key);
         if let Some(item) = item.filter(|i| i.status == DownloadStatus::Stopped) {
             item.status = DownloadStatus::Done;
-            item.path = Some(path);
+            item.set_saved(Some(saved), name);
             store.save();
         }
     });
@@ -510,7 +537,8 @@ struct Update {
     status: DownloadStatus,
     speed: u64,
     size: u64,
-    path: Option<PathBuf>,
+    saved: Option<Saved>,
+    name: Option<String>,
 }
 
 fn step(item: &Preload, go: bool, watched: bool) -> Update {
@@ -555,19 +583,20 @@ fn step(item: &Preload, go: bool, watched: bool) -> Update {
             return update(DownloadStatus::Preparing);
         }
         downloads::record(&item.hash, item.file, status.file_progress);
-        let path = server.complete_file(&item.hash, item.file);
-        if path.is_some() {
+        let saved = server.saved(&item.hash, item.file);
+        if saved.is_some() {
             // Ya está: no hace falta seguir compartiéndolo.
             server.stop_download(&item.hash, item.file);
         }
         Update {
-            status: match path {
+            status: match saved {
                 Some(_) => DownloadStatus::Done,
                 None => DownloadStatus::Downloading,
             },
             speed: status.download_speed.max(0.0) as u64,
             size: status.file_length,
-            path,
+            saved,
+            name: status.file_name,
         }
     });
     result.unwrap_or_else(|| update(DownloadStatus::Waiting))
@@ -588,7 +617,7 @@ fn apply(item: &Preload, update: Update) {
         if update.size > 0 {
             current.size = update.size;
         }
-        current.path = update.path;
+        current.set_saved(update.saved, update.name);
         // El tamaño real se sabe recién ahora.
         let done = current.status == DownloadStatus::Done;
         if !done && current.size + reserved > limit {
@@ -702,6 +731,20 @@ mod tests {
         assert_eq!(left, "ace");
         assert_eq!(opened.items[1], store.items[2]);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn remembers_the_parts() {
+        let mut item = item('a', DownloadStatus::Done, 1);
+        let dir = PathBuf::from("/usb/.parts/3");
+        let saved = Saved::Parts {
+            dir: dir.clone(),
+            file: 3,
+        };
+        item.set_saved(Some(saved), Some("a.mkv".into()));
+        assert_eq!((item.path.as_ref(), item.parts), (Some(&dir), Some(3)));
+        item.set_saved(Some(Saved::File(dir.clone())), None);
+        assert_eq!((item.path.as_ref(), item.parts), (Some(&dir), None));
     }
 
     #[test]

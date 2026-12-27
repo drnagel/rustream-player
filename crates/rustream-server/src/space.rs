@@ -16,7 +16,7 @@ use std::{
 use anyhow::Context;
 use librqbit::{dht::Id20, ManagedTorrent};
 
-use crate::{files, State, METADATA_FILE};
+use crate::{files, parts, State, METADATA_FILE};
 
 /// Cada cuánto se mide el espacio libre.
 const CHECK_EVERY: Duration = Duration::from_secs(2);
@@ -198,12 +198,14 @@ impl State {
             let info = &meta.file_infos[file];
             (info.relative_filename.clone(), info.len)
         })?;
-        let path = handle.output_folder().join(&name);
-        // Lo que ocupa de verdad: a medio bajar ya tiene su tamaño final, pero con huecos (y en un
-        // USB con FAT, sin huecos: el lugar ya está tomado).
+        let folder = handle.output_folder().to_path_buf();
+        let path = folder.join(&name);
+        // Lo que ocupa de verdad: a medio bajar ya tiene su tamaño final, pero con huecos (o está en
+        // partes).
         let needed = blocking(move || {
             let used = std::fs::metadata(path).map_or(0, |meta| files::disk_size(&meta));
-            length.saturating_sub(used)
+            let (parts, _) = files::dir_usage(&parts::dir_of(&folder, file));
+            length.saturating_sub(used + parts)
         })
         .await?;
         let mut handle = handle;
@@ -211,7 +213,7 @@ impl State {
         // Una temporada viene en un solo torrent: los episodios ya vistos también se borran.
         let kept = self.keep.lock().unwrap().contains(&hash.as_string());
         if available < needed && !kept {
-            handle = self.reopen(hash, trackers, Some(name)).await?;
+            handle = self.reopen(hash, trackers, Some((name, file))).await?;
             available = self.available(needed).await?;
         }
         if available < needed {
@@ -227,11 +229,11 @@ impl State {
         &self,
         hash: Id20,
         trackers: &[String],
-        only: Option<PathBuf>,
+        only: Option<(PathBuf, usize)>,
     ) -> anyhow::Result<Arc<ManagedTorrent>> {
         // No se usa `close`: el candado de `open` tiene que seguir siendo el mismo.
         let _ = self.session.delete(hash.into(), false).await;
-        if let Some(only) = only {
+        if let Some((only, index)) = only {
             for ((open, _), list) in self.streams.lock().unwrap().iter() {
                 if *open == hash {
                     list.iter().for_each(|(_, cancel)| cancel.cancel());
@@ -239,7 +241,12 @@ impl State {
             }
             let folder = self.config.cache_dir.join(hash.as_string());
             blocking(move || {
-                files::remove_others(&folder, &[folder.join(only), folder.join(METADATA_FILE)])
+                let keep = [
+                    folder.join(only),
+                    parts::dir_of(&folder, index),
+                    folder.join(METADATA_FILE),
+                ];
+                files::remove_others(&folder, &keep)
             })
             .await?;
             self.trimmed.lock().unwrap().push(hash.as_string());

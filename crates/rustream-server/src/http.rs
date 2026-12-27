@@ -20,7 +20,7 @@ use librqbit::{dht::Id20, ManagedTorrent};
 use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, ReadBuf};
 
-use crate::{files, parse_hash, Lease, State, StreamSlot, TorrentStatus, VERSION};
+use crate::{files, parse_hash, parts, Lease, Saved, State, StreamSlot, TorrentStatus, VERSION};
 
 type Shared = Arc<State>;
 
@@ -32,6 +32,7 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/stats.json", get(all_stats))
         .route("/{hash}/stats.json", get(torrent_stats))
         .route("/{hash}/{file}/stats.json", get(file_stats))
+        .route("/parts/{hash}/{file}/{name}", get(saved_parts))
         .route("/{hash}/{file}", get(stream))
         .route("/{hash}/{file}/{*name}", get(stream_named))
         .with_state(state)
@@ -172,6 +173,34 @@ pub(crate) async fn serve_local(path: &std::path::Path, headers: &HeaderMap) -> 
         Err(err) => return error(StatusCode::NOT_FOUND, err),
     };
     match ranged(file, length, &path.to_string_lossy(), headers).await {
+        Ok((status, out, body)) => {
+            let stream = tokio_util::io::ReaderStream::with_capacity(body, 256 * 1024);
+            (status, out, Body::from_stream(stream)).into_response()
+        }
+        Err(response) => response,
+    }
+}
+
+/// Sirve un archivo completo guardado en partes, sin abrir el torrent.
+async fn saved_parts(
+    AxumState(state): AxumState<Shared>,
+    Path((hash, file, name)): Path<(String, usize, String)>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(hash) = parse_hash(&hash) else {
+        return error(StatusCode::BAD_REQUEST, "invalid infoHash");
+    };
+    let folder = state.config.cache_dir.join(hash.as_string());
+    let torrent = tokio::fs::read(folder.join(crate::METADATA_FILE)).await;
+    let length = torrent
+        .ok()
+        .and_then(|bytes| crate::file_length(&bytes, file))
+        .filter(|_| parts::dir_of(&folder, file).is_dir());
+    let Some(length) = length else {
+        return error(StatusCode::NOT_FOUND, "the file isn't in the cache");
+    };
+    let reader = parts::PartsReader::new(folder, file, length);
+    match ranged(reader, length, &name, &headers).await {
         Ok((status, out, body)) => {
             let stream = tokio_util::io::ReaderStream::with_capacity(body, 256 * 1024);
             (status, out, Body::from_stream(stream)).into_response()
@@ -359,6 +388,21 @@ pub(crate) fn complete_file(
     let done = handle.stats().file_progress.get(file).copied()?;
     let path = handle.output_folder().join(name);
     (done >= length && path.is_file()).then_some(path)
+}
+
+/// Como [`complete_file`], también si está guardado en partes.
+pub(crate) fn saved(handle: &ManagedTorrent, file: Option<usize>) -> Option<Saved> {
+    if let Some(path) = complete_file(handle, file) {
+        return Some(Saved::File(path));
+    }
+    let file = file.or_else(|| streaming_file(handle))?;
+    let length = handle
+        .with_metadata(|meta| meta.file_infos.get(file).map(|info| info.len))
+        .ok()
+        .flatten()?;
+    let done = handle.stats().file_progress.get(file).copied()?;
+    let dir = parts::dir_of(handle.output_folder(), file);
+    (done >= length && dir.is_dir()).then_some(Saved::Parts { dir, file })
 }
 
 /// Estado resumido de un torrent, para la interfaz.

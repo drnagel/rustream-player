@@ -132,7 +132,9 @@ object CoreRepository : CoreListener {
         try {
             val dir = File(context.filesDir, "core").apply { mkdirs() }
             startCore(dir.absolutePath, this)
-            startTorrents(context)
+            // Vacía la caché y mide el disco: con un USB lento son varios segundos. Al terminar se
+            // rearman las pantallas, con los torrents ya disponibles.
+            thread(name = "torrents-start") { startTorrents(context) }
             loadHome()
             // Debug builds only: the test addon (see PLAN.md).
             if (BuildConfig.DEBUG && BuildConfig.DEV_ADDON_URL.isNotEmpty()) {
@@ -171,18 +173,18 @@ object CoreRepository : CoreListener {
 
     /** Un disco donde se pueden guardar los torrents. [id] vacío es el del equipo; [name], el que da Android. */
     data class TorrentDisk(val id: String, val name: String?, val dir: File) {
-        val free: Long get() = (dir.parentFile ?: dir).usableSpace
+        /** Espacio libre al armar la lista. */
+        val free: Long = (dir.parentFile ?: dir).usableSpace
     }
 
     /**
-     * El disco del equipo y los USB o tarjetas donde Android deja escribir sin pedir permiso. Un USB
-     * formateado como almacenamiento interno, con la app movida ahí, cuenta como el del equipo.
+     * El disco del equipo y los USB o tarjetas donde Android deja escribir sin pedir permiso. Lee los
+     * discos: no llamar desde el hilo de la interfaz.
      */
     fun torrentDisks(context: Context): List<TorrentDisk> {
-        val adopted = context.filesDir.takeIf { it.path.startsWith("/mnt/expand/") }
         val external = context.getExternalFilesDirs(null).filterNotNull()
             .filter { Environment.getExternalStorageState(it) == Environment.MEDIA_MOUNTED }
-        val main = adopted ?: context.getExternalFilesDir(null) ?: context.filesDir
+        val main = context.getExternalFilesDir(null) ?: context.filesDir
         val storage = context.getSystemService(StorageManager::class.java)
         val removable = external.filter { it != main && Environment.isExternalStorageRemovable(it) }.map {
             val volume = storage.getStorageVolume(it)

@@ -20,6 +20,7 @@ pub mod hls;
 mod home;
 mod http;
 mod lan;
+mod parts;
 mod remote;
 mod space;
 
@@ -38,8 +39,9 @@ use std::{
 
 use anyhow::Context;
 use librqbit::{
-    dht::DhtPersistenceConfig, dht::Id20, AddTorrent, AddTorrentOptions, AddTorrentResponse,
-    DhtSessionConfig, ManagedTorrent, Session, SessionOptions,
+    dht::DhtPersistenceConfig, dht::Id20, storage::StorageFactoryExt, AddTorrent,
+    AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, ManagedTorrent, Session,
+    SessionOptions,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -93,6 +95,19 @@ pub struct Config {
     /// Espacio del disco que nunca se usa, en bytes (0: no se controla, como en el escritorio).
     /// Ver `space.rs`.
     pub min_free: u64,
+    /// Cómo guardar los archivos de los torrents.
+    pub split: Split,
+}
+
+/// Si los archivos se guardan enteros o en partes (ver `parts.rs`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Split {
+    /// Enteros, siempre (el escritorio).
+    #[default]
+    Never,
+    /// En partes solo si el disco no admite huecos (un USB con exFAT o FAT32).
+    IfNeeded,
+    Always,
 }
 
 impl Config {
@@ -107,6 +122,7 @@ impl Config {
             upload_limit: None,
             keep: HashSet::new(),
             min_free: 0,
+            split: Split::Never,
         }
     }
 }
@@ -130,6 +146,13 @@ pub struct TorrentStatus {
     pub no_space: Option<u64>,
 }
 
+/// Un archivo de un torrent ya completo en el disco.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Saved {
+    File(PathBuf),
+    Parts { dir: PathBuf, file: usize },
+}
+
 /// Servidor en marcha. Al soltarlo se detiene.
 pub struct Server {
     url: String,
@@ -137,7 +160,8 @@ pub struct Server {
     runtime: tokio::runtime::Handle,
     lan: Mutex<Option<lan::Lan>>,
     shutdown: Option<tokio::sync::oneshot::Sender<()>>,
-    finished: std::sync::mpsc::Receiver<()>,
+    /// Con candado para poder compartir el servidor entre hilos.
+    finished: Mutex<std::sync::mpsc::Receiver<()>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -199,6 +223,32 @@ impl Server {
     pub fn complete_file(&self, info_hash: &str, file: Option<usize>) -> Option<PathBuf> {
         let handle = self.state.get(&parse_hash(info_hash)?)?;
         http::complete_file(&handle, file)
+    }
+
+    /// Dónde quedó lo bajado de un archivo, si está completo: el archivo o la carpeta con sus partes
+    /// (que se reproduce con [`Server::parts_url`]).
+    pub fn saved(&self, info_hash: &str, file: Option<usize>) -> Option<Saved> {
+        let handle = self.state.get(&parse_hash(info_hash)?)?;
+        http::saved(&handle, file)
+    }
+
+    /// La URL de un archivo completo guardado en partes. No hace falta que el torrent esté abierto:
+    /// se lee del disco, sin revisarlo. `name` solo sirve para que se vea en la URL.
+    pub fn parts_url(&self, info_hash: &str, file: usize, name: &str) -> Option<String> {
+        let mut url = url::Url::parse(&self.url).ok()?;
+        let name = if name.is_empty() { "video" } else { name };
+        url.path_segments_mut().ok()?.pop_if_empty().extend([
+            "parts",
+            info_hash,
+            &file.to_string(),
+            name,
+        ]);
+        Some(url.into())
+    }
+
+    /// La velocidad de escritura del disco en bytes por segundo. Solo se mide al guardar en partes.
+    pub fn write_speed(&self) -> Option<u64> {
+        self.state.disk_speed.get()
     }
 
     /// Cambia los límites de velocidad en el momento, en bytes por segundo (`None`: sin límite).
@@ -319,7 +369,8 @@ impl Server {
         self.lan.lock().unwrap().take();
         if let Some(tx) = self.shutdown.take() {
             let _ = tx.send(());
-            if self.finished.recv_timeout(Duration::from_secs(3)).is_ok() {
+            let finished = self.finished.get_mut().unwrap();
+            if finished.recv_timeout(Duration::from_secs(3)).is_ok() {
                 if let Some(thread) = self.thread.take() {
                     let _ = thread.join();
                 }
@@ -421,7 +472,7 @@ pub fn start(config: Config) -> anyhow::Result<Server> {
         runtime,
         lan: Mutex::new(None),
         shutdown: Some(shutdown_tx),
-        finished: finished_rx,
+        finished: Mutex::new(finished_rx),
         thread: Some(thread),
     })
 }
@@ -493,6 +544,9 @@ pub(crate) struct State {
     cache_limit: AtomicU64,
     /// Torrents a los que se les borraron los otros archivos para hacer lugar.
     trimmed: Mutex<Vec<String>>,
+    /// Si los torrents se guardan en partes.
+    split: bool,
+    disk_speed: Arc<parts::DiskSpeed>,
     /// Los videos que se abrieron para el navegador.
     movies: hls::Movies,
 }
@@ -557,6 +611,14 @@ impl Drop for StreamSlot {
 
 impl State {
     async fn new(config: Config, addr: SocketAddr) -> anyhow::Result<Arc<Self>> {
+        let split = match config.split {
+            Split::Never => false,
+            Split::Always => true,
+            Split::IfNeeded => !parts::supports_holes(&config.cache_dir),
+        };
+        if split {
+            eprintln!("[server] los torrents se guardan en partes");
+        }
         let options = SessionOptions {
             dht: Some(DhtSessionConfig {
                 persistence: Some(DhtPersistenceConfig {
@@ -591,6 +653,8 @@ impl State {
             keep: Mutex::new(config.keep.clone()),
             cache_limit: AtomicU64::new(config.cache_limit),
             trimmed: Mutex::default(),
+            split,
+            disk_speed: Arc::default(),
             movies: hls::Movies::default(),
             downloads: Mutex::new(HashMap::new()),
             config,
@@ -807,10 +871,11 @@ impl State {
         tokio::task::spawn_blocking(move || match file {
             None => files::remove_dir(&folder),
             Some(index) => {
+                let parts = files::remove_dir(&parts::dir_of(&folder, index));
                 let path = std::fs::read(folder.join(METADATA_FILE))
                     .ok()
                     .and_then(|bytes| file_path(&bytes, index));
-                path.map_or(0, |path| files::remove_file(&folder.join(path)))
+                parts + path.map_or(0, |path| files::remove_file(&folder.join(path)))
             }
         })
         .await
@@ -867,7 +932,16 @@ impl State {
         folder: &Path,
         trackers: Vec<String>,
     ) -> anyhow::Result<Arc<ManagedTorrent>> {
+        let split = self.split || parts::used_by(folder);
+        let storage = split.then(|| {
+            parts::PartsFactory {
+                folder: folder.to_path_buf(),
+                speed: self.disk_speed.clone(),
+            }
+            .boxed()
+        });
         let options = AddTorrentOptions {
+            storage_factory: storage,
             // Arranca en pausa: primero se eligen los archivos que hay que bajar.
             paused: true,
             overwrite: true,
@@ -984,6 +1058,14 @@ fn file_path(torrent: &[u8], index: usize) -> Option<PathBuf> {
     path.components()
         .all(|part| matches!(part, std::path::Component::Normal(_)))
         .then_some(path)
+}
+
+/// El tamaño de un archivo del torrent.
+fn file_length(torrent: &[u8], index: usize) -> Option<u64> {
+    let torrent = librqbit::torrent_from_bytes(torrent).ok()?;
+    let info = torrent.info.data.validate().ok()?;
+    let file = info.iter_file_details().nth(index)?;
+    Some(file.len)
 }
 
 fn save_torrent(cache_dir: &Path, bytes: &[u8]) -> anyhow::Result<(String, Option<String>)> {
@@ -1172,6 +1254,56 @@ mod tests {
         // librqbit lo vuelve a crear, pero vacío.
         assert!(!std::fs::read(&first).is_ok_and(|bytes| bytes.contains(&b'a')));
         assert_eq!(server.take_trimmed(), [hash]);
+        server.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Guardado en partes: se reabre a medias sin perder lo bajado, se sirve sin abrir el torrent y
+    /// se borra de a un archivo.
+    #[test]
+    fn keeps_files_in_parts() {
+        let dir = std::env::temp_dir().join(format!("rustream-split-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (hash, _) = save_torrent(&dir, &two_files()).unwrap();
+        let folder = dir.join(&hash);
+        // Bajado solo el segundo; del primero no hay nada.
+        let second = parts::dir_of(&folder, 1);
+        std::fs::create_dir_all(&second).unwrap();
+        std::fs::write(second.join("0"), [b'b'; 16384]).unwrap();
+        let mut config = Config::new(dir.clone());
+        config.port = 0;
+        config.split = Split::Always;
+        config.keep = HashSet::from([hash.clone()]);
+        let server = start(config).unwrap();
+
+        server.download(&hash, Some(1), vec![], vec![]);
+        wait("reopened", || server.saved(&hash, Some(1)).is_some());
+        let saved = Saved::Parts {
+            dir: second.clone(),
+            file: 1,
+        };
+        assert_eq!(server.saved(&hash, Some(1)), Some(saved));
+        assert_eq!(server.saved(&hash, Some(0)), None);
+        assert_eq!(server.complete_file(&hash, Some(1)), None);
+        assert!(!folder.join("a.mkv").exists() && !folder.join("b.mkv").exists());
+
+        let url = server.parts_url(&hash, 1, "a b?.mkv").unwrap();
+        let get = |range: &str| {
+            let request = reqwest::Client::new().get(&url).header("Range", range);
+            server.runtime.block_on(async {
+                let response = request.send().await.unwrap();
+                (response.status().as_u16(), response.bytes().await.unwrap())
+            })
+        };
+        let (status, body) = get("bytes=16380-");
+        assert_eq!((status, &body[..]), (206, &b"bbbb"[..]));
+        assert_eq!(get("bytes=0-").1.len(), 16384);
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        server.remove(&hash, Some(1), move |freed| tx.send(freed).unwrap());
+        assert!(rx.recv_timeout(Duration::from_secs(20)).unwrap() > 0);
+        assert!(!second.exists() && folder.is_dir());
+        assert_eq!(get("bytes=0-").0, 404);
         server.stop();
         let _ = std::fs::remove_dir_all(dir);
     }

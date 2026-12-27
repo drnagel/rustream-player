@@ -109,16 +109,19 @@ pub(crate) fn remove_dir(path: &Path) -> u64 {
     }
 }
 
-/// Borra todos los archivos de una carpeta menos los de `keep`.
+/// Borra todos los archivos de una carpeta menos los de `keep` (archivos o carpetas).
 pub(crate) fn remove_others(folder: &Path, keep: &[std::path::PathBuf]) {
     let Ok(entries) = fs::read_dir(folder) else {
         return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
+        if keep.contains(&path) {
+            continue;
+        }
         if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             remove_others(&path, keep);
-        } else if !keep.contains(&path) {
+        } else {
             let _ = fs::remove_file(&path);
         }
     }
@@ -258,7 +261,7 @@ fn is_hash(name: &str) -> bool {
 }
 
 /// Tamaño total y última modificación de una carpeta (recursivo).
-fn dir_usage(path: &Path) -> (u64, SystemTime) {
+pub(crate) fn dir_usage(path: &Path) -> (u64, SystemTime) {
     let mut size = 0;
     let mut modified = SystemTime::UNIX_EPOCH;
     let mut pending = vec![path.to_path_buf()];

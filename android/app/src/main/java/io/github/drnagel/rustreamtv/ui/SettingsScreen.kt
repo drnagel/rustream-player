@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -252,10 +253,16 @@ private fun LanguageRow(title: Int, help: Int, selected: String?, onPick: (Strin
 @Composable
 private fun TorrentDiskRow() {
     val context = LocalContext.current
-    val disks = remember { CoreRepository.torrentDisks(context) }
+    // Se revisa cada tanto: el USB se puede conectar o sacar con Ajustes abierto.
+    val disks by produceState(emptyList<CoreRepository.TorrentDisk>()) {
+        while (true) {
+            value = withContext(Dispatchers.IO) { CoreRepository.torrentDisks(context) }
+            delay(3_000)
+        }
+    }
     var chosen by remember { mutableStateOf(CoreRepository.chosenDisk(context)) }
     // Con el USB elegido desconectado también aparece, para poder volver al del equipo.
-    if (disks.size < 2 && chosen.isEmpty()) return
+    if (disks.isEmpty() || (disks.size < 2 && chosen.isEmpty())) return
     val missing = disks.none { it.id == chosen }
     ChoiceRow(
         stringResource(R.string.torrent_disk),
@@ -267,7 +274,8 @@ private fun TorrentDiskRow() {
                 gigabytes(it.free),
             )
         },
-        disks.indexOfFirst { it.id == chosen },
+        // Sin el disco elegido se usa el del equipo, que es el primero.
+        disks.indexOfFirst { it.id == chosen }.coerceAtLeast(0),
     ) {
         chosen = disks[it].id
         CoreRepository.setTorrentDisk(context, chosen)

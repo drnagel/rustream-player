@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- installLocation: se puede mover a un USB formateado como almacenamiento interno. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:installLocation="auto">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Actualizarse desde la app: Android igual pide confirmación cada vez. -->

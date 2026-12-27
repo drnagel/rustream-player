@@ -2,6 +2,7 @@ package io.github.drnagel.rustreamtv.ui
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import android.view.LayoutInflater
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -96,6 +97,11 @@ private const val NEXT_COUNTDOWN = 5
 
 /** Reintentos si falla un decodificador. */
 private const val MAX_DECODER_RETRIES = 2
+private const val MAX_READ_RETRIES = 5
+private const val READ_RETRY_MS = 2_000L
+
+/** Segundos seguidos sin cargar para olvidar los reintentos anteriores. */
+private const val GOOD_SECONDS = 30
 
 /** The next episode is offered this long before the end (the credits). */
 private const val NEXT_BEFORE_END_MS = 40_000L
@@ -201,6 +207,9 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
     // Reintentos por fallas de un decodificador en lo que se está viendo.
     var decoderRetries by remember { mutableIntStateOf(0) }
 
+    // Reintentos de lectura: el servidor o la red no contestaron.
+    var readRetries by remember { mutableIntStateOf(0) }
+
     fun rebuild() {
         val at = player.currentPosition
         audioPending = true
@@ -214,6 +223,7 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
         torrent = null
         error = null
         decoderRetries = 0
+        readRetries = 0
         shifter.clear()
         wantedAudio = prefs.audio
         audioPending = true
@@ -310,6 +320,35 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
         }
     }
 
+    // Después de una falla de lectura se sigue desde el mismo lugar, esperando un poco más cada vez.
+    LaunchedEffect(readRetries) {
+        if (readRetries == 0) return@LaunchedEffect
+        delay(READ_RETRY_MS * readRetries)
+        if (player.playbackState == Player.STATE_IDLE) player.prepare()
+    }
+
+    // Si el disco no da abasto por un rato, la conexión con el servidor puede quedar esperando para
+    // siempre aunque el torrent siga bajando: con la carga quieta se abre una nueva.
+    LaunchedEffect(current) {
+        var stall = StallWatch()
+        var good = 0
+        while (true) {
+            delay(1_000)
+            val waiting = player.playbackState == Player.STATE_BUFFERING
+            good = if (waiting || player.playbackState != Player.STATE_READY) 0 else good + 1
+            if (good >= GOOD_SECONDS) {
+                readRetries = 0
+                stall = StallWatch()
+            }
+            // Buscando los datos del torrent, o sin lugar, abrir otra conexión no ayuda.
+            val ready = torrent?.let { it.fileLength > 0uL && !it.noSpace } == true
+            if (stall.next(waiting && ready, player.bufferedPosition)) {
+                Log.w("RustreamTV", "The video isn't loading: opening it again at ${player.currentPosition} ms")
+                rebuild()
+            }
+        }
+    }
+
     // The controls hide by themselves; a menu stays until Back.
     LaunchedEffect(controls, lastKey, panel) {
         if (!controls || panel != Panel.None) return@LaunchedEffect
@@ -352,6 +391,11 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
                 if (decoder && decoderRetries < MAX_DECODER_RETRIES) {
                     decoderRetries++
                     player.prepare()
+                    return
+                }
+                if (canReadAgain(e) && readRetries < MAX_READ_RETRIES) {
+                    loading = true
+                    readRetries++
                     return
                 }
                 error = e.cause?.message ?: e.errorCodeName
@@ -721,6 +765,14 @@ private fun LoadingInfo(error: String?, torrent: TorrentInfo?, modifier: Modifie
             .background(Color.Black.copy(alpha = 0.7f), MaterialTheme.shapes.medium)
             .padding(horizontal = 24.dp, vertical = 12.dp),
     )
+}
+
+/** Si la falla es de la conexión. Una respuesta con error (no existe, no hay lugar) no cambia sola. */
+private fun canReadAgain(e: PlaybackException) = when (e.errorCode) {
+    PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> true
+    else -> false
 }
 
 /**

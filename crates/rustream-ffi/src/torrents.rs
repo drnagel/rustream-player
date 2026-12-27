@@ -3,23 +3,28 @@
 //! Media3 lee el archivo del torrent por HTTP desde `127.0.0.1`, como mpv en el escritorio.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rustream_env::stremio_core::types::resource::{Stream, StreamSource as CoreSource};
 
+use crate::preload::Local;
 use crate::{core, invalid, lock, CoreError};
 
-static SERVER: Mutex<Option<rustream_server::Server>> = Mutex::new(None);
+/// Se copia el `Arc` y se suelta el candado enseguida: preguntarle algo al servidor puede esperar al
+/// disco, y el hilo de la interfaz también usa este candado.
+static SERVER: Mutex<Option<Arc<rustream_server::Server>>> = Mutex::new(None);
 
 /// Tamaño elegido para la caché, en bytes (0: todo lo que permita el espacio libre).
 static CHOSEN_SIZE: AtomicU64 = AtomicU64::new(0);
 
 /// La última medida del espacio y cuándo se hizo.
 static STORAGE: Mutex<Option<(Instant, StorageInfo)>> = Mutex::new(None);
-/// Por cuánto vale: se consulta por cada fuente de la lista.
+/// Por cuánto vale cuando se pide medir.
 const STORAGE_AGE: Duration = Duration::from_secs(3);
+/// Después de cuánto se mide de nuevo en segundo plano, al armar la lista de fuentes.
+const STORAGE_OLD: Duration = Duration::from_secs(15);
 
 /// Espacio que la caché no cuenta como propio: lo necesita el sistema (actualizaciones, bases de
 /// datos, registros). Un TV con el disco lleno puede no volver a arrancar.
@@ -57,11 +62,13 @@ pub struct TorrentInfo {
 
 /// Arranca el servidor de torrents. La caché se vacía al arrancar: Android no avisa cuando la
 /// app se cierra, así que es el único momento seguro. Se puede llamar más de una vez.
-/// `cache_size` es el tamaño elegido (0: automático).
+/// `cache_size` es el tamaño elegido (0: automático). Recorre la caché y puede tardar mucho con un
+/// USB lento: no llamar desde el hilo de la interfaz.
 #[uniffi::export]
 pub fn start_torrent_server(cache_dir: String, cache_size: u64) -> Result<(), CoreError> {
-    let mut server = lock(&SERVER);
-    if server.is_some() {
+    static START: Mutex<()> = Mutex::new(());
+    let _guard = lock(&START);
+    if server().is_some() {
         return Ok(());
     }
     let dir = PathBuf::from(cache_dir);
@@ -71,11 +78,14 @@ pub fn start_torrent_server(cache_dir: String, cache_size: u64) -> Result<(), Co
     let freed = rustream_server::clear_cache_dir_except(&dir, &keep);
     crate::downloads::init(data_dir, dir.clone());
     CHOSEN_SIZE.store(cache_size, Ordering::Relaxed);
-    let cache_limit = measure(&dir).limit;
+    let info = measure(&dir);
+    let cache_limit = info.limit;
+    *lock(&STORAGE) = Some((Instant::now(), info));
     let mut config = rustream_server::Config::new(dir);
     config.keep = keep;
     config.cache_limit = cache_limit;
     config.min_free = HARD_STOP;
+    config.split = rustream_server::Split::IfNeeded;
     let started = rustream_server::start(config).map_err(|e| CoreError::Init {
         reason: format!("torrent server: {e:#}"),
     })?;
@@ -85,16 +95,21 @@ pub fn start_torrent_server(cache_dir: String, cache_size: u64) -> Result<(), Co
         cache_limit / 1_000_000,
         freed / 1_000_000
     );
-    *server = Some(started);
-    drop(server);
+    *lock(&SERVER) = Some(Arc::new(started));
     lower_server_priority();
     crate::preload::resume();
+    // Las pantallas que ya se armaron no tenían torrents.
+    crate::refresh();
     Ok(())
+}
+
+fn server() -> Option<Arc<rustream_server::Server>> {
+    lock(&SERVER).clone()
 }
 
 /// Usa el servidor, si está en marcha.
 pub(crate) fn with_server<T>(f: impl FnOnce(&rustream_server::Server) -> T) -> Option<T> {
-    lock(&SERVER).as_ref().map(f)
+    server().as_deref().map(f)
 }
 
 /// Hasta cuánto pueden ocupar los torrents: el tamaño elegido, sin pasar el 80 % del espacio
@@ -129,29 +144,30 @@ fn measure(dir: &Path) -> StorageInfo {
 /// el hilo de la interfaz.
 #[uniffi::export]
 pub fn storage_info() -> Option<StorageInfo> {
-    let mut last = lock(&STORAGE);
-    if let Some((at, info)) = last.as_ref() {
-        if at.elapsed() < STORAGE_AGE {
-            return Some(*info);
-        }
+    let last = *lock(&STORAGE);
+    if let Some((_, info)) = last.filter(|(at, _)| at.elapsed() < STORAGE_AGE) {
+        return Some(info);
     }
-    let info = with_server(|server| {
-        let info = measure(server.cache_dir());
-        server.set_cache_limit(info.limit);
-        info
-    })?;
-    *last = Some((Instant::now(), info));
+    measure_now()
+}
+
+/// Mide sin ningún candado tomado: con el disco ocupado puede tardar.
+fn measure_now() -> Option<StorageInfo> {
+    let server = server()?;
+    let info = measure(server.cache_dir());
+    server.set_cache_limit(info.limit);
+    *lock(&STORAGE) = Some((Instant::now(), info));
     Some(info)
 }
 
 /// Olvida la última medida y rearma las pantallas (qué fuentes entran).
 pub(crate) fn storage_changed() {
-    *lock(&STORAGE) = None;
-    storage_info();
+    measure_now();
     crate::refresh();
 }
 
-/// Cambia el tamaño elegido para la caché (0: automático). Se aplica en el momento.
+/// Cambia el tamaño elegido para la caché (0: automático). Se aplica en el momento. Recorre la
+/// caché: no llamar desde el hilo de la interfaz.
 #[uniffi::export]
 pub fn set_cache_size(bytes: u64) {
     CHOSEN_SIZE.store(bytes, Ordering::Relaxed);
@@ -171,9 +187,33 @@ pub fn clean_unused_cache(cache_dir: String) {
     log::info!("old torrent folder emptied ({} MB)", freed / 1_000_000);
 }
 
+/// El límite según la última medida. Nunca espera al disco (se llama al rearmar la ficha, con el
+/// modelo bloqueado): si la medida es vieja se hace otra en segundo plano y, si cambió, se rearman
+/// las pantallas.
 pub(crate) fn cache_limit() -> u64 {
-    storage_info().map_or(0, |info| info.limit)
+    static MEASURING: AtomicBool = AtomicBool::new(false);
+    let Some((at, info)) = *lock(&STORAGE) else {
+        return 0;
+    };
+    if at.elapsed() >= STORAGE_OLD && !MEASURING.swap(true, Ordering::AcqRel) {
+        let spawned = std::thread::Builder::new()
+            .name("storage".into())
+            .spawn(move || {
+                let now = measure_now();
+                MEASURING.store(false, Ordering::Release);
+                if now.is_some_and(|now| now.limit.abs_diff(info.limit) > LIMIT_CHANGE) {
+                    crate::refresh();
+                }
+            });
+        if spawned.is_err() {
+            MEASURING.store(false, Ordering::Release);
+        }
+    }
+    info.limit
 }
+
+/// Una diferencia menor en el límite no cambia qué fuentes entran.
+const LIMIT_CHANGE: u64 = 64 << 20;
 
 /// Lo que se está reproduciendo: `None` si nada, `Some(None)` si no es un torrent del servidor y,
 /// si lo es, su clave (ver `downloads::key`).
@@ -205,7 +245,7 @@ fn torrent_id(stream: &Stream) -> Option<(String, Option<usize>)> {
 /// los torrents abiertos ni lo que se pidió bajar a mano.
 #[uniffi::export]
 pub fn clear_torrent_cache() {
-    if let Some(server) = lock(&SERVER).as_ref() {
+    if let Some(server) = server() {
         server.clear_cache(|freed| {
             crate::downloads::forget_missing();
             storage_changed();
@@ -268,23 +308,33 @@ const SERVER_NICE: i32 = 10;
 #[uniffi::export]
 pub fn set_download_limit(bytes_per_second: u32) {
     static CURRENT: AtomicU32 = AtomicU32::new(0);
-    let server = lock(&SERVER);
-    let Some(server) = server.as_ref() else {
+    let Some(server) = server() else {
         return;
     };
+    let bytes_per_second = server.write_speed().map_or(bytes_per_second, |disk| {
+        bytes_per_second.min(disk_limit(disk))
+    });
     if CURRENT.swap(bytes_per_second, Ordering::Relaxed) != bytes_per_second {
         log::info!("download limit: {} KB/s", bytes_per_second / 1024);
         server.set_limits(Some(bytes_per_second), None);
     }
 }
 
-/// Estado del torrent que se está reproduciendo (`None` si no es un torrent).
+/// Cuánto bajar con un disco que escribe a `speed`: tiene que quedar lugar para leer el video y para
+/// los demás. En saltos, para no cambiar el límite con cada medida.
+fn disk_limit(speed: u64) -> u32 {
+    const STEP: u64 = 512 * 1024;
+    let limit = (speed / 10 * 6 / STEP * STEP).max(2 * STEP);
+    limit.min(u64::from(u32::MAX)) as u32
+}
+
+/// Estado del torrent que se está reproduciendo (`None` si no es un torrent). Puede esperar al
+/// disco: no llamar desde el hilo de la interfaz.
 #[uniffi::export]
 pub fn torrent_status() -> Option<TorrentInfo> {
     lower_server_priority();
     let url = lock(&core().ok()?.view).playing.as_ref()?.url.clone();
-    let server = lock(&SERVER);
-    let server = server.as_ref()?;
+    let server = server()?;
     let (hash, file) = torrent_of_url(server.url(), &url)?;
     let status = server.status(&hash, file).unwrap_or_default();
     for trimmed in server.take_trimmed() {
@@ -292,8 +342,8 @@ pub fn torrent_status() -> Option<TorrentInfo> {
     }
     if status.file_length > 0 {
         crate::downloads::record(&hash, file, status.file_progress);
-        if let Some(path) = server.complete_file(&hash, file) {
-            crate::preload::finished(&hash, file, path);
+        if let Some(saved) = server.saved(&hash, file) {
+            crate::preload::finished(&hash, file, saved, status.file_name.clone());
         }
     }
     Some(info(&status))
@@ -318,13 +368,12 @@ pub(crate) fn downloaded(stream: &Stream) -> Option<f32> {
 
 /// Si el servidor está en marcha (sin él, los torrents no se pueden reproducir).
 pub(crate) fn server_running() -> bool {
-    lock(&SERVER).is_some()
+    server().is_some()
 }
 
 /// Nombre del archivo del torrent, cuando ya se tienen los metadatos.
 pub(crate) fn torrent_file_name(url: &str) -> Option<String> {
-    let server = lock(&SERVER);
-    let server = server.as_ref()?;
+    let server = server()?;
     let (hash, file) = torrent_of_url(server.url(), url)?;
     server.status(&hash, file)?.file_name
 }
@@ -343,7 +392,7 @@ pub(crate) fn is_playable(stream: &Stream) -> bool {
 pub(crate) fn oversize(stream: &Stream) -> Option<u64> {
     let (hash, file) = torrent_id(stream).filter(|_| server_running())?;
     // Una ya descargada se lee del disco.
-    if crate::preload::local_file(&hash, file).is_some() {
+    if crate::preload::local(&hash, file).is_some() {
         return None;
     }
     let limit = cache_limit();
@@ -392,19 +441,23 @@ fn size_in_text(text: &str) -> Option<u64> {
 
 /// La URL que se le pasa a Media3. Los torrents van por el servidor local, con la misma forma
 /// que en el escritorio: `/{infoHash}/{fileIdx}?tr=...&f=...`. Uno que ya se bajó a mano se lee
-/// del disco: el servidor lo revisaría entero antes de empezar.
+/// del disco, porque abrir el torrent lo revisaría entero antes de empezar; si está en partes, las
+/// junta el servidor.
 pub(crate) fn stream_url(stream: &Stream) -> Result<String, CoreError> {
-    let local = torrent_id(stream).and_then(|(hash, file)| crate::preload::local_file(&hash, file));
-    if let Some(url) = local.and_then(|path| url::Url::from_file_path(path).ok()) {
-        return Ok(url.to_string());
+    let local =
+        torrent_id(stream).and_then(|(hash, file)| match crate::preload::local(&hash, file)? {
+            Local::File(path) => url::Url::from_file_path(path).ok().map(String::from),
+            Local::Parts(file, name) => {
+                with_server(|server| server.parts_url(&hash, file, &name)).flatten()
+            }
+        });
+    if let Some(url) = local {
+        return Ok(url);
     }
     match &stream.source {
         CoreSource::Url { url } => Ok(url.to_string()),
         CoreSource::Torrent { .. } => {
-            let server = lock(&SERVER);
-            let server = server
-                .as_ref()
-                .ok_or_else(|| invalid("the torrent server isn't running"))?;
+            let server = server().ok_or_else(|| invalid("the torrent server isn't running"))?;
             torrent_url(server.url(), stream).ok_or_else(|| invalid("invalid torrent"))
         }
         _ => Err(invalid("this kind of stream isn't supported yet")),
@@ -513,6 +566,14 @@ mod tests {
         // Lo que ya ocupan los torrents se puede volver a usar.
         assert_eq!(limit_for(2 * GB, GB, 0), 2 * GB);
         assert_eq!(limit_for(GB / 2, 0, 4 * GB), 0);
+    }
+
+    #[test]
+    fn slow_disks_lower_the_limit() {
+        // El USB de la prueba: 8,2 MB/s.
+        assert_eq!(disk_limit(8_200_000), 9 * 512 * 1024);
+        assert_eq!(disk_limit(100_000), 1024 * 1024);
+        assert_eq!(disk_limit(u64::MAX), u32::MAX);
     }
 
     #[test]

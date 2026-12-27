@@ -149,6 +149,61 @@ fn write_json(file: &Path, value: &impl serde::Serialize) -> std::io::Result<()>
     std::fs::rename(&tmp, file)
 }
 
+/// Escribe un archivo en otro hilo, en orden. Para los que están en el disco de los torrents: un USB
+/// ocupado puede tardar segundos, y quien llama puede ser el hilo de la interfaz.
+fn write_later(file: &Path, value: &impl serde::Serialize) {
+    static WRITER: OnceLock<std::sync::mpsc::Sender<Write>> = OnceLock::new();
+    let bytes = match serde_json::to_vec(value) {
+        Ok(bytes) => bytes,
+        Err(e) => return log::warn!("couldn't save {}: {e}", file.display()),
+    };
+    let writer = WRITER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Write>();
+        let spawned = std::thread::Builder::new()
+            .name("writer".into())
+            .spawn(move || rx.into_iter().for_each(Write::run));
+        if let Err(e) = spawned {
+            log::error!("couldn't start the writer thread: {e}");
+        }
+        tx
+    });
+    let write = Write::File(file.to_path_buf(), bytes);
+    // Sin el hilo (no se pudo crear) se escribe acá mismo.
+    if let Err(std::sync::mpsc::SendError(write)) = writer.send(write) {
+        write.run();
+    }
+    #[cfg(test)]
+    {
+        // Las pruebas leen lo guardado enseguida.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = writer.send(Write::Done(tx));
+        let _ = rx.recv();
+    }
+}
+
+enum Write {
+    File(PathBuf, Vec<u8>),
+    #[cfg(test)]
+    Done(std::sync::mpsc::Sender<()>),
+}
+
+impl Write {
+    fn run(self) {
+        match self {
+            Write::File(file, bytes) => {
+                let tmp = file.with_extension("tmp");
+                let written =
+                    std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, &file));
+                if let Err(e) = written {
+                    log::warn!("couldn't save {}: {e}", file.display());
+                }
+            }
+            #[cfg(test)]
+            Write::Done(tx) => drop(tx.send(())),
+        }
+    }
+}
+
 /// Arranca el núcleo con su carpeta de datos. Se puede llamar más de una vez: solo la primera
 /// hace algo (el proceso de Android vive más que la Activity).
 #[uniffi::export]

@@ -5,8 +5,8 @@
 //! `rustream-downloads.json` (un número por infoHash y archivo). Si la carpeta del torrent ya no
 //! está en la caché (se vació), el dato no se muestra. Es el mismo criterio del escritorio.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -18,6 +18,9 @@ const SAVE_EVERY: Duration = Duration::from_secs(10);
 struct Downloads {
     file: PathBuf,
     torrent_dir: PathBuf,
+    /// Las carpetas que hay en `torrent_dir`. Se anotan porque [`get`] se llama por cada fuente al
+    /// rearmar la ficha, y ahí no se puede esperar al disco.
+    present: HashSet<String>,
     progress: HashMap<String, f32>,
     dirty: bool,
     saved_at: Option<Instant>,
@@ -93,13 +96,36 @@ pub(crate) fn init(data_dir: PathBuf, torrent_dir: PathBuf) {
 
 /// Olvida los torrents que ya no están en la caché. Hay que llamarla cada vez que se vacía: si
 /// el torrent se abre de nuevo su carpeta vuelve a existir, y se mostraría lo bajado antes.
+///
+/// Lee el disco: no llamar desde el hilo de la interfaz.
 pub(crate) fn forget_missing() {
-    with(save);
+    let Some(dir) = with(|d| d.torrent_dir.clone()) else {
+        return;
+    };
+    let present = folders(&dir);
+    with(|d| {
+        d.present = present;
+        save(d);
+    });
 }
 
-/// Anota el avance (0 a 1) del archivo que se está bajando.
+fn folders(dir: &Path) -> HashSet<String> {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    entries
+        .map(|entry| entry.file_name().to_string_lossy().to_ascii_lowercase())
+        .collect()
+}
+
+/// Anota el avance (0 a 1) del archivo que se está bajando. Puede leer el disco: no llamar desde el
+/// hilo de la interfaz.
 pub(crate) fn record(hash: &str, file: Option<usize>, progress: f64) {
+    let folder = hash.to_ascii_lowercase();
+    let unknown = with(|d| (!d.present.contains(&folder)).then(|| d.torrent_dir.join(&folder)));
+    let found = unknown.flatten().is_some_and(|path| path.is_dir());
     with(|d| {
+        if found {
+            d.present.insert(folder);
+        }
         let progress = progress.clamp(0.0, 1.0) as f32;
         let entry = d.progress.entry(key(hash, file)).or_insert(0.0);
         // Una vez completo, un torrent reabierto empieza en 0 % mientras revisa las piezas: no
@@ -125,15 +151,12 @@ pub(crate) fn flush() {
 
 fn save(d: &mut Downloads) {
     // Se olvidan los torrents que ya no están en la caché.
-    let dir = d.torrent_dir.clone();
+    let present = &d.present;
     d.progress.retain(|key, _| {
-        key.split('/')
-            .next()
-            .is_some_and(|hash| dir.join(hash).is_dir())
+        let hash = key.split('/').next();
+        hash.is_some_and(|hash| present.contains(hash))
     });
-    if let Ok(json) = serde_json::to_vec(&d.progress) {
-        let _ = std::fs::write(&d.file, json);
-    }
+    crate::write_later(&d.file, &d.progress);
     d.dirty = false;
     d.saved_at = Some(Instant::now());
 }
@@ -142,10 +165,8 @@ fn save(d: &mut Downloads) {
 pub(crate) fn get(hash: &str, file: Option<usize>) -> Option<f32> {
     with(|d| {
         let progress = *d.progress.get(&key(hash, file))?;
-        d.torrent_dir
-            .join(hash.to_ascii_lowercase())
-            .is_dir()
-            .then_some(progress)
+        let present = d.present.contains(&hash.to_ascii_lowercase());
+        present.then_some(progress)
     })
     .flatten()
 }

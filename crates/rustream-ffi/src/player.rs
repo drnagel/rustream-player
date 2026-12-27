@@ -261,31 +261,44 @@ fn start(
 /// subtítulos a los addons (sin esto, un addon como OpenSubtitles no recibe nada).
 #[uniffi::export]
 pub fn player_loaded() -> Result<(), CoreError> {
-    let (filename, hints) = {
+    let (url, hints) = {
         let mut view = lock(&core()?.view);
         let Some(playing) = view.playing.as_mut().filter(|p| !p.sent_params) else {
             return Ok(());
         };
         playing.sent_params = true;
+        (playing.url.clone(), playing.hints.clone())
+    };
+    // En otro hilo: el servidor puede estar esperando al disco.
+    DesktopEnv::spawn(async move {
         // El nombre que da el addon; si no, el del torrent; si no, el de la URL. La URL de un
         // torrent termina en el número de archivo, que no sirve como nombre.
-        let filename = playing
-            .hints
+        let filename = hints
             .filename
-            .clone()
-            .or_else(|| torrents::torrent_file_name(&playing.url))
-            .or_else(|| file_name(&playing.url).filter(|n| n.parse::<u32>().is_err()));
-        (filename, playing.hints.clone())
-    };
-    dispatch(actions::player(ActionPlayer::VideoParamsChanged {
-        video_params: Some(VideoParams {
-            hash: hints.hash,
-            size: hints.size,
-            filename,
-            fps_milli: None,
-            embedded_subtitle_signature: None,
-        }),
-    }))
+            .or_else(|| torrents::torrent_file_name(&url))
+            .or_else(|| file_name(&url).filter(|n| n.parse::<u32>().is_err()));
+        // Mientras tanto se pudo pasar a otro video.
+        let same = core().is_ok_and(|core| {
+            let view = lock(&core.view);
+            view.playing.as_ref().is_some_and(|p| p.url == url)
+        });
+        if !same {
+            return;
+        }
+        let sent = dispatch(actions::player(ActionPlayer::VideoParamsChanged {
+            video_params: Some(VideoParams {
+                hash: hints.hash,
+                size: hints.size,
+                filename,
+                fps_milli: None,
+                embedded_subtitle_signature: None,
+            }),
+        }));
+        if let Err(e) = sent {
+            log::warn!("couldn't send the video params: {e}");
+        }
+    });
+    Ok(())
 }
 
 /// El video ya arrancó: se leen los capítulos del archivo (una vez), para poder saltar la intro.
