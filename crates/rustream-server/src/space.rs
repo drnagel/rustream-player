@@ -233,6 +233,8 @@ impl State {
     ) -> anyhow::Result<Arc<ManagedTorrent>> {
         // No se usa `close`: el candado de `open` tiene que seguir siendo el mismo.
         let _ = self.session.delete(hash.into(), false).await;
+        self.close_parts(&self.config.cache_dir.join(hash.as_string()))
+            .await;
         if let Some((only, index)) = only {
             for ((open, _), list) in self.streams.lock().unwrap().iter() {
                 if *open == hash {

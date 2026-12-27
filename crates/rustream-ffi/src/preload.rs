@@ -183,9 +183,12 @@ impl Store {
 
 /// Lee lo guardado. Devuelve los torrents que no hay que borrar al vaciar la caché.
 pub(crate) fn init(data_dir: &Path, torrent_dir: &Path) -> HashSet<String> {
-    let store = Store::open(data_dir, torrent_dir);
+    let mut store = Store::open(data_dir, torrent_dir);
     let hashes = store.hashes();
-    *lock(&STORE) = Some(store);
+    let mut current = lock(&STORE);
+    // Al cambiar de disco, el hilo de las descargas puede seguir andando.
+    store.running = current.as_ref().is_some_and(|old| old.running);
+    *current = Some(store);
     hashes
 }
 

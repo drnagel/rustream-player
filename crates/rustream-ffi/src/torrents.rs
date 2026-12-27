@@ -61,17 +61,24 @@ pub struct TorrentInfo {
 }
 
 /// Arranca el servidor de torrents. La caché se vacía al arrancar: Android no avisa cuando la
-/// app se cierra, así que es el único momento seguro. Se puede llamar más de una vez.
+/// app se cierra, así que es el único momento seguro. Se puede llamar más de una vez: si ya está en
+/// marcha no hace nada, salvo que su carpeta ya no esté (se sacó el USB).
 /// `cache_size` es el tamaño elegido (0: automático). Recorre la caché y puede tardar mucho con un
 /// USB lento: no llamar desde el hilo de la interfaz.
 #[uniffi::export]
 pub fn start_torrent_server(cache_dir: String, cache_size: u64) -> Result<(), CoreError> {
     static START: Mutex<()> = Mutex::new(());
     let _guard = lock(&START);
-    if server().is_some() {
-        return Ok(());
-    }
     let dir = PathBuf::from(cache_dir);
+    if let Some(old) = server() {
+        if old.cache_dir() == dir || old.cache_dir().is_dir() {
+            return Ok(());
+        }
+        // Se sacó el USB: se sigue en el disco que haya. Al soltar el último uso se detiene.
+        log::warn!("the torrent folder is gone: starting again on another disk");
+        *lock(&SERVER) = None;
+        crate::refresh();
+    }
     // Lo bajado se anota al lado de la caché. Lo que se pidió bajar a mano no se borra.
     let data_dir = dir.parent().unwrap_or(&dir).to_path_buf();
     let keep = crate::preload::init(&data_dir, &dir);
@@ -308,24 +315,36 @@ const SERVER_NICE: i32 = 10;
 #[uniffi::export]
 pub fn set_download_limit(bytes_per_second: u32) {
     static CURRENT: AtomicU32 = AtomicU32::new(0);
+    static DISK: Mutex<Option<u32>> = Mutex::new(None);
     let Some(server) = server() else {
         return;
     };
-    let bytes_per_second = server.write_speed().map_or(bytes_per_second, |disk| {
-        bytes_per_second.min(disk_limit(disk))
-    });
+    let disk = {
+        let mut disk = lock(&DISK);
+        *disk = disk_limit(*disk, server.write_backlog(), server.write_speed());
+        *disk
+    };
+    let bytes_per_second = disk.map_or(bytes_per_second, |disk| bytes_per_second.min(disk));
     if CURRENT.swap(bytes_per_second, Ordering::Relaxed) != bytes_per_second {
         log::info!("download limit: {} KB/s", bytes_per_second / 1024);
         server.set_limits(Some(bytes_per_second), None);
     }
 }
 
-/// Cuánto bajar con un disco que escribe a `speed`: tiene que quedar lugar para leer el video y para
-/// los demás. En saltos, para no cambiar el límite con cada medida.
-fn disk_limit(speed: u64) -> u32 {
-    const STEP: u64 = 512 * 1024;
-    let limit = (speed / 10 * 6 / STEP * STEP).max(2 * STEP);
-    limit.min(u64::from(u32::MAX)) as u32
+/// El límite por el disco (`None`: no hace falta). Lo que llega espera en memoria, así que un disco
+/// lento solo importa si se atrasa: al cargar o al adelantar conviene bajar rápido, porque con un
+/// límite bajo las piezas de todos los peers tardan mucho en completarse. Con la memoria a medio
+/// llenar se baja a menos de lo que escribe el disco hasta que se pone al día, y solo se cambia si la
+/// diferencia vale la pena: cada cambio reinicia la cuenta.
+fn disk_limit(current: Option<u32>, backlog: f64, speed: Option<u64>) -> Option<u32> {
+    const MIN: u64 = 512 * 1024;
+    let speed = speed?;
+    if backlog < if current.is_some() { 0.1 } else { 0.5 } {
+        return None;
+    }
+    let limit = (speed / 10 * 8).clamp(MIN, u64::from(u32::MAX)) as u32;
+    let similar = |old: &u32| old.abs_diff(limit) <= old / 3;
+    current.filter(similar).or(Some(limit))
 }
 
 /// Estado del torrent que se está reproduciendo (`None` si no es un torrent). Puede esperar al
@@ -569,11 +588,18 @@ mod tests {
     }
 
     #[test]
-    fn slow_disks_lower_the_limit() {
-        // El USB de la prueba: 8,2 MB/s.
-        assert_eq!(disk_limit(8_200_000), 9 * 512 * 1024);
-        assert_eq!(disk_limit(100_000), 1024 * 1024);
-        assert_eq!(disk_limit(u64::MAX), u32::MAX);
+    fn slow_disks_lower_the_limit_only_when_behind() {
+        const MB: u64 = 1_000_000;
+        assert_eq!(disk_limit(None, 1.0, None), None);
+        assert_eq!(disk_limit(None, 0.4, Some(3 * MB)), None);
+        assert_eq!(disk_limit(None, 0.5, Some(3 * MB)), Some(2_400_000));
+        // Mientras se pone al día no cambia con cada medida.
+        let slow = Some(2_400_000);
+        assert_eq!(disk_limit(slow, 0.3, Some(4 * MB)), Some(2_400_000));
+        assert_eq!(disk_limit(slow, 0.3, Some(8 * MB)), Some(6_400_000));
+        assert_eq!(disk_limit(slow, 0.05, Some(3 * MB)), None);
+        assert_eq!(disk_limit(None, 1.0, Some(1)), Some(512 * 1024));
+        assert_eq!(disk_limit(None, 1.0, Some(u64::MAX)), Some(u32::MAX));
     }
 
     #[test]

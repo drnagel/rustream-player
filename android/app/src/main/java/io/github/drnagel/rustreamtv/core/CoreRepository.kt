@@ -1,6 +1,9 @@
 package io.github.drnagel.rustreamtv.core
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Environment
 import android.os.storage.StorageManager
 import android.util.Log
@@ -135,6 +138,7 @@ object CoreRepository : CoreListener {
             // Vacía la caché y mide el disco: con un USB lento son varios segundos. Al terminar se
             // rearman las pantallas, con los torrents ya disponibles.
             thread(name = "torrents-start") { startTorrents(context) }
+            watchDisks(context.applicationContext)
             loadHome()
             // Debug builds only: the test addon (see PLAN.md).
             if (BuildConfig.DEBUG && BuildConfig.DEV_ADDON_URL.isNotEmpty()) {
@@ -167,6 +171,24 @@ object CoreRepository : CoreListener {
         // Lo que quedó en el disco que se usaba antes no se vaciaría nunca.
         val others = disks.filter { it.id != disk.id }.map { it.dir.absolutePath }
         if (others.isNotEmpty()) thread(name = "old-cache") { others.forEach(::cleanUnusedCache) }
+    }
+
+    /** Si se saca el USB de los torrents, se sigue en el disco del equipo sin reiniciar la app. */
+    private fun watchDisks(context: Context) {
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_MEDIA_UNMOUNTED)
+            addAction(Intent.ACTION_MEDIA_BAD_REMOVAL)
+            addAction(Intent.ACTION_MEDIA_REMOVED)
+            addDataScheme("file")
+        }
+        val receiver = object : BroadcastReceiver() {
+            // Si el que se sacó es otro, Rust no hace nada: la carpeta que usa sigue estando.
+            override fun onReceive(received: Context, intent: Intent) {
+                thread(name = "torrents-disk") { startTorrents(context) }
+            }
+        }
+        // Son avisos del sistema: no hace falta decir quién puede mandarlos.
+        context.registerReceiver(receiver, filter)
     }
 
     private fun megabytesToBytes(value: Int): ULong = value.toULong() * 1024uL * 1024uL

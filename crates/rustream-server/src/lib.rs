@@ -40,8 +40,8 @@ use std::{
 use anyhow::Context;
 use librqbit::{
     dht::DhtPersistenceConfig, dht::Id20, storage::StorageFactoryExt, AddTorrent,
-    AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, ManagedTorrent, Session,
-    SessionOptions,
+    AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, ManagedTorrent, PeerConnectionOptions,
+    Session, SessionOptions,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -66,6 +66,10 @@ const DEFAULT_TRACKERS: [&str; 8] = [
 /// anterior puede quedar esperando datos sin que nadie la lea; cada una retiene un permiso de
 /// disco de librqbit, y si se juntan muchas el torrent deja de escribir. Las más viejas se cortan.
 const MAX_STREAMS_PER_FILE: usize = 2;
+
+/// Pedidos de 16 KB en espera por peer, para que un salto en el video no quede detrás de todo lo que ya
+/// se pidió. Medido con un límite de 6 MB/s: con 128 un salto tarda unos 14 s; con 32, de 1 a 3.
+const SHORT_QUEUE: usize = 32;
 
 /// Puerto por defecto. No es el 11470 de Stremio: si Rustream lo tomara, el servidor de Stremio
 /// no podría arrancar y Stremio dejaría de reproducir mientras los dos estén abiertos. La app
@@ -229,7 +233,9 @@ impl Server {
     /// (que se reproduce con [`Server::parts_url`]).
     pub fn saved(&self, info_hash: &str, file: Option<usize>) -> Option<Saved> {
         let handle = self.state.get(&parse_hash(info_hash)?)?;
-        http::saved(&handle, file)
+        // Lo último que se bajó puede estar todavía en memoria.
+        let flushed = self.state.open_parts.flushed(handle.output_folder());
+        http::saved(&handle, file).filter(|_| flushed)
     }
 
     /// La URL de un archivo completo guardado en partes. No hace falta que el torrent esté abierto:
@@ -249,6 +255,12 @@ impl Server {
     /// La velocidad de escritura del disco en bytes por segundo. Solo se mide al guardar en partes.
     pub fn write_speed(&self) -> Option<u64> {
         self.state.disk_speed.get()
+    }
+
+    /// Cuánto de lo bajado espera en memoria a que el disco lo escriba: de 0 (nada) a 1 (no entra más
+    /// y la descarga espera). Solo al guardar en partes.
+    pub fn write_backlog(&self) -> f64 {
+        self.state.open_parts.backlog()
     }
 
     /// Cambia los límites de velocidad en el momento, en bytes por segundo (`None`: sin límite).
@@ -515,6 +527,7 @@ async fn run(
         download.cancel.cancel();
     }
     state.session.stop().await;
+    let _ = tokio::task::spawn_blocking(move || state.open_parts.close_all()).await;
 }
 
 /// Un torrent abierto por el servidor.
@@ -547,6 +560,7 @@ pub(crate) struct State {
     /// Si los torrents se guardan en partes.
     split: bool,
     disk_speed: Arc<parts::DiskSpeed>,
+    open_parts: Arc<parts::OpenParts>,
     /// Los videos que se abrieron para el navegador.
     movies: hls::Movies,
 }
@@ -655,6 +669,7 @@ impl State {
             trimmed: Mutex::default(),
             split,
             disk_speed: Arc::default(),
+            open_parts: Arc::default(),
             movies: hls::Movies::default(),
             downloads: Mutex::new(HashMap::new()),
             config,
@@ -843,6 +858,15 @@ impl State {
         if let Err(error) = self.session.delete(hash.into(), false).await {
             eprintln!("[server] no se pudo cerrar {}: {error}", hash.as_string());
         }
+        self.close_parts(&self.config.cache_dir.join(hash.as_string()))
+            .await;
+    }
+
+    /// Después de cerrar un torrent, espera a que nadie escriba en su carpeta.
+    async fn close_parts(&self, folder: &Path) {
+        let folder = folder.to_path_buf();
+        let open = self.open_parts.clone();
+        let _ = tokio::task::spawn_blocking(move || open.close(&folder)).await;
     }
 
     /// Cierra un torrent y borra uno de sus archivos o, con `None`, todos. Devuelve lo liberado.
@@ -868,6 +892,7 @@ impl State {
         // Si no estaba abierto da error, y no importa.
         let _ = self.session.delete(hash.into(), false).await;
         let folder = self.config.cache_dir.join(hash.as_string());
+        self.close_parts(&folder).await;
         tokio::task::spawn_blocking(move || match file {
             None => files::remove_dir(&folder),
             Some(index) => {
@@ -933,10 +958,15 @@ impl State {
         trackers: Vec<String>,
     ) -> anyhow::Result<Arc<ManagedTorrent>> {
         let split = self.split || parts::used_by(folder);
+        if split {
+            // Por si un intento anterior falló a mitad de camino.
+            self.close_parts(folder).await;
+        }
         let storage = split.then(|| {
             parts::PartsFactory {
                 folder: folder.to_path_buf(),
                 speed: self.disk_speed.clone(),
+                open: self.open_parts.clone(),
             }
             .boxed()
         });
@@ -946,6 +976,11 @@ impl State {
             paused: true,
             overwrite: true,
             only_files: Some(Vec::new()),
+            // Los equipos chicos bajan con límite: ahí la cola común (128) son muchos segundos.
+            peer_opts: (split || self.config.min_free > 0).then(|| PeerConnectionOptions {
+                max_request_window: Some(SHORT_QUEUE),
+                ..Default::default()
+            }),
             output_folder: Some(folder.to_string_lossy().into_owned()),
             trackers: (!trackers.is_empty()).then_some(trackers),
             ..Default::default()

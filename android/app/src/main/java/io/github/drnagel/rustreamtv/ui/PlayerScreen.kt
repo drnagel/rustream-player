@@ -340,8 +340,9 @@ fun PlayerScreen(start: PlaybackStart, tracked: Boolean, onClose: () -> Unit) {
                 readRetries = 0
                 stall = StallWatch()
             }
-            // Buscando los datos del torrent, o sin lugar, abrir otra conexión no ayuda.
-            val ready = torrent?.let { it.fileLength > 0uL && !it.noSpace } == true
+            // Sin peers (buscándolos o revisando lo que ya estaba bajado) o sin lugar, abrir otra
+            // conexión no ayuda.
+            val ready = torrent?.let { it.fileLength > 0uL && it.peers > 0u && !it.noSpace } == true
             if (stall.next(waiting && ready, player.bufferedPosition)) {
                 Log.w("RustreamTV", "The video isn't loading: opening it again at ${player.currentPosition} ms")
                 rebuild()
