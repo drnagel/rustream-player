@@ -13,6 +13,7 @@ Native UI built with [Slint](https://slint.dev) · playback by [mpv](https://mpv
 [![License: MIT](https://img.shields.io/badge/license-MIT-3b82f6)](LICENSE)
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20Android%20TV-64748b)
 
+[**Website**](https://rustream.pages.dev) ·
 [**Download**](https://github.com/drnagel/rustream-player/releases/latest) ·
 [Features](#features) ·
 [Tablet and phone](#watch-on-your-tablet-or-phone) ·
@@ -174,6 +175,7 @@ In the player, the mouse wheel changes the volume. The mouse's back and forward 
 | [`crates/rustream-server`](crates/rustream-server) | Local torrent streaming server, compatible with Stremio's routes |
 | [`crates/rustream-remux`](crates/rustream-remux) | Repackages MKV files so browsers can play them, without re-encoding |
 | [`crates/rustream-ffi`](crates/rustream-ffi) and [`android`](android) | RustreamTV: the bridge to Kotlin and the Android TV app |
+| [`site`](site) and [`site-wasm`](site-wasm) | The [website](https://rustream.pages.dev) and its particles, in Rust compiled to WebAssembly (`build.sh`, `deploy.sh`) |
 | [`packaging`](packaging) | Icons, macOS bundle script, Windows installer, release notes |
 | [`vendor`](vendor) | Patched dependencies (see [`vendor/README.md`](vendor/README.md)) |
 

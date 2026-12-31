@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rustream Player: a fast, native player for your Stremio addons</title>
+<meta name="description" content="A free, open-source media player for macOS, Windows, Linux and Android TV. Works with Stremio addons, plays with mpv and streams torrents by itself. No account, no telemetry.">
+<link rel="canonical" href="https://rustream.pages.dev/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://rustream.pages.dev/">
+<meta property="og:title" content="Rustream Player">
+<meta property="og:description" content="A fast, native player for your Stremio addons. Free and open source.">
+<meta property="og:image" content="https://rustream.pages.dev/img/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0a0420">
+<link rel="icon" href="/img/icon.png" type="image/png">
+<link rel="preload" href="/fonts/ExtraBold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" type="module"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<canvas id="stage" aria-hidden="true"></canvas>
+<header>
+  <a class="brand" href="/"><img src="/img/icon.webp" width="44" height="44" alt="">Rustream</a>
+  <nav aria-label="Main">
+    <a href="#streams-scene">Features</a>
+    <a href="#download">Download</a>
+    <a href="https://github.com/drnagel/rustream-player">GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="hero" data-shape="0">
+  <h1>Press play.</h1>
+  <div class="under">
+    <p class="lead">Rustream is the fast, native player for your Stremio addons. Free, open source, nothing to sign up for.</p>
+    <div class="actions">
+      <a class="button main" id="get" href="https://github.com/drnagel/rustream-player/releases/latest">Download Rustream</a>
+      <a class="button" href="https://github.com/drnagel/rustream-player"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z"/></svg>Star on GitHub</a>
+      <p class="small" id="get-note">For macOS, Windows, Linux and Android TV</p>
+    </div>
+  </div>
+</section>
+
+<section class="app" id="app">
+  <div class="pin">
+    <h2>Everything your addons find, on one big screen.</h2>
+    <img src="/img/home.webp" width="1741" height="1098" alt="Rustream's home screen with rows of open movies and public-domain classics">
+  </div>
+</section>
+
+<section class="streams" id="streams-scene">
+  <div class="top">
+    <h2>The right stream, at a glance.</h2>
+    <div id="demo">
+      <div class="chips" role="group" aria-label="Quality" data-kind="quality">
+        <button aria-pressed="true" data-value="any">Any</button><button aria-pressed="false" data-value="1080p">1080p</button><button aria-pressed="false" data-value="720p">720p</button><button aria-pressed="false" data-value="SD">SD</button>
+      </div>
+      <div class="chips" role="group" aria-label="Sort" data-kind="sort">
+        <button aria-pressed="true" data-value="none">Recommended</button><button aria-pressed="false" data-value="small">Smallest</button><button aria-pressed="false" data-value="large">Largest</button>
+      </div>
+    </div>
+  </div>
+    <ul id="streams">
+      <li data-quality="1080p" data-size="1118"><b class="q hd">1080p</b><span>Sintel.2010.<wbr>1080p.mkv<small>English</small></span><strong>1.1 GB</strong></li>
+      <li data-quality="1080p" data-size="176"><b class="q hd">1080p</b><span>Sintel.2010.<wbr>1080p.mp4<small>English</small></span><strong>176 MB</strong></li>
+      <li data-quality="720p" data-size="217"><b class="q md">720p</b><span>Sintel.2010.<wbr>720p.mp4<small>English</small></span><strong>217 MB</strong></li>
+      <li data-quality="SD" data-size="84"><b class="q">SD</b><span>Sintel.2010.<wbr>480p.mp4<small>English</small></span><strong>84 MB</strong></li>
+    </ul>
+  <p class="small"><span id="count" role="status">4 streams</span> of <i>Sintel</i>, an open movie. In the app you also see seeders, languages and which one you used last.</p>
+</section>
+
+<section class="film" id="film">
+  <video id="video" poster="/img/sintel.webp" muted loop playsinline aria-label="A scene from the open movie Sintel"></video>
+  <h2>A player that knows you.</h2>
+  <p id="caption" aria-hidden="true"></p>
+  <ul class="sr">
+    <li>Subtitles in your language, your size and your color.</li><li>It remembers where you stopped.</li><li>The next episode starts by itself, in the same language.</li><li>Skip the intro, dim the loud parts at night.</li><li>Played by mpv: almost any format, with no converting.</li>
+  </ul>
+  <div class="controls">
+    <button id="play" aria-label="Play or pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></button>
+    <input id="seek" type="range" min="0" max="20" step="0.05" value="0" aria-label="Position">
+    <button id="cc" aria-pressed="true">Subtitles</button>
+    <button id="color">Color</button>
+    <button id="size">Size</button>
+  </div>
+</section>
+
+<section class="devices">
+  <div class="text">
+    <h2>Now on the couch.</h2>
+    <p>Turn on <b>Watch from a browser</b> and scan the QR code with a tablet or phone on your <span class="whole">Wi-Fi</span>. Your library, progress and downloads are there, with nothing to install.</p>
+    <p>Send the video to a Chromecast and the phone becomes the remote. For Android TV and Google TV there's <b>RustreamTV</b>.</p>
+  </div>
+  <img class="tablet" src="/img/tablet.webp" width="1400" height="1050" loading="lazy" alt="Rustream in a tablet's browser, playing Sintel">
+  <img class="phone" src="/img/phone.webp" width="600" height="1298" loading="lazy" alt="A phone used as the remote: pause, position, volume and subtitles">
+</section>
+
+<section class="no">
+  <h2 class="sr">What you won't find in Rustream</h2>
+  <dl>
+    <div><dt>No account.</dt><dd>Open it and watch. Your library lives on your computer.</dd></div>
+    <div><dt>No telemetry.</dt><dd>The app reports nothing about you or how you use it.</dd></div>
+    <div><dt>No browser inside.</dt><dd>A native app written in Rust, not a web page in a window.</dd></div>
+    <div><dt>No secrets.</dt><dd>All of the code is on GitHub, under the MIT License.</dd></div>
+  </dl>
+</section>
+
+<section class="download" id="download">
+  <h2>Your turn.</h2>
+  <p id="version" class="lead">Free, for every screen you have.</p>
+  <ul>
+    <li><a data-file="macos-arm64.dmg" href="https://github.com/drnagel/rustream-player/releases/latest"><b>macOS</b><span>Apple Silicon, macOS 15 or later</span></a></li>
+    <li><a data-file="windows-x64-setup.exe" href="https://github.com/drnagel/rustream-player/releases/latest"><b>Windows</b><span>Windows 10 and 11, installer</span></a></li>
+    <li><a data-file="windows-x64-portable.zip" href="https://github.com/drnagel/rustream-player/releases/latest"><b>Windows portable</b><span>Unzip and open, no install</span></a></li>
+    <li><a data-file="linux-x86_64.AppImage" href="https://github.com/drnagel/rustream-player/releases/latest"><b>Linux</b><span>x86_64, AppImage</span></a></li>
+    <li><a data-file="linux-aarch64.AppImage" href="https://github.com/drnagel/rustream-player/releases/latest"><b>Linux ARM64</b><span>aarch64, AppImage</span></a></li>
+    <li><a data-file=".apk" href="https://github.com/drnagel/rustream-player/releases/latest"><b>Android TV</b><span>RustreamTV for Android 7 or later, APK</span></a></li>
+  </ul>
+  <div class="last">
+    <p class="small">The apps aren't signed by Apple or Microsoft, so the first launch needs an extra click. <a href="https://github.com/drnagel/rustream-player#download-and-install">Here's how</a>.</p>
+    <a class="button" href="https://github.com/drnagel/rustream-player"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z"/></svg>Star on GitHub</a>
+  </div>
+</section>
+</main>
+
+<footer>
+  <p>Rustream doesn't host or provide any content: what you can watch depends on the addons you install. It isn't affiliated with or endorsed by Stremio, a trademark of its respective owners.</p>
+  <p>Made with <a href="https://slint.dev">Slint</a>, <a href="https://mpv.io">mpv</a>, <a href="https://github.com/ikatson/rqbit">librqbit</a> and <a href="https://github.com/Stremio/stremio-core">stremio-core</a>. Images from <a href="https://durian.blender.org">Sintel</a> © Blender Foundation, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>.</p>
+  <p>The particles are Rust too, compiled to WebAssembly (<a href="https://github.com/drnagel/rustream-player/tree/main/site-wasm">code</a>). <button id="motion" aria-pressed="false">Pause motion</button></p>
+  <p>This page has no cookies or trackers. It only asks GitHub for the latest version. <a href="https://github.com/drnagel/rustream-player/blob/main/LICENSE">MIT License</a></p>
+</footer>
+</body>
+</html>
