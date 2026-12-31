@@ -1,5 +1,5 @@
 import {stream} from '/stream.js';
-import {onLanguage, t} from '/language.js';
+import {hold, onLanguage, t} from '/language.js';
 
 // --- Download buttons -----------------------------------------------------------------------
 // Without this script (or if GitHub doesn't answer) every link opens the releases page.
@@ -41,6 +41,7 @@ if (mine) {
   }
   version = tag.replace(/^v/, '');
   document.getElementById('version').textContent = t('version', version);
+  hold();
 })().catch(() => {});
 
 // --- The stream list ------------------------------------------------------------------------
@@ -86,7 +87,7 @@ follow();
 /** The logo on the hero, streams behind the next two scenes, and a tunnel at the end. */
 function scene(aspect) {
   const low = box(last);
-  if (low.top < innerHeight) return {from: 2, to: 2, mix: 0, x: aspect > 1 ? aspect * 0.35 : 0, y: 0.3, size: 1, visible: low.bottom > 0};
+  if (low.top < innerHeight) return {from: 2, to: 2, mix: 0, x: 0, y: 0.3, size: 1, visible: low.bottom > 0};
   const mix = clamp(scrollY / innerHeight * 1.1);
   const wide = aspect > 1;
   const away = 1 - mix;

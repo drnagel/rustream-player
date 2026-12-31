@@ -48,7 +48,10 @@
 </section>
 
 <section class="app" id="app">
-  <h2 data-t="app">Everything your addons find, on one big screen.</h2>
+  <div class="intro">
+    <h2 data-t="app">All your addons. One home.</h2>
+    <p data-t="appMore">Each addon brings its own rows of movies and series. What you were watching and the new episodes are there too.</p>
+  </div>
   <div class="land"><img src="/img/home.webp" width="1741" height="1098" alt="Rustream's home screen with rows of open movies and public-domain classics" data-t-alt="appAlt"></div>
 </section>
 
@@ -70,7 +73,7 @@
       <li data-quality="720p" data-size="217"><b class="q md">720p</b><span>Sintel.2010.<wbr>720p.mp4<small data-t="english">English</small></span><strong>217 MB</strong></li>
       <li data-quality="SD" data-size="84"><b class="q">SD</b><span>Sintel.2010.<wbr>480p.mp4<small data-t="english">English</small></span><strong>84 MB</strong></li>
     </ul>
-  <p class="small"><span id="count" role="status">4 streams</span><span data-t="about"> of <i>Sintel</i>, an open movie. In the app you also see seeders, languages and which one you used last.</span></p>
+  <p class="small"><span id="count" role="status">4 streams</span> <span data-t="about">of <i>Sintel</i>, an open movie. In the app you also see seeders, languages and which one you used last.</span></p>
 </section>
 
 <section class="film" id="film">
@@ -99,14 +102,39 @@
   <img class="phone" src="/img/phone.webp" width="600" height="1298" loading="lazy" alt="A phone used as the remote: pause, position, volume and subtitles" data-t-alt="phoneAlt">
 </section>
 
-<section class="no">
-  <h2 class="sr" data-t="without">What you won't find in Rustream</h2>
-  <dl>
-    <div><dt data-t="no1">No account.</dt><dd data-t="no1b">Open it and watch. Your library lives on your computer.</dd></div>
-    <div><dt data-t="no2">No telemetry.</dt><dd data-t="no2b">The app reports nothing about you or how you use it.</dd></div>
-    <div><dt data-t="no3">No browser inside.</dt><dd data-t="no3b">A native app written in Rust, not a web page in a window.</dd></div>
-    <div><dt data-t="no4">No secrets.</dt><dd data-t="no4b">All of the code is on GitHub, under the MIT License.</dd></div>
-  </dl>
+<section class="without">
+  <h2 data-t="without">What it leaves out.</h2>
+  <ul>
+    <li class="account">
+      <div class="art" aria-hidden="true"><i></i><i></i><i></i><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></div>
+      <h3 data-t="no1">No account</h3><p data-t="no1b">Open it and watch. Your library lives on your computer.</p>
+    </li>
+    <li class="telemetry">
+      <div class="art" aria-hidden="true"><svg viewBox="0 0 240 120" preserveAspectRatio="none"><path class="was" d="M0 70L25 40L45 85L70 25L95 75L120 35L145 90L170 30L195 65L240 45"/><path class="flat" d="M0 100H240"/></svg></div>
+      <h3 data-t="no2">No telemetry</h3><p data-t="no2b">The app reports nothing about you or how you use it.</p>
+    </li>
+    <li class="browser">
+      <div class="art" aria-hidden="true"><div><span><i></i><i></i><i></i></span><b></b><em></em></div></div>
+      <h3 data-t="no3">No browser inside</h3><p data-t="no3b">A native app written in Rust, not a web page in a window.</p>
+    </li>
+    <li class="secrets">
+      <div class="art" aria-hidden="true"><pre>/// Una transmisión en curso.
+/// Al soltarla se deja de
+/// transmitir.
+pub struct Session {
+    commands: Sender&lt;Command&gt;,
+    pub device: Device,
+}
+
+impl Drop for Session {
+    fn drop(&amp;mut self) {
+        let _ = self.commands
+            .send(Command::Stop);
+    }
+}</pre></div>
+      <h3 data-t="no4">No secrets</h3><p data-t="no4b">All of the code is on GitHub, under the MIT License.</p>
+    </li>
+  </ul>
 </section>
 
 <section class="download" id="download">
@@ -118,7 +146,7 @@
     <li><a data-file="windows-x64-portable.zip" href="https://github.com/drnagel/rustream-player/releases/latest"><b>Windows portable</b><span data-t="portable">Unzip and open, no install</span></a></li>
     <li><a data-file="linux-x86_64.AppImage" href="https://github.com/drnagel/rustream-player/releases/latest"><b>Linux</b><span>x86_64, AppImage</span></a></li>
     <li><a data-file="linux-aarch64.AppImage" href="https://github.com/drnagel/rustream-player/releases/latest"><b>Linux ARM64</b><span>aarch64, AppImage</span></a></li>
-    <li><a data-file=".apk" href="https://github.com/drnagel/rustream-player/releases/latest"><b>Android TV</b><span data-t="tv">RustreamTV for Android 7 or later, APK</span></a></li>
+    <li><a data-file=".apk" href="https://github.com/drnagel/rustream-player/releases/latest"><b>Android TV</b><span data-t="tv">RustreamTV, Android 7 or later</span></a></li>
   </ul>
   <div class="last">
     <p class="small" data-t="signed">The apps aren't signed by Apple or Microsoft, so the first launch needs an extra click. <a href="https://github.com/drnagel/rustream-player#download-and-install">Here's how</a>.</p>
