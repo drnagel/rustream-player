@@ -23,7 +23,8 @@ varying vec3 color;
 void main() {
   float d = length(gl_PointCoord - .5) * 2.;
   float light = smoothstep(1., .1, d);
-  gl_FragColor = vec4(color * light, light * .5);
+  // The color can't be brighter than its opacity: Safari draws wrong colors where it is.
+  gl_FragColor = vec4(color * light, light);
 }`;
 
 async function load() {
