@@ -1,4 +1,5 @@
 import {stream} from '/stream.js';
+import {onLanguage, t} from '/language.js';
 
 // --- Download buttons -----------------------------------------------------------------------
 // Without this script (or if GitHub doesn't answer) every link opens the releases page.
@@ -16,12 +17,15 @@ function system() {
 
 const get = document.getElementById('get');
 const mine = system();
+let version = '';
+onLanguage(() => {
+  get.textContent = mine ? t('getFor', mine[1]) : t('see');
+  if (mine && mine[1] === 'macOS') document.getElementById('get-note').textContent = t('noteMac');
+  if (version) document.getElementById('version').textContent = t('version', version);
+});
 if (mine) {
-  get.textContent = `Download for ${mine[1]}`;
   document.querySelector(`[data-file="${mine[0]}"]`).classList.add('yours');
-  if (mine[1] === 'macOS') document.getElementById('get-note').textContent = 'Apple Silicon, macOS 15 or later. Also for Windows, Linux and Android TV.';
 } else {
-  get.textContent = 'See the downloads';
   get.href = '#download';
 }
 
@@ -35,7 +39,8 @@ if (mine) {
     link.href = file.browser_download_url;
     if (mine && link.dataset.file === mine[0]) get.href = link.href;
   }
-  document.getElementById('version').textContent = `Version ${tag.replace(/^v/, '')}, free for every screen you have.`;
+  version = tag.replace(/^v/, '');
+  document.getElementById('version').textContent = t('version', version);
 })().catch(() => {});
 
 // --- The stream list ------------------------------------------------------------------------
@@ -43,6 +48,9 @@ if (mine) {
 const list = document.getElementById('streams');
 const rows = [...list.children];
 const chosen = {quality: 'any', sort: 'none'};
+
+const showCount = () => { document.getElementById('count').textContent = t('count', rows.filter(row => !row.hidden).length); };
+onLanguage(showCount);
 
 document.getElementById('demo').addEventListener('click', event => {
   const picked = event.target.closest('button');
@@ -53,8 +61,7 @@ document.getElementById('demo').addEventListener('click', event => {
   const way = {none: 0, small: 1, large: -1}[chosen.sort];
   list.append(...[...rows].sort((a, b) => way * (a.dataset.size - b.dataset.size)));
   for (const row of rows) row.hidden = chosen.quality !== 'any' && row.dataset.quality !== chosen.quality;
-  const count = rows.filter(row => !row.hidden).length;
-  document.getElementById('count').textContent = `${count} ${count === 1 ? 'stream' : 'streams'}`;
+  showCount();
 });
 
 // --- Scenes ---------------------------------------------------------------------------------
@@ -62,14 +69,13 @@ document.getElementById('demo').addEventListener('click', event => {
 const $ = selector => document.querySelector(selector);
 const clamp = (value, low = 0, high = 1) => Math.min(high, Math.max(low, value));
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
-const app = $('.app'), pin = $('.pin'), film = $('.film'), devices = $('.devices'), last = $('.download');
+const land = $('.land'), film = $('.film'), devices = $('.devices'), last = $('.download');
 const box = node => node.getBoundingClientRect();
 
 function follow() {
-  const {top, height} = box(app);
-  const landed = clamp(-top / (height - innerHeight) * 1.25);
-  // It slows down as it lands.
-  pin.style.setProperty('--p', (1 - (1 - landed) ** 2).toFixed(4));
+  // From when it peeks in at the bottom to when it's well in view. It never holds the scroll.
+  const seen = clamp((innerHeight - box(land).top) / (innerHeight * 0.75));
+  land.style.setProperty('--p', calm.matches ? 1 : (1 - (1 - seen) ** 2).toFixed(4));
   const couch = box(devices);
   if (!calm.matches) devices.style.setProperty('--drift', clamp((couch.top + couch.height / 2 - innerHeight / 2) / innerHeight, -1, 1).toFixed(4));
 }
@@ -104,7 +110,7 @@ stream($('#stage'), scene).then(stage => {
 // --- The film -------------------------------------------------------------------------------
 
 const video = $('#video'), seek = $('#seek'), caption = $('#caption'), play = $('#play');
-const lines = [...document.querySelectorAll('.film .sr li')].map(item => item.textContent);
+const lines = [...document.querySelectorAll('.film .sr li')];
 let stopped = calm.matches;
 let subtitles = true;
 
@@ -112,7 +118,7 @@ const showTime = () => {
   const length = video.duration || 20;
   seek.max = length;
   seek.value = video.currentTime;
-  caption.textContent = subtitles ? lines[Math.min(lines.length - 1, Math.floor(video.currentTime / length * lines.length))] : '';
+  caption.textContent = subtitles ? lines[Math.min(lines.length - 1, Math.floor(video.currentTime / length * lines.length))].textContent : '';
 };
 const showPlaying = () => play.querySelector('path').setAttribute('d', video.paused ? 'M8 5v14l11-7z' : 'M7 5h4v14H7zM13 5h4v14h-4z');
 for (const name of ['timeupdate', 'loadedmetadata', 'seeking']) video.addEventListener(name, showTime);
@@ -131,7 +137,7 @@ $('#cc').onclick = event => { subtitles = !subtitles; event.currentTarget.setAtt
 const cycle = (name, values) => { let at = 0; return () => { at = (at + 1) % values.length; caption.style.setProperty(name, values[at]); }; };
 $('#color').onclick = cycle('--color', ['#fff', '#ffe14d', '#0be6e6', '#ff9be8']);
 $('#size').onclick = cycle('--size', ['1', '1.35', '.75']);
-showTime();
+onLanguage(showTime);
 new IntersectionObserver(([entry], near) => { if (entry.isIntersecting && !calm.matches) { near.disconnect(); load(); } }, {rootMargin: '100% 0px'}).observe(film);
 // It only plays while it's on screen.
 new IntersectionObserver(([entry]) => {
