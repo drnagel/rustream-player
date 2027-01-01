@@ -182,8 +182,8 @@
     <string name="downloads_delete">Delete all</string>
     <string name="no_room_to_play">It needs %1$s and there is room for %2$s. Pick a smaller source or free up space in Settings.</string>
     <string name="no_space_left">The TV ran out of free space. Pick a smaller source or free up space in Settings.</string>
-    <string name="torrent_disk">Where to keep the torrents</string>
-    <string name="torrent_disk_note">Applies the next time the app starts. Downloads stay on the disk where they were made. A slow USB drive can make the video stutter.</string>
+    <string name="torrent_disk">Where to keep the torrents (experimental)</string>
+    <string name="torrent_disk_note">Applies the next time the app starts. USB drives are still being tested: with a slow one the video can stutter or stop. Downloads stay on the disk where they were made.</string>
     <string name="torrent_disk_missing">The chosen drive isn\'t connected: the TV\'s storage is used.</string>
     <string name="torrent_disk_free">%1$s · %2$s free</string>
     <string name="torrent_disk_device">TV</string>

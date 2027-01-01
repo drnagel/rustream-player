@@ -181,8 +181,8 @@
     <string name="downloads_delete">Borrar todo</string>
     <string name="no_room_to_play">Necesita %1$s y hay lugar para %2$s. Elegí una fuente más chica o liberá espacio en Ajustes.</string>
     <string name="no_space_left">El TV se quedó sin espacio. Elegí una fuente más chica o liberá espacio en Ajustes.</string>
-    <string name="torrent_disk">Dónde guardar los torrents</string>
-    <string name="torrent_disk_note">Se aplica la próxima vez que arranque la app. Las descargas quedan en el disco donde se hicieron. Un USB lento puede trabar el video.</string>
+    <string name="torrent_disk">Dónde guardar los torrents (experimental)</string>
+    <string name="torrent_disk_note">Se aplica la próxima vez que arranque la app. El USB todavía está en prueba: con uno lento, el video puede trabarse o cortarse. Las descargas quedan en el disco donde se hicieron.</string>
     <string name="torrent_disk_missing">El disco elegido no está conectado: se usa el del TV.</string>
     <string name="torrent_disk_free">%1$s · %2$s libres</string>
     <string name="torrent_disk_device">TV</string>
