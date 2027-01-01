@@ -87,6 +87,13 @@ button.item:active, a.item:active { background: var(--card-2); }
 .episode img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .episode.later { opacity: .55; }
 .source { grid-template-columns: 62px 1fr auto; }
+/* El filtro y el orden. En el celular cada fila se desplaza de costado. */
+.sift { display: flex; flex-wrap: wrap; gap: 10px 28px; margin: 10px 0; min-width: 0; }
+.choices { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 4px; margin: -4px; }
+.choices::-webkit-scrollbar { display: none; }
+.choices span { flex: none; margin-right: 4px; color: var(--muted); font-size: 14px; font-weight: 600; }
+.choices button { flex: none; padding: 0 14px; border: 1px solid transparent; font-size: 14px; font-weight: 600; color: var(--muted); }
+.choices button[aria-pressed=true] { background: #a596e633; border-color: #a596e680; color: var(--text); }
 /* Las columnas de la computadora: tamaño, semillas y origen. */
 .columns { display: none; }
 .figures { display: flex; align-items: center; gap: 6px 14px; font-weight: 700; white-space: nowrap; }
@@ -117,14 +124,16 @@ button.item:active, a.item:active { background: var(--card-2); }
 }
 
 #player { position: fixed; inset: 0; z-index: 5; background: #000; display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); }
-#bar { display: flex; align-items: center; gap: 12px; padding: max(8px, env(safe-area-inset-top)) var(--side) 8px; }
+#bar { position: relative; z-index: 1; display: flex; align-items: center; gap: 12px; padding: max(8px, env(safe-area-inset-top)) var(--side) 8px; }
 #close { font-size: 26px; line-height: 1; min-width: 44px; padding: 0 0 4px; }
 #playing { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 video::cue { background: #0009; color: #fff; }
 #next { position: absolute; right: var(--side); bottom: 90px; display: grid; gap: 12px; max-width: min(420px, 90vw); padding: 18px; border-radius: 16px; background: #1a1528f2; border: 1px solid var(--line); }
 #next p { color: var(--text); }
 #next div { display: flex; gap: 10px; }
-#video { grid-area: 2 / 1; width: 100%; height: 100%; min-height: 0; background: #000; }
+/* Siempre toda la pantalla, con las barras encima: como celda de la grilla, Safari le da el alto de
+   todo el reproductor y tapa los controles. */
+#video { position: absolute; inset: 0; width: 100%; height: 100%; background: #000; }
 #notice { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: min(520px, 86vw); padding: 14px 20px; border-radius: 14px; background: #1a1528ee; text-align: center; pointer-events: none; }
 #notice:empty { display: none; }
 
@@ -180,18 +189,16 @@ label.tool > svg, label.tool > span, #cast span { display: none; }
   .tool { flex: 1 1 0; flex-direction: column; gap: 4px; padding: 9px 4px 7px; }
   .tool > span, label.tool > span, #cast span, #skip span { display: block; font-size: 12px; color: var(--muted); }
 }
-/* Con el celular acostado o en pantalla completa, la barra va sobre el video y se esconde. */
-  #player.over { grid-template-rows: minmax(0, 1fr); }
-  #player.over #video { grid-area: 1 / 1; }
-  #player.over #controls { position: absolute; inset: auto 0 0; z-index: 1; padding-top: 28px; background: linear-gradient(transparent, #000d); transition: opacity .25s; }
-  #player.over #bar { position: absolute; inset: 0 0 auto; z-index: 1; padding-bottom: 24px; background: linear-gradient(#000c, transparent); transition: opacity .25s; }
+/* Las barras van sobre el video y se esconden, menos con el celular parado, donde no lo tapan. */
+  #player.over #controls { padding-top: 28px; background: linear-gradient(transparent, #000d); transition: opacity .25s; }
+  #player.over #bar { padding-bottom: 24px; background: linear-gradient(#000c, transparent); transition: opacity .25s; }
   #player.over.idle :is(#bar, #controls):not(:has(:focus-visible)) { opacity: 0; pointer-events: none; }
   #player.over :is(.tool, #close) { background: #0009; }
   #player.over.idle #video { cursor: none; }
   #player.over #next { bottom: 84px; }
   /* Los subtítulos suben mientras se ven los controles (en los navegadores que dejan). */
   #player.over:not(.idle) #video::-webkit-media-text-track-container { transform: translateY(-64px); }
-#controls { grid-area: 3 / 1; display: flex; align-items: center; gap: 6px; padding: 6px var(--side) max(8px, env(safe-area-inset-bottom)); font-variant-numeric: tabular-nums; font-size: 14px; }
+#controls { grid-area: 3 / 1; position: relative; z-index: 1; display: flex; align-items: center; gap: 6px; padding: 6px var(--side) max(8px, env(safe-area-inset-bottom)); font-variant-numeric: tabular-nums; font-size: 14px; }
 #controls button { background: none; min-width: 44px; padding: 0 10px; display: grid; place-items: center; }
 #controls button:hover { background: #ffffff1c; }
 #toggle svg { width: 30px; height: 30px; }

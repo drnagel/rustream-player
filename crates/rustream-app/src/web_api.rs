@@ -660,6 +660,7 @@ fn row(api: &Api, stream: &Stream, place: &Place) -> Option<(Order, Value)> {
         "file": file,
         "quality": (quality != Quality::Other).then(|| quality.label()),
         "size": details.size,
+        "bytes": details.size_bytes,
         "huge": details.size_bytes > 25 << 30,
         "seeders": details.seeders,
         "origin": details.origin.as_deref().map(bridge::clean_text),
